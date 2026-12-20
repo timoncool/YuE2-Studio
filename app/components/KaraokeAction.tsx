@@ -29,6 +29,7 @@ const vocalLanguages = [
 
 const lyricsConflictText = {
     de: 'Der erkannte Text wurde nicht übernommen, weil der Song bereits einen Text hat.',
+    sl: 'Razpoznano besedilo ni bilo prevzeto, ker pesem že ima besedilo.',
     en: 'The recognised words were not applied because the song already has lyrics.',
     ru: 'Распознанные слова не применены: у песни уже есть текст.',
     zh: '这首歌已有歌词，因此未应用识别出的歌词。',

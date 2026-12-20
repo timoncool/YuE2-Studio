@@ -3,8 +3,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StemMixer } from './StemMixer';
 
+let language: 'en' | 'sl' = 'en';
+
 vi.mock('../context/I18nContext', () => ({
-  useI18n: () => ({ language: 'en', t: (key: string) => key }),
+  useI18n: () => ({ language, t: (key: string) => key }),
 }));
 vi.mock('../services/audioGraph', () => ({ keepContextRunning: () => () => {} }));
 vi.mock('./AudioWaveform', () => ({
@@ -184,6 +186,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   act(() => root.unmount());
+  language = 'en';
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -351,7 +354,11 @@ it('drops same-URL stems written by a completed run even if the library copy fai
   expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
 });
 
-it('streams long stems and offers a seek bar without mounting the mix waveform', async () => {
+it.each([
+  ['en', 'The track is too long for exact mixing - stems play separately.'],
+  ['sl', 'Posnetek je predolg za natančno mešanje – steze se predvajajo ločeno.'],
+] as const)('streams long stems with a %s notice and a seek bar without mounting the mix waveform', async (locale, notice) => {
+  language = locale;
   extraSeconds = 690;
   expect(host.querySelector('[data-testid="stem-waveform"]')).toBeNull();
   await seekHalfway();
@@ -366,8 +373,7 @@ it('streams long stems and offers a seek bar without mounting the mix waveform',
   expect(host.querySelector('[data-testid="stem-waveform"]')).toBeNull();
   expect(host.querySelector<HTMLInputElement>('input[aria-label="position"]')?.value).toBe('0.5');
   expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
-  expect(host.querySelector('[role="status"]')?.textContent)
-    .toBe('The track is too long for exact mixing - stems play separately.');
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(notice);
 });
 
 it('starts past a stalled short stem and plays it on a later seek', async () => {
