@@ -4212,15 +4212,26 @@ describe('tool result navigation', () => {
     expect(play).toHaveBeenCalledOnce();
   });
 
-  it.each(['all', 'one'])('handles rejected queued restarts in repeat %s mode', async repeat => {
+  it.each(['all', 'one'].flatMap(repeat => [
+    { repeat, outcome: 'rejected retry', status: 200 },
+    { repeat, outcome: 'successful retry', status: 200 },
+    { repeat, outcome: 'missing original', status: 404 },
+  ]))('handles rejected queued restarts in repeat $repeat mode: $outcome', async ({ repeat, outcome, status }) => {
     localStorage.setItem('player.repeat', repeat);
     const track = song('restart-track');
     const audio = new Audio();
+    const load = vi.spyOn(audio, 'load').mockImplementation(() => undefined);
     const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined);
     vi.stubGlobal('Audio', class { constructor() { return audio; } });
-    await openStudio(url => url === '/v1/library/songs' ? Response.json([track]) : undefined);
+    await openStudio((url, options) => {
+      if (options?.method === 'HEAD') return new Response(null, { status });
+      if (url === '/v1/library/songs') return Response.json([track]);
+    });
     act(() => { bridgeCommands.get('player_play')!({ song_ids: [track.id] }); });
     expect(play).toHaveBeenCalledOnce();
+    const source = audio.src;
+    expect(new URL(source).pathname).toBe(`/v1/library/media/${track.id}`);
+    const heads = () => vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'HEAD');
 
     const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -4230,13 +4241,25 @@ describe('tool result navigation', () => {
       expect(play).toHaveBeenCalledTimes(2);
       expect(bridgeCommands.get('player_state')!({})).toMatchObject({ playing: true });
       expect(reportError).not.toHaveBeenCalled();
+      expect(heads()).toHaveLength(0);
 
       const failure = new DOMException('Unsupported audio', 'NotSupportedError');
+      const retryFailure = new DOMException('Unsupported after reload', 'NotSupportedError');
       play.mockRejectedValueOnce(failure);
+      if (outcome === 'rejected retry') play.mockRejectedValueOnce(retryFailure);
       act(() => audio.dispatchEvent(new Event('ended')));
       await flush();
+      expect(heads()).toEqual([[source, expect.objectContaining({ method: 'HEAD', cache: 'no-store' })]]);
+      expect(load).toHaveBeenCalledTimes(status === 404 ? 1 : 2);
+      expect(play).toHaveBeenCalledTimes(status === 404 ? 3 : 4);
+      if (outcome === 'successful retry') {
+        expect(bridgeCommands.get('player_state')!({})).toMatchObject({ playing: true });
+        expect(reportError).not.toHaveBeenCalled();
+        return;
+      }
       expect(bridgeCommands.get('player_state')!({})).toMatchObject({ playing: false });
-      expect(reportError).toHaveBeenCalledWith('Playback failed:', failure);
+      expect(reportError).toHaveBeenCalledOnce();
+      expect(reportError).toHaveBeenCalledWith('Playback failed:', status === 404 ? failure : retryFailure);
     } finally {
       reportError.mockRestore();
     }
