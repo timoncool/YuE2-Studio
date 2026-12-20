@@ -263,7 +263,7 @@ it('rejects malformed and missing forced channels without enabling the previous 
     vi.mocked(fetch).mockImplementation(async () => Response.json({ stems: ['strings'] }));
     for (const names of [['strings', '../vocals'], ['strings', 'keys']]) {
       const refresh = deck.attachNativeStems('song', names, true);
-      deck.stemPreset('all');
+      deck.stemPreset('all', 'automatic');
       await refresh;
       expect(deck.state.stems).toBe(voices);
       expect(deck.state.stemMode).toBe(false);
@@ -274,7 +274,7 @@ it('rejects malformed and missing forced channels without enabling the previous 
   }
 });
 
-it.each(['vocals', 'original', 'automatic'] as const)('applies only the active selection to stale-run disk stems (%s)', async selection => {
+it.each(['vocals', 'original', 'automatic', 'all'] as const)('applies only the active selection to stale-run disk stems (%s)', async selection => {
   const { mix, deck } = mixer();
   try {
     const song = deck.state.song!;
@@ -285,16 +285,38 @@ it.each(['vocals', 'original', 'automatic'] as const)('applies only the active s
     const disk = ['vocals', 'strings'];
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: disk }));
     const pending = deck.attachNativeStems(song.id, ['vocals', 'keys'], true, 42);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     if (selection !== 'automatic') deck.stemPreset('vocals');
+    if (selection === 'all') {
+      deck.stemPreset('all');
+      expect(deck.state.stems.every(stem => !stem.mute)).toBe(true);
+    }
     if (selection === 'original') deck.stemPreset('original');
     await expect(pending).resolves.toBe('stale');
     await deck.attachNativeStems(song.id, disk);
     expect(deck.state.stems.map(stem => stem.label)).toEqual(disk);
-    expect(deck.state.stemMode).toBe(selection === 'vocals');
+    expect(deck.state.stemMode).toBe(selection === 'vocals' || selection === 'all');
+    if (selection === 'all') expect(deck.state.stems.every(stem => !stem.mute)).toBe(true);
     if (selection === 'vocals') {
       expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
     }
+  } finally {
+    mix.dispose();
+  }
+});
+
+it.each([false, true])('keeps available channels when Bass disappears unless Original was selected (%s)', async original => {
+  const { mix, deck } = mixer();
+  try {
+    deck.attachNativeStems('song', ['bass', 'drums']);
+    deck.stemPreset('bass');
+    const disk = ['vocals', 'instrumental'];
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: disk }));
+    const pending = deck.attachNativeStems('song', disk, true, 42);
+    if (original) deck.stemPreset('original');
+    await expect(pending).resolves.toBe('attached');
+    expect(deck.state.stemMode).toBe(!original);
+    expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(disk);
   } finally {
     mix.dispose();
   }
@@ -307,8 +329,10 @@ it.each([42, 43])('only restores automatic All for a retry of the failed run (ne
     deck.attachNativeStems('song', names);
     vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
     const pending = deck.attachNativeStems('song', names, true, 42);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     await expect(pending).rejects.toThrow('Interrupted');
+    expect(deck.state.stemMode).toBe(false);
+    await deck.attachNativeStems('song', ['vocals', 'strings']);
     expect(deck.state.stemMode).toBe(false);
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: names }));
     await expect(deck.attachNativeStems('song', names, true, runId)).resolves.toBe('attached');
@@ -325,7 +349,7 @@ it('reports a failed verification without a playback error and replaces same-nam
     const old = graph.media[2];
     vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
     const pending = deck.attachNativeStems('song', ['keys'], true);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     await expect(pending).rejects.toThrow('Interrupted');
     expect(deck.state).toMatchObject({ stemMode: false, error: null });
     expect(old.src).toMatch(/\/stems\/keys$/);
@@ -345,12 +369,17 @@ it.each(['vocals', 'original', 'all'] as const)('keeps the latest preset (%s) th
     deck.attachNativeStems('song', names);
     vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
     const pending = deck.attachNativeStems('song', names, true, 42);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     deck.stemPreset('vocals');
     await expect(pending).rejects.toThrow('Interrupted');
     if (preset !== 'vocals') deck.stemPreset(preset);
     expect(deck.state.stemMode).toBe(preset !== 'original');
     if (preset === 'all') expect(deck.state.stems.every(stem => !stem.mute)).toBe(true);
+    await deck.attachNativeStems('song', ['vocals', 'strings']);
+    expect(deck.state.stemMode).toBe(preset !== 'original');
+    if (preset === 'vocals') {
+      expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
+    }
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
     await expect(deck.attachNativeStems('song', [...DEFORMER_STEMS], true, 42)).resolves.toBe('attached');
     expect(deck.state.stemMode).toBe(preset !== 'original');
@@ -369,7 +398,7 @@ it('keeps the latest preset when verified channels replace the playing set', asy
     deck.attachNativeStems('song', ['vocals', 'drums']);
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
     const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     deck.stemPreset('drums');
     deck.stemPreset('vocals');
     expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
@@ -391,7 +420,7 @@ it.each([false, true])('cancels pending All when stem mode is switched off (exis
     }
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
     const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     deck.setStemMode(false);
     await refresh;
     expect(deck.state.stems).toHaveLength(12);
@@ -406,7 +435,7 @@ it('applies All after disk verification and ignores a refresh from before a same
   try {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
     const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
-    deck.stemPreset('all');
+    deck.stemPreset('all', 'automatic');
     expect(deck.state.stems).toHaveLength(0);
     await refresh;
     expect(deck.state.stems).toHaveLength(12);

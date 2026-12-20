@@ -25,7 +25,7 @@ const useDj = () => djStrings[useI18n().language];
 
 type DeckIndex = 0 | 1;
 type StemLoad = {
-  refresh?: object;
+  refresh?: { failed: boolean };
   applyInitial?: () => void;
 };
 type StemLoadError = { songId: string; detail: string; retry: () => void };
@@ -432,10 +432,12 @@ export const DjMode: React.FC<{
     } catch (problem) {
       const detail = problem instanceof Error ? problem.message : String(problem);
       const retry = () => { if (current() && !load.refresh) void lookup(deck, index, songId); };
-      load.applyInitial = () => setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail, retry } }));
+      load.applyInitial = () => {
+        if (!load.refresh) setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail, retry } }));
+      };
     }
     // A completed run has priority only if its files actually validate.
-    if (current() && !load.refresh) load.applyInitial();
+    if (current() && (!load.refresh || load.refresh.failed)) load.applyInitial();
   }, []);
 
   const refreshDeckStems = useCallback(async function verify(
@@ -443,13 +445,13 @@ export const DjMode: React.FC<{
     activate: boolean,
   ) {
     const songId = run.song_id;
-    const request = {};
+    const request = { failed: false };
     load.refresh = request;
     const current = () => stemLoads.current[index] === load && load.refresh === request && deck.state.song?.id === songId;
     setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
     try {
       const pending = deck.attachNativeStems(songId, run.stems, true, run.started_ms);
-      if (activate) deck.stemPreset('all');
+      if (activate) deck.stemPreset('all', 'automatic');
       const outcome = await pending;
       if (!current()) return;
       if (outcome === 'attached') {
@@ -460,6 +462,8 @@ export const DjMode: React.FC<{
       }
     } catch (problem) {
       if (!current()) return;
+      request.failed = true;
+      load.applyInitial?.();
       const detail = problem instanceof Error ? problem.message : String(problem);
       const retry = () => { if (current()) void verify(deck, index, load, run, false); };
       setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail, retry } }));

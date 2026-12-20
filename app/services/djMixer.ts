@@ -302,13 +302,16 @@ export class DjDeck {
         throw error;
       }
     } else {
-      this.pendingStemRefresh = null;
+      if (!this.pendingStemRefresh?.failed) this.pendingStemRefresh = null;
       stems = compatibleNativeStems(names);
     }
     if (!stems.length) return 'stale';
     const loaded = this.state.stems;
     if (!force && loaded.length === stems.length && loaded.every(stem => stems.includes(stem.label))) return 'unchanged';
     const enabled = this.state.stemMode;
+    // Internal mode changes during a disk fallback must not overwrite the retry selection.
+    const failedRefresh = this.pendingStemRefresh;
+    this.pendingStemRefresh = null;
     if (enabled) this.setStemMode(false);
     this.clearStemVoices();
     for (const name of stems) {
@@ -325,17 +328,17 @@ export class DjDeck {
     this.state.stems = this.stemVoices.map(voice => ({ ...voice.state }));
     this.activeStemPreset = undefined;
     this.changed();
-    if (preset) this.stemPreset(preset);
-    else if (enabled) this.setStemMode(true);
+    const applied = preset && this.stemPreset(preset);
+    if (!applied && enabled) this.setStemMode(true);
+    this.pendingStemRefresh = failedRefresh;
     return 'attached';
   }
 
   /** The named buttons are actual separated audio, not EQ-only approximations. */
-  stemPreset(preset: StemPreset): boolean {
-    // DjMode requests All immediately after submitting the completed run.
+  stemPreset(preset: StemPreset, source: 'explicit' | 'automatic' = 'explicit'): boolean {
     if (this.pendingStemRefresh) {
       this.pendingStemRefresh.preset = preset;
-      if (preset === 'all' && !this.pendingStemRefresh.failed) return true;
+      if (source === 'automatic') return true;
     }
     if (preset === 'original') { this.setStemMode(false); return true; }
     if (!this.stemVoices.length) return false;

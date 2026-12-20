@@ -168,6 +168,41 @@ describe('DJ deck requests', () => {
     ]);
   });
 
+  it.each(['initial first', 'forced first', 'initial failed', 'after retry'])(
+    'keeps the forced retry while accepting available initial stems (%s)', async order => {
+      let finishInitial!: (response: Response) => void;
+      let failForced!: (error: Error) => void;
+      const files = vi.fn()
+        .mockReturnValueOnce(new Promise(resolve => { finishInitial = resolve; }))
+        .mockReturnValueOnce(new Promise((_, reject) => { failForced = reject; }))
+        .mockResolvedValueOnce(Response.json({ stems: completedRun.stems, run: completedRun }));
+      pollRun(files);
+      await act(async () => root.render(view([currentSong])));
+      const disk = ['vocals', 'strings'];
+      const initial = () => finishInitial(order === 'initial failed'
+        ? Response.json({ error: 'Initial failure' }, { status: 500 })
+        : Response.json({ stems: disk }));
+      if (order === 'initial first') await act(async () => initial());
+      await act(async () => failForced(new Error('Forced failure')));
+      if (order === 'forced first' || order === 'initial failed') await act(async () => initial());
+
+      const forced = [currentSong.id, completedRun.stems, true, completedRun.started_ms];
+      const calls = [forced];
+      if (order === 'initial first' || order === 'forced first') calls.push([currentSong.id, disk]);
+      expect(deckA.attachNativeStems.mock.calls).toEqual(calls);
+      const controls = host.querySelector('[data-testid="dj-stems-A"]')!;
+      const details = controls.querySelector<HTMLButtonElement>('[role="alert"] button[aria-expanded="false"]')!;
+      await act(async () => details.click());
+      expect(controls.textContent).toContain('Forced failure');
+      const retry = [...controls.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry')!;
+      await act(async () => retry.click());
+      if (order === 'after retry') await act(async () => initial());
+      expect(controls.querySelector('[role="alert"]')).toBeNull();
+      expect(deckA.attachNativeStems.mock.calls).toEqual([...calls, forced]);
+      expect(files).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it('retries only the failed deck with force and notifies the library once across both decks', async () => {
     const disk = () => Response.json({ stems: completedRun.stems, run: completedRun });
     const files = vi.fn(async () => disk())
