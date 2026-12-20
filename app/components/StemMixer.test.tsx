@@ -222,8 +222,11 @@ const saveButton = () => Array.from(host.querySelectorAll('button')).find(button
 
 it('omits saving without a callback and disables empty, silent and externally blocked mixes', async () => {
   expect(saveButton()).toBeUndefined();
+  expect(host.textContent).toContain('stemMixNote');
   const save = vi.fn(async () => {});
   await renderSave(save, []);
+  expect(host.textContent).not.toContain('stemMixNote');
+  expect(host.textContent).toContain('The original and individual stem files stay unchanged.');
   expect(saveButton()?.disabled).toBe(true);
   expect(host.textContent).toContain('Separate the song');
   await renderSave(save, stems, '/mix.wav', true);
@@ -261,6 +264,35 @@ it('saves all current gains and pans without loop bounds or playback', async () 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('keeps the save locked during edits and confirms only the submitted balance', async () => {
+  let finish!: () => void;
+  const save = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  await renderSave(save);
+  await act(async () => { saveButton()!.click(); });
+  await setSlider('stemMixVolume: vocals', 0.4);
+  expect(saveButton()!.disabled).toBe(true);
+  await act(async () => { saveButton()!.click(); });
+  expect(save).toHaveBeenCalledOnce();
+  await act(async () => { finish(); });
+  expect(saveButton()!.disabled).toBe(false);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+});
+
+it('keeps confirmation across polls and seeks but hides it for a different mix', async () => {
+  const save = vi.fn(async () => {});
+  await renderSave(save);
+  await act(async () => { saveButton()!.click(); });
+  await renderSave(save, [...stems]);
+  await seekHalfway();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Mix saved as a new track.');
+  await setSlider('stemMixVolume: vocals', 0.6);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  await act(async () => { saveButton()!.click(); });
+  expect(host.querySelector('[role="status"]')).not.toBeNull();
+  await setSlider('stemMixPan: drums', -0.5);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+});
+
 it('locks synchronous double clicks, reports errors and allows a successful retry', async () => {
   let fail!: (error: Error) => void;
   const save = vi.fn(async () => {}).mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
@@ -270,6 +302,7 @@ it('locks synchronous double clicks, reports errors and allows a successful retr
   expect(save).toHaveBeenCalledOnce();
   expect(button.disabled).toBe(true);
   await act(async () => { fail(new Error('disk full')); });
+  await click('[aria-label="stemMixMute: drums"]');
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save the mix');
   await click('[role="alert"] [aria-expanded="false"]');
   expect(host.textContent).toContain('disk full');

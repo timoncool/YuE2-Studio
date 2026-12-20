@@ -11,7 +11,7 @@ export const stemMaster: Record<Language, {
 }> = {
   en: {
     save: 'Save mix as a new track',
-    description: 'Saves the whole song, not just the loop, with the current levels and panning. The original stays unchanged.',
+    description: 'The new track includes the whole song, not just the loop, with the current levels and panning. The original and individual stem files stay unchanged.',
     empty: 'Separate the song into stems first.',
     silent: 'Make at least one stem audible to save the mix.',
     saving: 'Saving mix…',
@@ -20,7 +20,7 @@ export const stemMaster: Record<Language, {
   },
   ru: {
     save: 'Сохранить микс как новый трек',
-    description: 'Сохранится вся песня, а не только зацикленный участок, с текущим балансом и панорамой. Оригинал не изменится.',
+    description: 'В новый трек войдёт вся песня, а не только зацикленный участок, с текущим балансом и панорамой. Оригинал и отдельные файлы стемов не изменятся.',
     empty: 'Сначала разделите песню на дорожки.',
     silent: 'Для сохранения должна звучать хотя бы одна дорожка.',
     saving: 'Сохраняем микс…',
@@ -29,7 +29,7 @@ export const stemMaster: Record<Language, {
   },
   zh: {
     save: '将混音保存为新曲目',
-    description: '按当前音量平衡和声像保存整首歌，而非仅保存循环片段。原曲保持不变。',
+    description: '新曲目将按当前音量平衡和声像保存整首歌，而非仅保存循环片段。原曲和各分轨文件保持不变。',
     empty: '请先将歌曲分轨。',
     silent: '请确保至少有一个分轨可听后再保存。',
     saving: '正在保存混音…',
@@ -38,7 +38,7 @@ export const stemMaster: Record<Language, {
   },
   ja: {
     save: 'ミックスを新しいトラックとして保存',
-    description: 'ループ区間だけでなく、曲全体を現在の音量バランスとパンで保存します。元の曲は変更されません。',
+    description: 'ループ区間だけでなく、曲全体を現在の音量バランスとパンで新しいトラックに保存します。元の曲と各ステムのファイルは変更されません。',
     empty: '先に曲をステムに分離してください。',
     silent: '保存するには少なくとも1つのステムが聞こえるようにしてください。',
     saving: 'ミックスを保存中…',
@@ -47,7 +47,7 @@ export const stemMaster: Record<Language, {
   },
   ko: {
     save: '믹스를 새 트랙으로 저장',
-    description: '반복 구간만이 아니라 곡 전체를 현재 음량 밸런스와 패닝으로 저장합니다. 원곡은 변경되지 않습니다.',
+    description: '반복 구간만이 아니라 곡 전체를 현재 음량 밸런스와 패닝으로 새 트랙에 저장합니다. 원곡과 개별 스템 파일은 변경되지 않습니다.',
     empty: '먼저 곡을 스템으로 분리하세요.',
     silent: '저장하려면 스템이 하나 이상 들리도록 설정하세요.',
     saving: '믹스 저장 중…',
@@ -56,7 +56,7 @@ export const stemMaster: Record<Language, {
   },
   pt: {
     save: 'Guardar a mistura como nova faixa',
-    description: 'Guarda a música inteira, não apenas o ciclo, com os níveis e a panorâmica atuais. O original não muda.',
+    description: 'A nova faixa inclui a música inteira, não apenas o ciclo, com os níveis e a panorâmica atuais. O original e os ficheiros das pistas individuais não mudam.',
     empty: 'Separe primeiro a música em pistas.',
     silent: 'Para guardar, pelo menos uma pista tem de ser audível.',
     saving: 'A guardar a mistura…',
@@ -65,7 +65,7 @@ export const stemMaster: Record<Language, {
   },
   hu: {
     save: 'Keverés mentése új számként',
-    description: 'A teljes dal mentésre kerül az aktuális hangerőkkel és panorámával, nem csak az ismételt rész. Az eredeti változatlan marad.',
+    description: 'Az új szám a teljes dalt tartalmazza az aktuális hangerőkkel és panorámával, nem csak az ismételt részt. Az eredeti dal és az egyes sávok fájljai változatlanok maradnak.',
     empty: 'Először bontsd sávokra a dalt.',
     silent: 'A mentéshez legalább egy sávnak hallhatónak kell lennie.',
     saving: 'Keverés mentése…',
@@ -74,7 +74,7 @@ export const stemMaster: Record<Language, {
   },
   de: {
     save: 'Mix als neuen Track speichern',
-    description: 'Speichert den ganzen Song mit den aktuellen Pegeln und Panoramaeinstellungen, nicht nur die Schleife. Das Original bleibt unverändert.',
+    description: 'Der neue Track enthält den ganzen Song mit den aktuellen Pegeln und Panoramaeinstellungen, nicht nur die Schleife. Das Original und die einzelnen Stem-Dateien bleiben unverändert.',
     empty: 'Zuerst den Song in Stems aufteilen.',
     silent: 'Zum Speichern muss mindestens ein Stem hörbar sein.',
     saving: 'Mix wird gespeichert…',
@@ -83,7 +83,7 @@ export const stemMaster: Record<Language, {
   },
   sl: {
     save: 'Shrani miks kot novo skladbo',
-    description: 'Shrani celotno skladbo s trenutnim razmerjem glasnosti in panoramo, ne le zanke. Izvirnik ostane nespremenjen.',
+    description: 'Nova skladba vsebuje celotno pesem s trenutnim razmerjem glasnosti in panoramo, ne le zanke. Izvirnik in datoteke posameznih stez ostanejo nespremenjeni.',
     empty: 'Najprej razdeli skladbo na steze.',
     silent: 'Za shranjevanje mora biti slišna vsaj ena steza.',
     saving: 'Shranjevanje miksa…',

@@ -182,27 +182,34 @@ function SaveMix({ stems, channels, onSaveMix, mixDisabled }: {
   const { language } = useI18n();
   const words = stemMaster[language];
   const busy = useRef(false);
-  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [saving, setSaving] = useState(false);
+  const [savedMix, setSavedMix] = useState<Parameters<typeof onSaveMix>[0] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const active = stems.map(stem => channels[stem] ?? freshChannel());
-  const audible = active.some(channel => heardGain(channel, active) > 0);
-  const disabled = mixDisabled || !audible || state === 'saving';
+  const mix = useMemo(() => {
+    const active = stems.map(stem => channels[stem] ?? freshChannel());
+    return {
+      levels: Object.fromEntries(stems.map((stem, index) => [stem, heardGain(active[index], active)])),
+      pans: Object.fromEntries(stems.map((stem, index) => [stem, clampPan(active[index].pan)])),
+    };
+  }, [channels, stems]);
+  const saved = savedMix !== null && stems.every(stem =>
+    savedMix.levels[stem] === mix.levels[stem] && savedMix.pans[stem] === mix.pans[stem]);
+  const audible = Object.values(mix.levels).some(level => level > 0);
+  const disabled = mixDisabled || !audible || saving;
 
   const save = async () => {
     if (disabled || busy.current) return;
     busy.current = true;
-    setState('saving');
+    setSaving(true);
+    setSavedMix(null);
     setError(null);
     try {
-      await onSaveMix({
-        levels: Object.fromEntries(stems.map((stem, index) => [stem, heardGain(active[index], active)])),
-        pans: Object.fromEntries(stems.map((stem, index) => [stem, clampPan(active[index].pan)])),
-      });
-      setState('saved');
+      await onSaveMix(mix);
+      setSavedMix(mix);
     } catch (reason) {
-      setState('idle');
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
+      setSaving(false);
       busy.current = false;
     }
   };
@@ -210,11 +217,11 @@ function SaveMix({ stems, channels, onSaveMix, mixDisabled }: {
   return (
     <div className="min-w-0 space-y-1 break-words text-xs text-zinc-600 dark:text-zinc-300">
       <SecondaryButton className="max-w-full whitespace-normal" disabled={disabled} onClick={() => void save()}>
-        {state === 'saving' ? words.saving : words.save}
+        {saving ? words.saving : words.save}
       </SecondaryButton>
       <p>{words.description}</p>
       {!audible && <p>{stems.length ? words.silent : words.empty}</p>}
-      {state === 'saved' && <p role="status">{words.saved}</p>}
+      {saved && <p role="status">{words.saved}</p>}
       {error !== null && <ErrorNote compact text={words.failed} detail={error} onClose={() => setError(null)} />}
     </div>
   );
@@ -867,8 +874,11 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
           </div>
         );
       })}
-      <p className="text-[11px] leading-5 text-zinc-500">{t('stemMixNote')}</p>
-      {onSaveMix && <SaveMix key={sourceKey} stems={stems} channels={channels} onSaveMix={onSaveMix} mixDisabled={mixDisabled} />}
+      {onSaveMix ? (
+        <SaveMix key={sourceKey} stems={stems} channels={channels} onSaveMix={onSaveMix} mixDisabled={mixDisabled} />
+      ) : (
+        <p className="text-[11px] leading-5 text-zinc-500">{t('stemMixNote')}</p>
+      )}
     </div>
   );
 };
