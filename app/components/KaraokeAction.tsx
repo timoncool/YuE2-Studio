@@ -191,7 +191,13 @@ export const KaraokeAction: React.FC<{
     if (!lyrics.trim()) {
         const strings = toolsPageStrings[language];
         const names = new Intl.DisplayNames([language], { type: 'language' });
-        const hint = song.generationParams?.vocal_language;
+        const { vocal_language, recipe, parameters } = song.generationParams ?? {};
+        let hint = vocal_language;
+        if (hint === undefined && recipe && typeof recipe === 'object' && !Array.isArray(recipe)
+            && 'family' in recipe && recipe.family === 'ace_music'
+            && parameters && typeof parameters === 'object' && !Array.isArray(parameters) && 'language' in parameters) {
+            hint = parameters.language;
+        }
         const code = typeof hint === 'string' ? hint.trim().toLowerCase() : '';
         const vocalLanguage = languageChoices.get(song.id) ?? (vocalLanguages.includes(code) ? code : '');
         const recognise = () => attempt('words', async () => {

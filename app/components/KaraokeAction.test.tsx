@@ -133,12 +133,46 @@ describe('the karaoke action by the state of the recogniser', () => {
 });
 
 describe('the karaoke action for the song', () => {
+  const flash = { family: 'ace_music', recipe: { family: 'ace_music' }, parameters: { language: ' ZH ' } };
+
   it.each([
-    { choice: null, code: 'zh' },
-    { choice: 'Japanese', code: 'ja' },
-    { choice: 'Detect automatically', code: '' },
-  ])('recognises with the saved vocal language or the explicit choice: $choice', async ({ choice, code }) => {
-    const track = { ...song, lyrics: '  ', generationParams: { vocal_language: ' ZH ' } };
+    { settings: flash, label: 'Chinese', code: 'zh' },
+    { settings: { ...flash, parameters: { language: ' Ja ' } }, label: 'Japanese', code: 'ja' },
+    { settings: { ...flash, vocal_language: 'ko' }, label: 'Korean', code: 'ko' },
+  ])('uses $label from the saved settings for recognition', async ({ settings, label, code }) => {
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: '', source: 'mix' });
+    await show({ ...song, lyrics: '', ditModel: 'audio.cpp', generationParams: settings });
+    expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe(label);
+    await press('Recognise the words');
+    expect(sent('/v1/lyrics/recognise').map(call => call.body)).toEqual([{ song_id: 's1', language: code }]);
+  });
+
+  it.each([
+    { ...flash, parameters: { language: 'auto' } },
+    { ...flash, parameters: { language: 'zh-CN' } },
+    { ...flash, parameters: { language: ['ja'] } },
+    { ...flash, parameters: null },
+    { ...flash, recipe: { family: 'other' } },
+    { ...flash, recipe: 'ace_music' },
+    { ...flash, vocal_language: 'xx' },
+    { ...flash, vocal_language: null },
+    { language: 'ja', parameters: flash.parameters },
+  ])('keeps automatic detection for settings %j', async settings => {
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: '', source: 'mix' });
+    await show({ ...song, lyrics: '', generationParams: settings });
+    expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe('Detect automatically');
+    await press('Recognise the words');
+    expect(sent('/v1/lyrics/recognise').map(call => call.body)).toEqual([{ song_id: 's1' }]);
+  });
+
+  const legacy = { vocal_language: ' ZH ' };
+  it.each([
+    { choice: null, code: 'zh', settings: legacy },
+    { choice: 'Japanese', code: 'ja', settings: legacy },
+    { choice: 'Detect automatically', code: '', settings: legacy },
+    { choice: 'Detect automatically', code: '', settings: flash },
+  ])('recognises with the saved vocal language or the explicit choice: $choice ($code, $settings)', async ({ choice, code, settings }) => {
+    const track = { ...song, lyrics: '  ', generationParams: settings };
     let finish!: (response: Response) => void;
     answers['POST /v1/lyrics/recognise'] = () => new Promise(resolve => { finish = resolve; });
     answers['PUT /v1/library/songs/s1/lyrics'] = () => Response.json({});
