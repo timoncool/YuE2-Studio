@@ -1814,22 +1814,25 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     let model_manager = ModelManager::from_environment()?;
     let generation_models = model_manager.models_directory().to_owned();
     let community_downloads = Arc::new(downloads::Downloader::new(model_manager.models_directory().join("own")));
-    let persisted_components = persisted
+    let fallback_profile = persisted
         .as_ref()
-        .and_then(|settings| settings.selected_component_ids.clone())
-        .filter(|ids| model_manager.picked_components_installed(ids));
+        .and_then(|settings| settings.selected_profile_id.as_deref())
+        .unwrap_or_else(|| hardware::recommended_local_profile());
+    let persisted_components = persisted.as_ref().and_then(|settings| {
+        restored_components(
+            settings.selected_component_ids.as_deref(),
+            fallback_profile,
+            settings.own_backbone.as_deref(),
+            |ids| model_manager.picked_components_installed(ids),
+            |ids| model_manager.installed_component_files(ids),
+        )
+    });
     let (selected_profile_id, selected_component_ids) = match persisted_components {
         Some(ids) => match model_manager::profile_matching(&ids) {
             Some(profile) => (Some(profile.to_owned()), None),
             None => (None, Some(ids)),
         },
-        None => (
-            persisted
-                .as_ref()
-                .and_then(|settings| settings.selected_profile_id.clone())
-                .or_else(|| Some(hardware::recommended_local_profile().into())),
-            None,
-        ),
+        None => (Some(fallback_profile.to_owned()), None),
     };
     let music_server = EngineClient::from_environment();
     let engine_log = engine_log::EngineLog::follow(music_server.http.clone(), music_server.url("/logs"));
@@ -10819,20 +10822,21 @@ async fn compose_setup_status(state: &AppState, mut manager_status: model_manage
             && state.engine_options.read().await.backend == music_engine::yue_server::ComputeBackend::Auto
             && !hardware::hardware().on_processor;
         fields.insert("engine_on_processor".into(), Value::Bool(fell));
-        let active = preset_in_use(state).await;
-        fields.insert("preset".into(), serde_json::json!(active.map(|(id, _)| id)));
-        fields.insert("preset_quant".into(), serde_json::json!(active.map(|(_, quant)| quant)));
+        let own = state.own_backbone.read().await.clone();
+        // The selected variant survives a missing optional decoder; the update plan offers that file.
+        let selected = own.as_deref().and_then(|file| {
+            selected_preset(selected_component_ids.as_deref(), selected_profile_id.as_deref(), file)
+        });
+        fields.insert("preset".into(), serde_json::json!(selected.map(|(id, _)| id)));
+        fields.insert("preset_quant".into(), serde_json::json!(selected.map(|(_, quant)| quant)));
         for ftw in community::catalog().iter().filter(|model| model_manager::is_ftw(model.id)) {
             let key = if ftw.id == model_manager::FTW_V2_MODEL { "ftw_v2_quants" } else { "ftw_quants" };
             fields.insert(key.into(), Value::Array(ftw.files.iter().map(|file| {
                 serde_json::json!({"quant": file.quant, "bytes": file.asset.bytes})
             }).collect()));
-            let selected = state.own_backbone.read().await;
-            if ftw.files.iter().any(|file| Some(file.asset.relative_path) == selected.as_deref()) {
-                fields.insert("companion_supported".into(), Value::Bool(false));
-            }
         }
-        if matches!(active, Some(("ruach-ftw" | "ruach-ftw-v2", _))) {
+        if own.as_deref().and_then(ftw_preset).is_some() {
+            fields.insert("companion_supported".into(), Value::Bool(false));
             let (mut score, mut music) = (None, None);
             ftw_sampling(&mut score, true);
             ftw_sampling(&mut music, false);
@@ -14213,19 +14217,60 @@ const MODEL_PRESETS: &[(&str, &str, &str)] = &[
     ("ruach-ftw-v2", model_manager::FTW_V2_MODEL, model_manager::FTW_DECODER),
 ];
 
-fn matching_preset(ids: &[String], file: &str) -> Option<(&'static str, &'static str)> {
+fn preset_for_file(file: &str, accepts: impl Fn(&str, &str) -> bool) -> Option<(&'static str, &'static str)> {
     MODEL_PRESETS.iter().find_map(|&(preset, model, decoder)| {
-        if !ids.iter().any(|id| id == decoder) { return None; }
+        if !accepts(model, decoder) { return None; }
         let entry = community::catalog().iter().find(|entry| entry.id == model)?;
         let matched = entry.files.iter().find(|f| f.asset.relative_path == file)?;
         Some((preset, matched.quant))
     })
 }
 
+fn matching_preset(ids: &[String], file: &str) -> Option<(&'static str, &'static str)> {
+    preset_for_file(file, |_, decoder| ids.iter().any(|id| id == decoder))
+}
+
+fn ftw_preset(file: &str) -> Option<(&'static str, &'static str)> {
+    preset_for_file(file, |model, _| model_manager::is_ftw(model))
+}
+
+fn restored_components(
+    saved: Option<&[String]>,
+    fallback_profile: &str,
+    own: Option<&str>,
+    picked_installed: impl Fn(&[String]) -> bool,
+    installed_files: impl Fn(&[String]) -> anyhow::Result<model_manager::ProfileModelFiles>,
+) -> Option<Vec<String>> {
+    if let Some(ids) = saved {
+        if picked_installed(ids) {
+            return Some(ids.to_vec());
+        }
+    }
+    ftw_preset(own?)?;
+    let with_installed_decoder = |ids: &[String]| {
+        let candidate = model_manager::with_decoder(ids, model_manager::FTW_DECODER);
+        // A runnable set can still be using the VAE's built-in decoder.
+        installed_files(&candidate).is_ok_and(|files| files.vae_decoder.is_some()).then_some(candidate)
+    };
+    saved.and_then(with_installed_decoder).or_else(|| {
+        with_installed_decoder(&model_manager::profile_components(fallback_profile))
+    })
+}
+
+fn selected_preset(component_ids: Option<&[String]>, profile_id: Option<&str>, file: &str) -> Option<(&'static str, &'static str)> {
+    let profile_ids = profile_id.filter(|_| component_ids.is_none()).map(model_manager::profile_components);
+    component_ids.or(profile_ids.as_deref())
+        .and_then(|ids| matching_preset(ids, file))
+}
+
+fn sampling_preset(component_ids: Option<&[String]>, profile_id: Option<&str>, file: &str) -> Option<(&'static str, &'static str)> {
+    selected_preset(component_ids, profile_id, file).or_else(|| ftw_preset(file))
+}
+
 async fn preset_in_use(state: &AppState) -> Option<(&'static str, &'static str)> {
-    let ids = state.model_selection.read().await.component_ids.clone()?;
-    let own = state.own_backbone.read().await;
-    matching_preset(&ids, own.as_deref()?)
+    let own = state.own_backbone.read().await.clone()?;
+    let selection = state.model_selection.read().await;
+    sampling_preset(selection.component_ids.as_deref(), selection.profile_id.as_deref(), &own)
 }
 
 // Ruach Studio FTW INTEGRATION.md §5. Only fill unset knobs: a saved take or a user's
@@ -22014,6 +22059,81 @@ mod tests {
         assert_eq!(replay["backing_song_id"], "source");
         assert_eq!(replay["output_format"], "wav32");
         assert_eq!(replay["vocals_only"], true);
+    }
+
+    #[test]
+    fn ftw_sampling_follows_only_catalogue_files_when_the_decoder_is_not_selected() {
+        let other_decoder = [model_manager::PRESET_DECODER.to_owned()];
+        for (model, preset) in [(model_manager::FTW_MODEL, "ruach-ftw"), (model_manager::FTW_V2_MODEL, "ruach-ftw-v2")] {
+            for quant in ["Q8_0", "Q6_K", "BF16"] {
+                let file = community::file(model, Some(quant), 24.0).unwrap().asset.relative_path;
+                assert_eq!(sampling_preset(None, Some("quality-q8"), file), Some((preset, quant)));
+                assert_eq!(sampling_preset(Some(&other_decoder), None, file), Some((preset, quant)));
+                assert_eq!(sampling_preset(None, Some("quality-q8"), &format!("own/{file}")), None);
+                assert_eq!(selected_preset(None, Some("quality-q8"), file), None);
+                assert_eq!(selected_preset(Some(&other_decoder), None, file), None);
+            }
+        }
+        let ruach = community::file(model_manager::PRESET_MODEL, Some("Q8_0"), 24.0).unwrap().asset.relative_path;
+        assert_eq!(selected_preset(Some(&other_decoder), None, ruach), Some(("ruach", "Q8_0")));
+        for file in [ruach, "unknown-FTW-Q8_0.gguf"] {
+            assert_eq!(sampling_preset(None, Some("quality-q8"), file), None);
+            assert_eq!(selected_preset(None, Some("quality-q8"), file), None);
+            assert_eq!(restored_components(None, "quality-q8", Some(file), |_| false, |_| panic!("not FTW")), None);
+        }
+    }
+
+    #[test]
+    fn ftw_setup_keeps_the_explicit_variant_while_the_selected_decoder_is_missing() {
+        let base = model_manager::profile_components("quality-q8");
+        let saved = model_manager::with_decoder(&base, model_manager::FTW_DECODER);
+        for (model, preset) in [(model_manager::FTW_MODEL, "ruach-ftw"), (model_manager::FTW_V2_MODEL, "ruach-ftw-v2")] {
+            for quant in ["Q8_0", "Q6_K", "BF16"] {
+                let file = community::file(model, Some(quant), 24.0).unwrap().asset.relative_path;
+                let restored = restored_components(
+                    Some(&saved),
+                    "native",
+                    Some(file),
+                    |ids| ids == saved.as_slice(),
+                    |_| panic!("an explicit set does not require its optional decoder on disk"),
+                );
+                assert_eq!(selected_preset(restored.as_deref(), None, file), Some((preset, quant)));
+            }
+        }
+    }
+
+    #[test]
+    fn ftw_restores_only_an_installed_decoder_on_a_runnable_set() {
+        let saved = model_manager::profile_components("native");
+        let fallback = model_manager::profile_components("quality-q8");
+        let restored = model_manager::with_decoder(&fallback, model_manager::FTW_DECODER);
+        let files = |decoder: Option<&str>| model_manager::ProfileModelFiles {
+            backbone: "backbone.gguf".into(),
+            vae: "vae.gguf".into(),
+            vae_decoder: decoder.map(str::to_owned),
+            transcriber: None,
+            companion: "companion.safetensors".into(),
+        };
+        for model in [model_manager::FTW_MODEL, model_manager::FTW_V2_MODEL] {
+            let own = Some(community::file(model, Some("Q6_K"), 24.0).unwrap().asset.relative_path);
+            let recover = |decoder| restored_components(Some(&saved), "quality-q8", own, |_| false, |ids| {
+                if ids != restored {
+                    anyhow::bail!("missing native backbone");
+                }
+                Ok(files(decoder))
+            });
+            assert_eq!(recover(Some("decoder.gguf")), Some(restored.clone()));
+            assert_eq!(recover(None), None);
+            let explicit = model_manager::with_decoder(&saved, model_manager::PRESET_DECODER);
+            assert_eq!(
+                restored_components(Some(&explicit), "quality-q8", own, |_| true, |_| panic!("keep explicit choice")),
+                Some(explicit)
+            );
+            assert_eq!(
+                restored_components(None, "quality-q8", own, |_| panic!("no saved set"), |_| Ok(files(Some("decoder.gguf")))),
+                Some(restored.clone())
+            );
+        }
     }
 
     #[test]
