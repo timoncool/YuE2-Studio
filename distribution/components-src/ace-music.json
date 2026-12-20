@@ -2192,7 +2192,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -2219,7 +2218,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
@@ -2246,7 +2244,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -2279,7 +2276,6 @@
                 "stream_chunk_policy": "grow",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false
               }
             },
@@ -2303,8 +2299,6 @@
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64,
-                "stream_chunk_policy": "fixed",
-                "stream_frames_per_event": 768,
                 "perf_mode": "off",
                 "stage_release": true,
                 "packed_projections": false
@@ -2975,7 +2969,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -3002,7 +2995,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
@@ -3029,7 +3021,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -3062,7 +3053,6 @@
                 "stream_chunk_policy": "grow",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false
               }
             },
@@ -3086,8 +3076,6 @@
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64,
-                "stream_chunk_policy": "fixed",
-                "stream_frames_per_event": 768,
                 "perf_mode": "off",
                 "stage_release": true,
                 "packed_projections": false
@@ -3758,7 +3746,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -3785,7 +3772,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
@@ -3812,7 +3798,6 @@
                 "stream_chunk_policy": "fixed",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
@@ -3845,7 +3830,6 @@
                 "stream_chunk_policy": "grow",
                 "stream_frames_per_event": 768,
                 "perf_mode": "off",
-                "stage_release": false,
                 "packed_projections": false
               }
             },
@@ -3869,8 +3853,6 @@
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64,
-                "stream_chunk_policy": "fixed",
-                "stream_frames_per_event": 768,
                 "perf_mode": "off",
                 "stage_release": true,
                 "packed_projections": false

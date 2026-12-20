@@ -6,10 +6,11 @@ const { sets }: { sets: Record<string, { id: string; recipe: MusicRecipe }[]> } 
   JSON.parse(readFileSync('../distribution/components-src/ace-music.json', 'utf8'));
 const audio = sets['audio.cpp'];
 const locales = ['en', 'ru', 'zh', 'ja', 'ko', 'pt', 'hu', 'de'];
-const defaults = {
+const streamDefaults = {
   stream_chunk_policy: 'fixed', stream_frames_per_event: 768,
-  perf_mode: 'off', stage_release: false, packed_projections: false,
+  perf_mode: 'off', packed_projections: false,
 };
+const defaults = { ...streamDefaults, stage_release: false };
 
 it('restricts the new Flash settings to the three audio.cpp profiles', () => {
   expect(audio).toHaveLength(3);
@@ -84,6 +85,21 @@ describe.each(audio)('$id', ({ recipe }) => {
       .toEqual(frames === 31 || frames === 769 ? ['stream_frames_per_event'] : []);
   });
 
+  it('includes only active Flash options in raw preset parameters', () => {
+    for (const [index, { parameters }] of presets.slice(0, 4).entries()) {
+      expect(parameters).toMatchObject({
+        ...streamDefaults, stream: true, stream_chunk_policy: index === 3 ? 'grow' : 'fixed',
+      });
+      expect(parameters).not.toHaveProperty('stage_release');
+    }
+    const offline = presets[4].parameters;
+    expect(offline).toMatchObject({
+      stream: false, stage_release: true, perf_mode: 'off', packed_projections: false,
+    });
+    expect(offline).not.toHaveProperty('stream_chunk_policy');
+    expect(offline).not.toHaveProperty('stream_frames_per_event');
+  });
+
   it('resets edited options across preset switches without submitting hidden fields', () => {
     expect(presets).toHaveLength(5);
     for (const preset of presets.slice(3)) {
@@ -105,10 +121,11 @@ describe.each(audio)('$id', ({ recipe }) => {
         ...offline, stream_chunk_policy: 'grow', stream_frames_per_event: 32,
         perf_mode: 'cuda_perf', packed_projections: true, ...parameters,
       };
-      expect(draft).toMatchObject(defaults);
+      expect(draft).toMatchObject(streamDefaults);
       const restored = recipeParameters(recipe, draft);
       expect(restored.stream).toBe(true);
       expect(restored).not.toHaveProperty('stage_release');
+      expect(recipeParameters(recipe, { ...restored, stream: false }).stage_release).toBe(false);
       expect(invalidFields(recipe, restored, [])).toEqual([]);
     }
   });
