@@ -159,6 +159,7 @@ interface CreatePanelProps {
   queuedScoreComposition: React.RefObject<(() => void) | null>;
   initialData?: { song: Song; timestamp: number; seedMode?: ReuseSeedMode } | null;
   request?: CreateRequest | null;
+  onScoreEditorOpened?: (id: number) => void;
   playlists: Playlist[];
   onCreatePlaylist: (name: string, description: string) => Promise<Playlist | null>;
   /** The playlist new songs go into, which the list beside the form shows; empty for none. */
@@ -622,7 +623,7 @@ function goToField(field?: string): boolean {
   return true;
 }
 
-export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, onCancelAll, musicEngine = 'local', onMusicEngineChange, onPairBadge, onOpenEngines, isGenerating, generationPaused = false, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
+export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, onCancelAll, musicEngine = 'local', onMusicEngineChange, onPairBadge, onOpenEngines, isGenerating, generationPaused = false, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, onScoreEditorOpened, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
   const createLocale = createTextStrings[language];
   const cfgScaleLabel = language === 'en' ? t('cfgScale') : createLocale.createCfgScale;
@@ -1390,7 +1391,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [cancellingRecogniser, setCancellingRecogniser] = useState(false);
   const composeRun = useRef<AbortController | null>(null);
   const [continueCommand, setContinueCommand] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
   const [bedOpen, setBedOpen] = useState(false);
   const [backingSongId, setBackingSongId] = useState('');
   const backingLabel = {
@@ -1840,15 +1840,45 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   // What the editor opens on, taken once the draft record is read and every earlier write of this tab has landed:
   // Apply only goes through while the score still has this identity.
-  const [editorBase, setEditorBase] = useState<(EditorBase & { midi: ArrayBuffer | null }) | null>(null);
+  const [editor, setEditor] = useState<{
+    opening: { requestId: number | undefined } | null;
+    base: (EditorBase & { midi: ArrayBuffer | null }) | null;
+  } | null>(null);
+  const editingScore = editor?.opening === null;
   const openScoreEditor = () => {
+    if (editingScore) return;
     cancelCoverRead();
-    void (async () => {
-      const base = await scoreSession.base();
-      setEditorBase({ ...base, midi: scoreSession.getView().midi });
-      setEditorOpen(true);
-    })();
+    setEditor({ opening: { requestId: request?.id }, base: null });
   };
+  const superseded = editor?.opening && editor.opening.requestId !== request?.id;
+  const editorBase = superseded ? null : editor?.base;
+  const editorOpen = Boolean((yue || packedYue || recipe?.abc) && editorBase && !compositionLocked);
+
+  useEffect(() => {
+    if (!editor) return;
+    if (superseded) {
+      setEditor(current => current === editor ? null : current);
+      return;
+    }
+    if (editor.base) return;
+    let active = true;
+    void scoreSession.base().then(base => {
+      if (!active) return;
+      const midi = scoreSession.getView().midi;
+      setEditor(current => current === editor ? { ...editor, base: { ...base, midi } } : current);
+    });
+    return () => { active = false; };
+  }, [editor, scoreSession, superseded]);
+
+  useLayoutEffect(() => {
+    if (!editorOpen) {
+      if (editor?.opening === null) setEditor(null);
+      return;
+    }
+    if (!editor?.opening) return;
+    setEditor(current => current === editor ? { ...editor, opening: null } : current);
+    if (request?.kind === 'score' && request.edit) onScoreEditorOpened?.(request.id);
+  }, [editor, editorOpen, request, onScoreEditorOpened]);
 
   const repairScore = async () => {
     if (!currentScoreCheck || scoreEditsDisabled || !currentScoreCheck.problem.fixable) return;
@@ -2050,6 +2080,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const lyricsProfilePending = lyricsProfileMissing && (native.loading || native.error);
   useEffect(() => {
     if (!request || appliedRequest.current === request.id) return;
+    // Leave the current score and its draft revision intact until MidiEditor confirms close.
+    if (request.kind === 'score' && request.edit && editingScore) return;
     if (request.kind === 'lyrics' && lyricsProfilePending) return;
     appliedRequest.current = request.id;
     if (request.kind !== 'cross-model-cover') setCrossCover(null);
@@ -2149,7 +2181,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
     // The request uses the form state and actions from the render that received it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request, lyricsProfilePending, lyricsProfileMissing]);
+  }, [request, lyricsProfilePending, lyricsProfileMissing, editingScore]);
 
   const clearDraft = () => {
     setCrossCover(null);
@@ -5180,7 +5212,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </p>}
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
       </footer>
-      {(yue || packedYue || recipe?.abc) && editorOpen && editorBase && !compositionLocked && (
+      {editorOpen && editorBase && (
         <MidiEditor
           source={{
             kind: 'score',
@@ -5200,7 +5232,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               if (words !== null) setLyrics(current => (current.trim() ? current : words));
             },
           }}
-          onClose={() => setEditorOpen(false)}
+          onClose={() => setEditor(null)}
         />
       )}
       {yue && midiCover && (

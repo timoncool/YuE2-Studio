@@ -18,7 +18,7 @@ import { toolResultStrings } from '../i18n/toolResult';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { yue2 } from '../i18n/yue2';
 import { toolDevicesFixture } from './toolDevicesFixture';
-import { DraftConflict, DraftStoreError, setDraftStoreForTests, type DraftStore, type ScoreDraft } from '../services/scoreEditorDraft';
+import { DraftConflict, DraftStoreError, ScoreDraftSession, setDraftStoreForTests, type DraftStore, type ScoreDraft } from '../services/scoreEditorDraft';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
@@ -212,13 +212,14 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy' | 'generationPaused'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
+type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'onScoreEditorOpened' | 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy' | 'generationPaused'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
 function ScoreQueueTestPanel(props: PanelProps) {
   const queueBusy = props.queueBusy ?? Boolean(props.activeJobCount);
   const queuedScoreComposition = useScoreCompositionQueue(queueBusy, true);
   return (
     <Activity mode={props.visible === false ? 'hidden' : 'visible'}>
       <CreatePanel musicEngine={props.musicEngine} onMusicEngineChange={props.onMusicEngineChange} onOpenEngines={props.onOpenEngines} onCancelJob={props.onCancelJob} onGenerate={props.onGenerate ?? (request => sent.push(request))} isGenerating={Boolean(props.activeJobCount)} queueBusy={queueBusy} queuedScoreComposition={queuedScoreComposition} activeJobCount={props.activeJobCount} request={props.request} initialData={props.initialData ?? null}
+        onScoreEditorOpened={props.onScoreEditorOpened}
         generationPaused={props.generationPaused} playlists={props.playlists ?? []} onCreatePlaylist={async () => null} playlistId={props.playlistId ?? ''} onChoosePlaylist={props.onChoosePlaylist ?? (() => undefined)} />
     </Activity>
   );
@@ -1831,6 +1832,124 @@ describe('Create score card', () => {
       await act(async () => { await editor.onApply(abc, null, midi); });
       click(buttonNamed('close editor')!);
     };
+
+    it.each(['close', 'apply'])('consumes a library edit once across %s and panel remount (#770)', async action => {
+      draft();
+      const opened = vi.fn();
+      function LibraryAction({ instance }: { instance: number }) {
+        const [request, setRequest] = React.useState<PanelProps['request']>({ id: 1, kind: 'score', abc: another, edit: true });
+        return <>
+          <button onClick={() => setRequest({ id: 2, kind: 'score', abc: another, edit: true })}>edit again</button>
+          <ScoreQueueTestPanel key={instance} request={request} onScoreEditorOpened={id => {
+            opened(id);
+            setRequest(current => current?.id === id ? null : current);
+          }} />
+        </>;
+      }
+      act(() => root.render(<React.StrictMode><LibraryAction instance={1} /></React.StrictMode>));
+      await flush();
+      expect(lastEditor().abc).toBe(another);
+      expect(opened.mock.calls).toEqual([[1]]);
+      if (action === 'apply') {
+        await act(async () => { await lastEditor().onApply(applied, null, smf(1, 2)); });
+      }
+      click(buttonNamed('close editor')!);
+      await flush();
+      expect(buttonNamed('close editor')).toBeUndefined();
+      const renders = editorSources.length;
+      act(() => root.render(<React.StrictMode><LibraryAction instance={2} /></React.StrictMode>));
+      await flush();
+      expect(editorSources).toHaveLength(renders);
+      expect(notation()).toBe(action === 'apply' ? applied : another);
+      expect(draftRecord.current?.abc).toBe(action === 'apply' ? applied : another);
+      click(buttonNamed('edit again')!);
+      await flush();
+      expect(buttonNamed('close editor')).toBeDefined();
+      expect(lastEditor().abc).toBe(another);
+      expect(opened.mock.calls).toEqual([[1], [2]]);
+    });
+
+    it('keeps the active editor and its draft until confirmed close, then opens only the latest request (#770)', async () => {
+      draft();
+      const opened = vi.fn();
+      const requestEdit = (id: number, abc: string) => {
+        act(() => root.render(panel({ request: { id, kind: 'score', abc, edit: true }, onScoreEditorOpened: opened })));
+      };
+      requestEdit(1, opening);
+      await flush();
+      const dialog = host.querySelector('[aria-label="MIDI editor"]');
+      expect(dialog).not.toBeNull();
+      const active = lastEditor();
+      requestEdit(2, completed);
+      await flush();
+      requestEdit(3, another);
+      await flush();
+      expect(host.querySelector('[aria-label="MIDI editor"]')).toBe(dialog);
+      expect(lastEditor().abc).toBe(opening);
+      expect(notation()).toBe(opening);
+      expect(opened.mock.calls).toEqual([[1]]);
+      await act(async () => { await active.onApply(applied, null, smf(3)); });
+      expect(draftRecord.current?.abc).toBe(applied);
+      click(buttonNamed('close editor')!);
+      await flush();
+      expect(lastEditor().abc).toBe(another);
+      expect(opened.mock.calls).toEqual([[1], [3]]);
+    });
+
+    it('opens a new library score after changing engines unmounts the active editor (#770)', async () => {
+      draft();
+      const opened = vi.fn();
+      function LibraryAction({ id }: { id: number }) {
+        const [engine, select] = React.useState<PanelProps['musicEngine']>('local');
+        return <>
+          <button onClick={() => select('openrouter')}>switch engine</button>
+          <ScoreQueueTestPanel musicEngine={engine} onMusicEngineChange={select}
+            request={{ id, kind: 'score', abc: id === 1 ? opening : another, edit: true }}
+            onScoreEditorOpened={opened} />
+        </>;
+      }
+      act(() => root.render(<LibraryAction id={1} />));
+      await flush();
+      expect(lastEditor().abc).toBe(opening);
+      click(buttonNamed('switch engine')!);
+      await flush();
+      expect(buttonNamed('close editor')).toBeUndefined();
+      act(() => root.render(<LibraryAction id={2} />));
+      await flush();
+      expect(buttonNamed('close editor')).toBeDefined();
+      expect(lastEditor().abc).toBe(another);
+      expect(opened.mock.calls).toEqual([[1], [2]]);
+    });
+
+    it('ignores a late library base after a manual opening and close (#770)', async () => {
+      draft();
+      act(() => root.render(panel({})));
+      await flush();
+      const opened = vi.fn();
+      let release!: () => void;
+      const delayed = new Promise<void>(resolve => { release = resolve; });
+      const original = ScoreDraftSession.prototype.base;
+      const read = vi.spyOn(ScoreDraftSession.prototype, 'base').mockImplementationOnce(async function (this: ScoreDraftSession) {
+        const base = await original.call(this);
+        await delayed;
+        return base;
+      });
+      try {
+        act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: another, edit: true }, onScoreEditorOpened: opened })));
+        await flush();
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(opened).not.toHaveBeenCalled();
+        expect((await openEditor()).abc).toBe(another);
+        expect(opened.mock.calls).toEqual([[1]]);
+        click(buttonNamed('close editor')!);
+        release();
+        await flush();
+        expect(buttonNamed('close editor')).toBeUndefined();
+        expect(opened.mock.calls).toEqual([[1]]);
+      } finally {
+        read.mockRestore();
+      }
+    });
 
     it('keeps a locally applied MIDI and both exact seeds across genre and lyric edits', async () => {
       draft({ lyrics: 'Original words' });

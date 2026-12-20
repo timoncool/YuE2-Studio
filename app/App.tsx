@@ -1996,6 +1996,9 @@ function AppContent() {
   // A track sent to be covered, or a score to sing, opens the form it lands in
   // and waits there as a request until the form takes it.
   const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null);
+  const onScoreEditorOpened = useCallback((id: number) => {
+    setCreateRequest(current => current?.kind === 'score' && current.edit && current.id === id ? null : current);
+  }, []);
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent).detail;
@@ -2287,6 +2290,7 @@ function AppContent() {
                 queuedScoreComposition={queuedScoreComposition}
                 initialData={reuseData}
                 request={createRequest}
+                onScoreEditorOpened={onScoreEditorOpened}
                 playlists={playlists}
                 onCreatePlaylist={createEmptyPlaylist}
                 playlistId={createPlaylistId}
