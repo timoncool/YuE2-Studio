@@ -334,7 +334,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
             <MidiPlayer key={`live-${songId}`} notes={liveNotes} sourceAudioUrl={audioUrl} live chunks={{ done: run.chunks_done, total: run.chunks_total }} />
           )}
           {!running && songMidi && (
-            <div className="grid gap-2">
+            <div className="grid min-w-0 grid-cols-1 gap-2">
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {songMidi.size ? `${tt(`midiSize_${songMidi.size}`)} · ` : ''}{songMidi.instruments.length} {t('midiInstruments')}
               </p>

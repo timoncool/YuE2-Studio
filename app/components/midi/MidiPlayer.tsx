@@ -237,7 +237,7 @@ export const MidiPlayer: React.FC<Props> = ({ notes, sourceAudioUrl, live, chunk
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
   return (
-    <div className="mt-3">
+    <div className="mt-3 min-w-0">
       {sourceAudioUrl && <audio ref={audioRef} crossOrigin="anonymous" src={sourceAudioUrl} preload="metadata" />}
 
       {/* transport */}

@@ -4,8 +4,10 @@ import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../context/I18nContext';
 import { en } from '../../i18n/en';
 import { errorNoteStrings } from '../../i18n/errorNote';
+import { midiEditorStrings } from '../../i18n/midiEditor';
 import { musicSourceStrings } from '../../i18n/musicSource';
 import { toolsPageStrings } from '../../i18n/toolsPage';
+import { toolResultStrings } from '../../i18n/toolResult';
 import { formatSize } from '../../services/fileSize';
 import { toolDevicesFixture } from '../toolDevicesFixture';
 import { MidiTool } from './MidiTool';
@@ -160,7 +162,8 @@ it('loads the finished MIDI even when the in-flight status response was stale', 
   const active = { song_id: songId, title: 'Quick track', size: 'medium', stage: 'transcribing',
     chunks_done: 0, chunks_total: 1, notes: 0, started_ms: 1000, elapsed_ms: 1,
     done: false, error: null, file: null, progress: 0, batch: null };
-  const finished = { ...active, stage: 'done', done: true, chunks_done: 1, progress: 1, file: 'quick-track.mid' };
+  const notes = [{ pitch: 60, start: 299, end: 300, instrument: 'piano' }];
+  const finished = { ...active, stage: 'done', done: true, chunks_done: 1, notes: notes.length, progress: 1, file: 'quick-track.mid' };
   let run: typeof active | typeof finished | null = null;
   const pending: { releaseStatus?: () => void; acceptTranscription?: () => void } = {};
   let midiReads = 0;
@@ -181,7 +184,7 @@ it('loads the finished MIDI even when the in-flight status response was stale', 
     }
     if (url === `/v1/library/songs/${songId}/midi`) {
       midiReads += 1;
-      if (run === finished) return Response.json({ file: finished.file, size: 'medium', instruments: [], notes: [] });
+      if (run === finished) return Response.json({ file: finished.file, size: 'medium', instruments: ['piano'], notes });
     }
     return new Response(null, { status: 404 });
   });
@@ -201,7 +204,19 @@ it('loads the finished MIDI even when the in-flight status response was stale', 
     run = finished;
     await act(async () => pending.releaseStatus!());
     await pollStatus();
-    expect(button(en.midiSave)).toBeDefined();
+    const canvas = host.querySelector('canvas')!;
+    expect(canvas.width).toBeGreaterThan(10000);
+    const roll = canvas.parentElement!;
+    const player = roll.parentElement!;
+    const result = player.parentElement!;
+    expect(roll.classList.contains('overflow-x-auto')).toBe(true);
+    expect(player.classList.contains('min-w-0')).toBe(true);
+    expect(result.matches('.grid.min-w-0.grid-cols-1')).toBe(true);
+    for (const label of [toolResultStrings.en.songFromNotes, midiEditorStrings.en.midiEdEdit, en.midiSave, toolsPageStrings.en.midiDelete]) {
+      const action = button(label);
+      expect(action?.disabled).toBe(false);
+      expect(action?.closest('.flex-wrap')?.parentElement).toBe(result);
+    }
     expect(midiReads).toBe(2);
     await pollStatus();
     expect(midiReads).toBe(2);
