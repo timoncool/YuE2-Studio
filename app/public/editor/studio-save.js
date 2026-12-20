@@ -32,9 +32,30 @@
 	var loaded = false;
 	var appending = false;
 
+	// Drafts can replace a ready buffer without file events. WaveSurfer resets _add during LoadDB.
+	var loadDB = editor.engine.LoadDB;
+	if (typeof loadDB === 'function') {
+		editor.engine.LoadDB = function () {
+			var append = editor.engine.wavesurfer.backend._add;
+			var result = loadDB.apply(this, arguments);
+			if (!append) audioUrl = '';
+			return result;
+		};
+	}
+
+	function discardUnloadedSource() {
+		if (!loaded) audioUrl = '';
+	}
+	editor.listenFor('ShowError', discardUnloadedSource);
+	editor.listenFor('RequestCancelModal', discardUnloadedSource);
+	editor.listenFor('WillDownloadFile', function () {
+		// Every load starts here, even a URL after a cancelled append.
+		appending = false;
+	});
 	editor.listenFor('DidUnloadFile', function () {
 		appending = !!editor.engine.wavesurfer.backend._add;
-		if (!appending) audioUrl = '';
+		// Until the replacement succeeds, cancellation can restore the loaded buffer.
+		if (!loaded && !appending) audioUrl = '';
 	});
 	editor.listenFor('DidLoadFile', function () {
 		// URL and sample loads can complete without DidUnloadFile.
@@ -160,20 +181,35 @@
 		}
 	}
 
+	function keepNativeSpace(event) {
+		if (event.key === ' ' || event.code === 'Space' || event.keyCode === 32) {
+			event.stopPropagation();
+		}
+	}
+
 	function mount() {
 		button.type = 'button';
 		button.textContent = text.save;
 		button.title = text.save;
 		button.setAttribute('data-studio-save', '');
-		button.style.cssText = 'float:right;margin-left:8px;height:18px;max-width:42%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 10px;border:0;border-radius:8px;' +
+		button.style.cssText = 'box-sizing:border-box;min-width:0;max-width:38%;height:26px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 8px;border:0;border-radius:8px;' +
 			'background:linear-gradient(90deg,#f97316,#db2777);color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4)';
 		button.addEventListener('click', save);
+		button.addEventListener('keydown', keepNativeSpace);
+		button.addEventListener('keypress', keepNativeSpace);
 		status.setAttribute('role', 'status');
 		status.style.cssText = 'display:none;position:fixed;right:14px;bottom:76px;z-index:9999;max-width:420px;padding:8px 12px;border-radius:8px;' +
 			'color:#fff;font:13px system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)';
 		status.addEventListener('click', function () { show('', false); });
 		document.body.appendChild(status);
-		document.querySelector('.pk_ftr .pk_wavescroll').before(button);
+		// Keep the pan strip at its original width; only the meters share this row.
+		var meters = document.querySelector('.pk_ftr .pk_volpar').parentElement;
+		var row = document.createElement('div');
+		row.style.cssText = 'display:flex;clear:both;align-items:center;gap:12px;';
+		meters.style.flex = '1';
+		meters.style.minWidth = '0';
+		meters.before(row);
+		row.append(meters, button);
 	}
 
 	if (document.body) mount();
