@@ -5,7 +5,8 @@
 여러분의 컴퓨터에서 직접 실행되는 무료 앱을 만듭니다. 음악, 더빙, 음성 등 분야도 다양합니다. 모든 소스 코드는 공개되어 GitHub에 있습니다.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-f1e2b0d5.svg" alt="중국 포함 모든 국가에서. 일회성 후원 · 월간 후원. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-95c924af.svg" alt="러시아, 벨라루스, CIS에서. 월간 구독. Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay" width="370"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava-a6814250.svg" alt="중국 포함 모든 국가에서. 일회성 후원. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP" height="40"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-95c924af.svg" alt="러시아, 벨라루스, CIS에서. 월간 구독. Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay" width="370"></a>
+<br><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD">일회성 후원</a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions">월간 후원</a>
 </p>
 
 ## 왜 중요한가
@@ -164,7 +165,7 @@ Boosty는 Patreon 같은 창작자 후원 플랫폼입니다. 한 번 구독하�
 
 제가 쓰는 비용의 일부일 뿐, 이게 전부는 아닙니다.
 
-- **Claude Code, Max 20× 요금제** — $200 /월. 제 핵심 도구입니다. 사용 한도의 대부분이 버그 수정에 들어가서, 새 앱에 쓸 몫은 거의 남지 않습니다. 영상과 이미지용 스튜디오도 계획하고 있지만, 지금은 말 그대로 그럴 돈이 없습니다. 후원이 모이면 두 번째 계정을 마련해 더 많은 것을 만들 수 있습니다.
+- ~~Claude Code~~ **Codex** — $500 /월. Codex로 버그를 수정하고 업데이트를 테스트하며 각 스튜디오에 새 기능을 추가합니다.
 - **OpenRouter** — ~$50 /월. 테스트용 클라우드 모델입니다. 다른 모델로 결과를 확인하고, 보안 관련 문제와 Claude가 맡기를 거부하는 작업을 처리하며, 모델을 비교해 가장 좋은 것을 고릅니다.
 - **식비와 그 밖의 모든 것**. 저는 다른 직업이 없고, 모든 시간을 여기에 쏟고 있습니다. 그래서 1달러 하나하나가 정말 큰 도움이 됩니다. 여유가 되신다면 조금이라도 보태 주세요.
 - **Cloudflare** — ~$50 /월. 앱을 받쳐 주는 서비스 상당수가 여기서 돌아가고, 사용량이 늘수록 요금도 늘어납니다.

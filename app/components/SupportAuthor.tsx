@@ -4,11 +4,22 @@ import { useI18n } from '../context/I18nContext';
 import { FIELD_HINT_TEXT } from './kit/FieldLabel';
 import { LinkChoice } from './kit/LinkChoice';
 
+const oneTimeDonation = {
+  en: 'One-time donation',
+  ru: 'Разовый донат',
+  zh: '一次性捐助',
+  ja: '一回限りの寄付',
+  ko: '일회성 후원',
+  pt: 'Doação única',
+  hu: 'Egyszeri támogatás',
+  de: 'Einmalige Spende',
+};
+
 const supportOptions = [
   {
-    href: 'https://app.lava.top/timoncool',
+    href: 'https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD',
     title: 'supportAnyCountry',
-    frequency: 'supportAnyCountryDetail',
+    frequency: null,
     currencies: 'RUB · USD · EUR',
     methods: 'supportAnyCountryMethods',
   },
@@ -39,7 +50,9 @@ export const SupportAuthor: React.FC<{ donatePage: string }> = ({ donatePage }) 
             title={t(option.title)}
             variant="neutral"
             meta={<>
-              <span className={"mt-1.5 block font-medium " + FIELD_HINT_TEXT}>{t(option.frequency)}</span>
+              <span className={"mt-1.5 block font-medium " + FIELD_HINT_TEXT}>
+                {option.frequency ? t(option.frequency) : oneTimeDonation[language]}
+              </span>
               {option.currencies && <span className={"block " + FIELD_HINT_TEXT}>{option.currencies}</span>}
             </>}
             detail={t(option.methods).split(paymentBrands).map((part, i) => i % 2

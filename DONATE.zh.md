@@ -5,7 +5,8 @@
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/zh-lava-button-2f0873f1.svg" alt="任何国家，包括中国. 一次性捐助 · 每月支持. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-66348464.svg" alt="来自俄罗斯、白俄罗斯和独联体. 每月订阅. Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay" width="370"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava-2c1e20a5.svg" alt="任何国家，包括中国. 一次性捐助. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP" height="40"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-66348464.svg" alt="来自俄罗斯、白俄罗斯和独联体. 每月订阅. Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay" width="370"></a>
+<br><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD">一次性捐助</a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions">每月支持</a>
 </p>
 
 ## 为什么这很重要
@@ -164,7 +165,7 @@ Boosty 是一个支持创作者的平台，类似 Patreon。订阅一次，之�
 
 这只是我开销中的一部分，而且远远不是全部。
 
-- **Claude Code，Max 20× 套餐** — $200 /月. 我的主力工具。它的额度几乎都花在修 bug 上，留给新应用的所剩无几。视频和图像工作室已经在计划中，但眼下真的没钱去做。有了你的支持，就能再付一个账号的费用，做出更多东西。
+- ~~Claude Code~~ **Codex** — $500 /月. 我用 Codex 修复错误、测试更新，并为各个工作室添加新功能。
 - **OpenRouter** — ~$50 /月. 用于测试的云端模型：我在其他模型上验证效果，处理安全相关的问题和 Claude 拒绝接手的任务，并对比各个模型，挑出最好的。
 - **吃饭和其他一切**. 我没有别的工作，所有时间都投入在这里。所以每一美元都真的有帮助。如果你方便的话，请支持一下。
 - **Cloudflare** — ~$50 /月. 应用背后的很多服务都跑在这里，用量越大，账单越高。

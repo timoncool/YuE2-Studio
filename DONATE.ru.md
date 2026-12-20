@@ -5,7 +5,8 @@
 Я делаю бесплатные приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт и лежит на GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-0bfddc4f.svg" alt="Из любой страны, в том числе из Китая. Разовый донат · Ежемесячная поддержка. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · «Мир» · СБП" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-48d10290.svg" alt="Из России, Беларуси и СНГ. Ежемесячная подписка. Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay" width="370"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ru-lava-8877b21f.svg" alt="Из любой страны, в том числе из Китая. Разовый донат. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · «Мир» · СБП" height="40"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-48d10290.svg" alt="Из России, Беларуси и СНГ. Ежемесячная подписка. Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay" width="370"></a>
+<br><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD">Разовый донат</a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions">Ежемесячная поддержка</a>
 </p>
 
 ## Почему это важно
@@ -164,7 +165,7 @@ Boosty — площадка для поддержки авторов, как Pat
 
 Это лишь некоторые из моих трат, и далеко не единственные.
 
-- **Claude Code, тариф Max 20×** — $200 в месяц. Главный инструмент. Почти все его лимиты уходят на исправление багов, и на новые приложения почти ничего не остаётся. В планах студии для видео и картинок, но на них буквально не хватает денег. Поддержка поможет оплатить второй аккаунт и делать больше.
+- ~~Claude Code~~ **Codex** — $500 в месяц. В Codex я исправляю ошибки, тестирую обновления и добавляю новые функции в студии.
 - **OpenRouter** — ~$50 в месяц. Облачные нейросети для тестов: проверяю работу на других моделях, закрываю вопросы безопасности и задачи, за которые Claude отказывается браться, сравниваю модели и выбираю лучшие.
 - **Еда и всё остальное**. Другой работы у меня нет: всё время уходит на это. Так что каждый доллар правда помогает. Если есть возможность — поддержите.
 - **Cloudflare** — ~$50 в месяц. Там работает много сервисов, на которых держатся приложения, и счёт растёт вместе с нагрузкой.

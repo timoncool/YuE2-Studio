@@ -5,6 +5,7 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { applyUmsDonate } from './ums-donate.mjs';
 import { HU_SITE, ORDER, SAMPLES, SETS, STRINGS } from '../docs/site/strings.mjs';
 import { STUDIO } from '../docs/site/studio.mjs';
 import { GALLERY as GALLERY_BY_LANGUAGE, GALLERY_NAMES } from '../docs/site/gallery.mjs';
@@ -457,6 +458,7 @@ console.log(`[OK] docs/donate.html, docs/donate-img (${syncDonateImages(docs).le
 // The same donation block on GitHub: the Sponsor button, DONATE.<lang>.md and the README widget.
 const { writeGithubDonate, readmesOf } = await import(pathToFileURL(join(dirname(DONATE_MODULE), 'github.mjs')).href);
 const github = writeGithubDonate(join(docs, '..'), { donatePage: `${SITE}donate.html`, readmes: readmesOf(join(docs, '..')) });
+applyUmsDonate(join(docs, '..'));
 console.log(`[OK] .github/FUNDING.yml, DONATE (${github.langs.join(', ')}), README donation widget`);
 
 // The sitemap names every language of the page and ties them together, as the pages do.
