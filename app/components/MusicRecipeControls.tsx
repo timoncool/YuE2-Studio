@@ -127,6 +127,12 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
   const { language, t } = useI18n();
   const adapter = draft.adapter ?? recipe.fields.find(field => field.key === 'adapter')?.default;
   const optionText = (key: string, value: string) => {
+    if (key === 'sampler_mode') {
+      if (value === 'midpoint') return 'Midpoint (Mid)';
+      if (value === 'ab3') return 'AB3';
+      if (value === 'euler') return 'Euler';
+      return value;
+    }
     if (key === 'adapter') {
       if (!value) return recipeText[language].noAdapter;
       const slot = adapterSlots?.[value];
