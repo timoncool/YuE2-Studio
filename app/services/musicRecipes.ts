@@ -55,8 +55,11 @@ export type RecipeRoute = { key: string; engine: RecipeEngine; label: string; pr
 export type RecipeFamily = { value: string; label: string; routes: RecipeRoute[]; ready: boolean; experimental: boolean };
 
 export const recipeKey = (recipe: MusicRecipe) => 'recipe:' + recipe.family;
-export const recipeEngineName = (engine: RecipeEngine, recipe: MusicRecipe) =>
+// Routes without engine_key persist the original catalogue label in preferences.
+const catalogueEngineName = (engine: RecipeEngine, recipe: MusicRecipe) =>
   recipe.engine_title || recipe.engine_key || (engine === 'hotstep' ? 'HOT-Step' : engine);
+export const recipeEngineName = (engine: RecipeEngine, recipe: MusicRecipe) =>
+  engine === 'acemusic-cpp' ? 'acemusic.cpp' : catalogueEngineName(engine, recipe);
 
 /** Saved songs retain the model and runtime name even if the catalogue changes. */
 export function songRecipe(song: Song) {
@@ -85,7 +88,7 @@ export function groupRecipes(audio: NativeProfile[], hotstep: NativeProfile[], a
       family.ready ||= profile.ready;
       family.experimental &&= profile.status === 'experimental';
       const label = recipeEngineName(engine, recipe);
-      const key = JSON.stringify([engine, recipe.engine_key || label]);
+      const key = JSON.stringify([engine, recipe.engine_key || catalogueEngineName(engine, recipe)]);
       let route = family.routes.find(r => r.key === key);
       if (!route) {
         route = { key, engine, label, profiles: [] };

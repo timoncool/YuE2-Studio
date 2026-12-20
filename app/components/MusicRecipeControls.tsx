@@ -58,7 +58,17 @@ export function RecipePicker({ routes, route, selected, onSelect, control }: {
   return <>
     {routes.length > 1 && <div className="space-y-1.5">
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{engine}</p>
-      <CatalogSegments<string> fill label={engine} value={route.key} options={routes.map(r => ({ value: r.key, label: r.label }))}
+      <CatalogSegments<string> fill label={engine} value={route.key} options={routes.map(r => {
+        const available = r.profiles.filter(recipeVariantAvailable);
+        const details = new Set(available.map(profile => profile.recipe.variant));
+        if (available.some(profile => profile.recipe.adapters)) details.add('LoRA');
+        if (available.some(profile => profile.recipe.abc)) details.add('ABC');
+        return {
+          value: r.key,
+          label: r.engine === 'hotstep' && r.profiles[0].recipe.family === 'ace_music' ? 'HOT-Step-CPP' : r.label,
+          detail: [...details].join(' · '),
+        };
+      })}
         onChange={key => { const next = routes.find(r => r.key === key); if (next) onSelect(next); }} />
     </div>}
     <label className="block space-y-1 text-xs">
@@ -181,9 +191,12 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
   return <div className="mb-3 grid grid-cols-2 items-end gap-3">
     {Boolean(recipe.presets?.length) && <div className="col-span-2 flex flex-wrap items-center gap-2" role="group"
       aria-label={recipeText[language].presets}>
-      {recipe.presets?.map((preset, index) => <SecondaryButton key={index} onClick={() => onChange(preset.parameters)}>
-        {preset.label[language] || preset.label.en}
-      </SecondaryButton>)}
+      {recipe.presets?.map((preset, index) => {
+        const label = preset.label[language] || preset.label.en;
+        return <SecondaryButton key={index} onClick={() => onChange(preset.parameters)}>
+          {recipe.family === 'ace_music' ? label.replace(/^Serveurperso · /, 'acemusic.cpp · ') : label}
+        </SecondaryButton>;
+      })}
     </div>}
     {fields.filter(field => !field.group).map(renderField)}
     {[...new Set(fields.map(field => field.group))].map(group => {

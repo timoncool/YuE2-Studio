@@ -4,8 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { describe, expect, test, vi } from 'vitest';
 import { MusicRecipeControls, RecipePicker } from '../components/MusicRecipeControls';
+import type { Song } from '../types';
 import { activeRecipeFields, groupRecipes, invalidFields, preferredRoute, preferredVariant, recipeFieldChange, recipeParameters, reuseRecipeInputs,
-  type MusicRecipe, type RecipeProfile } from './musicRecipes';
+  songRecipe, type MusicRecipe, type RecipeProfile } from './musicRecipes';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 
@@ -18,6 +19,68 @@ function profile(id: string, engine: string, recipe: Partial<MusicRecipe> = {}):
     },
   };
 }
+
+test('Flash keeps legacy route keys and displays only available variants and capabilities per engine', async () => {
+  const flash = { family: 'ace_music', title: 'Flash' };
+  const original = 'Serveurperso · acemusic.cpp';
+  const serve = profile('serve', original, { ...flash, variant: 'Q8', default_for_family: true,
+    presets: [{ label: { en: 'Serveurperso · Fast' }, parameters: {} }] });
+  const hot = profile('hot', 'HOT-Step', { ...flash, variant: 'BF16', adapters: true });
+  const audio = profile('audio', 'audio.cpp', { ...flash, variant: 'F16', abc: true });
+  const hidden = profile('hidden', original, { ...flash, adapters: true, abc: true });
+  const { routes } = groupRecipes([audio], [hot, { ...hot, id: 'duplicate' },
+    { ...profile('Q4', 'HOT-Step', flash), ready: true, installable: false }],
+    [serve, { ...hidden, installable: false }]).get('recipe:ace_music')!;
+  const remembered = JSON.stringify(['acemusic-cpp', original]);
+  expect(routes.map(route => route.label)).toEqual(['audio.cpp', 'HOT-Step', 'acemusic.cpp']);
+  expect(routes[2].key).toBe(remembered);
+  expect(preferredRoute(routes, remembered)).toBe(routes[2]);
+  expect(preferredRoute(routes, JSON.stringify(['hotstep', 'HOT-Step']))).toBe(routes[1]);
+  for (const engine_title of [original, 'Serveurperso']) {
+    const recipe = { ...serve.recipe, engine_title };
+    expect(songRecipe({ ditModel: 'acemusic-cpp', generationParams: { recipe } } as Song))
+      .toEqual({ name: 'Flash · acemusic.cpp', label: 'Flash · Q8 · acemusic.cpp', recipe });
+  }
+  const controls = renderToStaticMarkup(createElement(MusicRecipeControls, {
+    recipe: serve.recipe, draft: {}, adapters: [], invalid: [], control: '', onChange: vi.fn(), onRefresh: vi.fn(),
+  }));
+  expect(controls).toContain('acemusic.cpp · Fast');
+  expect(serve.recipe.presets![0].label.en).toBe('Serveurperso · Fast');
+
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onSelect = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await act(async () => root.render(createElement(RecipePicker, {
+      routes, route: routes[2], selected: serve.id, onSelect, control: '',
+    })));
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(buttons.map(button => [button.firstChild?.textContent, button.querySelector('span')?.textContent]))
+      .toEqual([['audio.cpp', 'F16 · ABC'], ['HOT-Step-CPP', 'BF16 · Q4 · LoRA'], ['acemusic.cpp', 'Q8']]);
+    expect(buttons[2].getAttribute('aria-checked')).toBe('true');
+    for (const [index, button] of buttons.entries()) {
+      await act(async () => button.click());
+      expect(onSelect).toHaveBeenNthCalledWith(index + 1, routes[index]);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test('other multi-engine families show catalogue capabilities without the Flash name override', () => {
+  const audio = profile('Q8', 'Audio', { adapters: true });
+  const hot = profile('F16', 'HOT-Step', { abc: true });
+  const { routes } = groupRecipes([audio], [hot]).get('recipe:family')!;
+  const host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(createElement(RecipePicker, {
+    routes, route: routes[0], selected: audio.id, onSelect: vi.fn(), control: '',
+  }));
+  const buttons = [...host.querySelectorAll('[role="radio"]')];
+  expect(buttons.map(button => [button.firstChild?.textContent, button.querySelector('span')?.textContent]))
+    .toEqual([['Audio', 'Q8 · LoRA'], ['HOT-Step', 'F16 · ABC']]);
+});
 
 test('Flash re-render requires a plan, valid codes and a nonzero tempo before submitting', () => {
   const { recipe } = profile('flash', 'acemusic-cpp', { family: 'ace_music', fields: [
