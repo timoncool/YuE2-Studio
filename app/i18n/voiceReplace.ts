@@ -226,4 +226,32 @@ const de: Words = {
   trainSet: 'Aufnahmesatz', trainNewSet: 'Neuer Satz', trainRemove: 'Aufnahme entfernen', trainRecordings: 'Aufnahmen', trainPastNone: 'Keine früheren Trainings.',
 };
 
-export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt, hu, de };
+const sl: Words = {
+  tabReplace: 'Zamenjaj', tabPick: 'Glasovi', tabTrain: 'Lasten glas',
+  song: 'Pesem', songHint: 'Katerakoli pesem z vokalom.', voiceHint: 'Pripravljen glas iz kataloga ali vzorec dolžine 10–25 sekund.',
+  voiceKind: 'Glas', kindReady: 'Pripravljen glas', kindSample: 'Iz vzorca',
+  voice: 'Glas', chooseVoice: 'Izberite glas', pickMore: 'Izberi več glasov', noVoices: 'Glasov še ni.', pickVoice: 'Izberi glas',
+  sample: 'Vzorec', sampleHint: '10–25 sekund enega samega glasu brez glasbe – govorjeno ali peto.', samplePiece: 'Uporabljeno je {from}–{to}', samplePieceChange: 'Spremeni izsek',
+  settings: 'Nastavitve', pitch: 'Višina, poltoni', closeness: 'Podobnost glasu', closenessNone: 'Pri tem glasu podobnosti ni mogoče nastaviti.',
+  engine: 'Pogon', engineAuto: 'Samodejno', engineFast: 'Hiter', engineFastMetal: 'Hiter (Metal)', engineSpare: 'Nadomestni pogon', engineNvidiaOnly: 'Le z grafično kartico NVIDIA',
+  model: 'Model', modelSeed: 'Katerikoli jezik (Seed-VC)', modelSoulx: 'Za petje – angleščina, kitajščina, kantonščina (SoulX-Singer)',
+  replace: 'Zamenjaj vokal', preview: 'Poslušaj izsek', previewRun: 'Poslušaj', previewNote: 'Samo glas, brez glasbe',
+  previewFragment: 'Izsek pesmi', download: 'Prenesi', downloadSize: 'Prenesi · {size}', downloading: 'Prenašam …', retry: 'Poskusi znova', restart: 'Zaženi znova',
+  stageQueued: 'V čakalni vrsti', stageSeparating: 'Ločujem vokal', stageConverting: 'Zamenjujem vokal', cancelling: 'Preklicujem …',
+  waitSong: 'Čaka na pesem', waitScore: 'Čaka na notni zapis', waitTraining: 'Čaka na treniranje',
+  waitEngine: 'Čaka na pogon', waitReplace: 'Čaka na drugo zamenjavo vokala', waitSeparation: 'Čaka na ločevanje vokala',
+  trainingNow: 'Pravkar se trenira glas. Zamenjava vokala se začne potem.',
+  resultSaved: 'Nova različica shranjena', play: 'Predvajaj', compare: 'Primerjaj z izvirnikom', compareNote: 'Glasnost se lahko razlikuje',
+  openLibrary: 'Odpri v knjižnici', anotherVoice: 'Drug glas', existing: 'Ta različica že obstaja', open: 'Odpri',
+  details: 'Podrobnosti', savedVia: 'Shranjeno z {engine}', failedGeneric: 'Vokala ni bilo mogoče zamenjati.', pickSample: 'Izberite vzorec',
+  jobs: 'Zamenjave vokala', jobInSong: '{song} · {label}',
+  trainName: 'Ime glasu', trainEpochs: 'Epohe', trainEpochsHint: 'Ostalo izbere pogon sam.', trainSettings: 'Nastavitve',
+  trainStart: 'Treniraj glas', trainCloseNote: 'Ta razdelek lahko zaprete – treniranje teče naprej.',
+  trainReady: 'Glas „{name}“ je pripravljen', singWith: 'Zapoj s tem glasom', retryInstall: 'Znova poskusi namestitev',
+  trainPast: 'Prejšnja treniranja', trainNoNvidia: 'Lastne glasove je mogoče trenirati le na grafični kartici NVIDIA.', trainSingBySample: 'Zapoj z vzorcem glasu',
+  trainDownload: 'Prenesi komponente za treniranje', trainGathered: 'Zbrano: {time}', trainGatheredGood: 'Zbrano: {time} · 15–40 minut je bolje',
+  trainClean: 'Poje ena oseba – brez glasbe, odmeva ali spremljevalnega petja.', trainReadyShort: 'Glas pripravljen', trainFailedShort: 'Treniranje ustavljeno',
+  trainSet: 'Nabor posnetkov', trainNewSet: 'Nov nabor', trainRemove: 'Odstrani posnetek', trainRecordings: 'Posnetki', trainPastNone: 'Ni prejšnjih treniranj.',
+};
+
+export const voiceReplaceStrings: Record<Language | 'sl', Words> = { ru, en, ja, ko, zh, pt, hu, de, sl };

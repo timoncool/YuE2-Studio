@@ -18,7 +18,24 @@ const en = {
   trainingDropHint: 'One person singing, no music and no echo: WAV, MP3, FLAC, OGG, M4A, AIFF. The more clean recordings, the closer the voice.',
 };
 
-export const voicesPageStrings: Record<Language, typeof en> = {
+export const voicesPageStrings: Record<Language | 'sl', typeof en> = {
+  sl: {
+    nav: 'Zamenjava vokala',
+    heading: 'Zamenjava vokala',
+    installed: 'Moji glasovi',
+    catalog: 'Katalog',
+    training: 'Trenirajte svoj glas',
+    empty: 'Glasov še ni. Izberite pripravljen glas ali natrenirajte svojega.',
+    openCatalog: 'Izberi iz kataloga',
+    applyVoice: 'Zapoj s tem glasom',
+    addVoice: 'Dodaj glas',
+    allVoices: 'Vsi glasovi',
+    pitch: 'Višina, poltoni',
+    blend: 'Podobnost glasu',
+    trainingIntro: 'Natrenirajte svoj glas s posnetki osebe, ki poje brez glasbe. Studio ga trenira na vaši grafični kartici NVIDIA in končani glas samodejno namesti.',
+    trainingDropTitle: 'Sem povlecite posnetke petja',
+    trainingDropHint: 'Poje ena oseba, brez glasbe in odmeva: WAV, MP3, FLAC, OGG, M4A, AIFF. Več čistih posnetkov kot dodate, bolj podoben je glas.',
+  },
   en,
   de: {
     nav: 'Gesang ersetzen',

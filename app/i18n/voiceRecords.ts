@@ -7,7 +7,13 @@ const russian = (count: number) => {
   return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? 'записи' : 'записей';
 };
 
-const forms: Record<Language, (count: number) => string> = {
+const forms: Record<Language | 'sl', (count: number) => string> = {
+  sl: count => {
+    const lastTwo = count % 100;
+    if (lastTwo === 1) return 'posnetek';
+    if (lastTwo === 2) return 'posnetka';
+    return lastTwo === 3 || lastTwo === 4 ? 'posnetki' : 'posnetkov';
+  },
   ru: russian,
   en: count => (count === 1 ? 'recording' : 'recordings'),
   de: count => (count === 1 ? 'Aufnahme' : 'Aufnahmen'),
@@ -19,4 +25,4 @@ const forms: Record<Language, (count: number) => string> = {
 };
 
 /** "1 recording", "5 записей": the number of recordings of a voice set in the window's language. */
-export const recordingCount = (language: Language, count: number) => `${count} ${forms[language](count)}`;
+export const recordingCount = (language: Language | 'sl', count: number) => `${count} ${forms[language](count)}`;
