@@ -17,6 +17,8 @@ import { transcribeWithNativeOpenRouter } from '../services/nativeOpenRouter';
 import { apiUrl } from '../services/apiBase';
 import { openAudioEditor } from '../services/audioEditor';
 import { StemMixer } from './StemMixer';
+import { saveStemMaster } from '../services/stemMaster';
+import { compatibleNativeStems } from '../services/separationStems';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import type { NativeLibrarySong, YueRequest } from '../types';
 import { ControlFoleyTool } from './ControlFoleyTool';
@@ -149,7 +151,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [snapshot, setSnapshot] = useState<{ status: SeparationStatus; settingsRevision: number } | null>(null);
   const status = snapshot?.status ?? null;
   const settingsSyncPending = pending !== null || snapshot?.settingsRevision !== settingsRevision;
-  const [nativeStems, setNativeStems] = useState<{ songId: string; stems: string[] } | null>(null);
+  const [nativeStems, setNativeStems] = useState<{
+    songId: string; stems: string[]; revision?: string; separation: SeparationStatus | null;
+  } | null>(null);
+  if (nativeStems && nativeStems.songId !== songId) setNativeStems(null);
   const stems = nativeStems?.songId === songId ? nativeStems.stems : [];
   const [busy, setBusy] = useState(false);
   const downloadRevision = useRef(0);
@@ -196,13 +201,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
     setSongId(current => current || toolsSongOnOpen(playable, runs));
   }, []);
-  const loadSongs = useCallback(async () => {
+  const loadSongs = useCallback(async (chooseOnOpen = true) => {
     try {
       const list = await readNativeSongs();
       const playable = list.filter(song => song.audio_path);
       setSongs(playable);
       setSongsError(null);
-      await chooseSongOnOpen(playable.map(song => song.id));
+      if (chooseOnOpen) await chooseSongOnOpen(playable.map(song => song.id));
     } catch (failure) {
       setSongsError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -250,30 +255,35 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   }, []);
 
   // The separation state, and which stems the chosen track already has.
-  const refresh = useCallback(async () => {
+  const readState = useCallback(async () => {
     const revision = downloadRevision.current;
     const stemRead = ++stemReadRevision.current;
-    const separation = await readStatus<SeparationStatus>('/v1/separation/status');
-    if (revision !== downloadRevision.current || settingsRevision !== stemWrite.revision) return;
-    setSnapshot({ status: separation, settingsRevision });
-    if (songId) {
-      const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
-      if (revision !== downloadRevision.current || settingsRevision !== stemWrite.revision || stemRead !== stemReadRevision.current) return;
-      setNativeStems({ songId, stems: body.stems });
+    const stale = () => revision !== downloadRevision.current || settingsRevision !== stemWrite.revision
+      || stemRead !== stemReadRevision.current;
+    try {
+      const separation = await readStatus<SeparationStatus>('/v1/separation/status');
+      if (stale()) return;
+      setSnapshot({ status: separation, settingsRevision });
+      if (songId) {
+        const body = await readStatus<{ song_id?: string; stems: string[]; revision?: string }>(
+          `/v1/library/songs/${encodeURIComponent(songId)}/stems`);
+        if (stale()) return;
+        const validSource = body.song_id === songId && typeof body.revision === 'string' && body.revision.trim()
+          && compatibleNativeStems(body.stems).length === body.stems.length;
+        setNativeStems({ songId, stems: body.stems, revision: validSource ? body.revision : undefined, separation });
+      }
+      setStatusError(null);
+    } catch (problem) {
+      if (stale()) return;
+      setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
     }
   }, [songId, settingsRevision]);
 
-  // a read that fails is shown beside the tool, and the next one that works takes it away
-  const readState = useCallback(async () => {
-    try {
-      await refresh();
-      setStatusError(null);
-    } catch (problem) {
-      setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
-    }
-  }, [refresh]);
-
-  useEffect(() => poll(readState, 1000), [readState]);
+  const currentRead = useRef(readState);
+  useEffect(() => {
+    currentRead.current = readState;
+    return poll(readState, 1000);
+  }, [readState]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
     if (settingsDisabled || stemWrite.pending || snapshot?.settingsRevision !== stemWrite.revision) return;
@@ -305,7 +315,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       setBusy(false);
       return;
     }
-    await readState();
+    await currentRead.current();
     setBusy(false);
   };
 
@@ -320,7 +330,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       setBusy(false);
       return;
     }
-    await readState();
+    // A scheduled poll can supersede this refresh before either status request returns.
+    setNativeStems(previous => previous?.songId === songId ? { ...previous, separation: null } : previous);
+    await currentRead.current();
     setBusy(false);
   };
 
@@ -384,6 +396,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const chosen = songs.find(song => song.id === songId);
   const restoreTrack = restoreSongs?.find(song => song.id === songId);
   const chosenIsStem = derivedBy(restoreTrack, 'stems') || (!isRestore && derivedBy(chosen, 'stems'));
+  const mixRevision = chosen && !chosenIsStem && nativeStems?.songId === songId ? nativeStems.revision : undefined;
   const libraryError = isRestore ? restoreLibrary.error?.message : songsError;
   const libraryEmpty = isRestore
     ? restoreLibrary.isSuccess && restoreSongs?.length === 0
@@ -500,8 +513,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
           result={stems.length > 0 && songId && (
             <StemMixer
               // the audio graph is wired once for a set of stems: another set is another mixer
-              key={`${songId}:${stems.join(',')}`}
+              key={JSON.stringify([songId, stems, nativeStems?.revision])}
               stems={stems}
+              mixDisabled={busy || running || settingsSyncPending || Boolean(statusError || songsError)
+                || nativeStems?.separation !== status}
+              onSaveMix={mixRevision ? async mix => {
+                await saveStemMaster(songId, mixRevision, mix);
+                await loadSongs(false);
+              } : undefined}
               urlFor={stem => apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`)}
               mixUrl={apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`)}
               label={stemLabel}

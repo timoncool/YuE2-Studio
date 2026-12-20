@@ -715,6 +715,152 @@ function restorePanel(language: 'en' | 'ru' = 'en') {
   };
 }
 
+it('saves only the selected song’s current stem revision and keeps the source selected after conflict and success', async () => {
+  const panel = restorePanel();
+  const path = `/v1/library/songs/${sourceTrack.id}/stems`;
+  const derived = { ...secondTrack, metadata: { derived: { tool: 'stems', from: sourceTrack.id, settings: { stem: 'vocals' } } } };
+  let library = [sourceTrack, derived];
+  const list = vi.fn(() => Response.json(library));
+  const active = { song_id: sourceTrack.id, stems: ['vocals'], revision: 'first' };
+  let snapshot: { song_id?: string; stems: string[]; revision?: string } = { ...active, stems: [] };
+  let running = false;
+  let failed = false;
+  let pending: Promise<Response> | undefined;
+  const save = vi.fn((_body: unknown) => {
+    const master = { ...sourceTrack, id: 'master', title: 'Saved mix' };
+    library = [master, ...library];
+    return Response.json(master, { status: 201 });
+  }).mockImplementationOnce(() => Response.json({ error: 'revision changed' }, { status: 409 }));
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return list();
+    if (url === '/v1/separation/status') return Response.json({
+      ...separationReady, run: running ? { song_id: sourceTrack.id, done: false, progress: 0.5, stems: [] } : null,
+    });
+    if (url === path) return failed ? new Response(null, { status: 503 }) : pending || Response.json(snapshot);
+    if (url === `/v1/library/songs/${derived.id}/stems`) return Response.json({ ...active, song_id: derived.id });
+    if (url.endsWith('/stems/master') && init?.method === 'POST') {
+      return save({ url, ...JSON.parse(String(init.body)) });
+    }
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const button = () => panel.button('Save mix as a new track');
+  const volume = () => panel.host.querySelector<HTMLInputElement>(`input[type="range"][max="2"][aria-label$=": ${en.stem_vocals}"]`);
+  const click = () => act(async () => button()!.click());
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(button()).toBeUndefined();
+    for (snapshot of [
+      { stems: active.stems }, { ...active, revision: ' ' }, { ...active, song_id: secondTrack.id },
+      { stems: active.stems, revision: 'missing-id' },
+    ]) {
+      await panel.tick(1000);
+      expect(volume()).not.toBeNull();
+      expect(button()).toBeUndefined();
+    }
+    snapshot = active;
+    running = true;
+    await panel.tick(1000);
+    expect(button()?.disabled).toBe(true);
+    await click();
+    running = false;
+    let finish!: (response: Response) => void;
+    pending = new Promise(resolve => { finish = resolve; });
+    await panel.tick(1000);
+    expect(button()?.disabled).toBe(true);
+    await click();
+    pending = undefined;
+    await act(async () => finish(Response.json(active)));
+    expect(button()?.disabled).toBe(false);
+    failed = true;
+    await panel.tick(1000);
+    expect(button()?.disabled).toBe(true);
+    await click();
+    expect(save).not.toHaveBeenCalled();
+    failed = false;
+    await panel.tick(1000);
+    await act(async () => {
+      const input = volume()!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '0.42');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click();
+    const url = `${path}/master`;
+    expect(save).toHaveBeenCalledExactlyOnceWith({ url, revision: 'first', levels: { vocals: 0.42 }, pans: { vocals: 0 } });
+    expect(panel.host.textContent).toContain('Could not save the mix.');
+    expect(panel.trackInput()?.value).toBe(sourceTrack.title);
+    const reads = list.mock.calls.length;
+    snapshot = { ...active, revision: 'second' };
+    await panel.tick(1000);
+    expect(volume()?.value).toBe('1');
+    expect(panel.host.textContent).not.toContain('Could not save the mix.');
+    await click();
+    expect(save).toHaveBeenLastCalledWith({ url, revision: 'second', levels: { vocals: 1 }, pans: { vocals: 0 } });
+    expect(panel.host.textContent).toContain('Mix saved as a new track.');
+    expect(list.mock.calls.length).toBeGreaterThan(reads);
+    expect(panel.trackInput()?.value).toBe(sourceTrack.title);
+    snapshot = { ...active, revision: 'third', stems: ['drums', 'bass'] };
+    await panel.tick(1000);
+    await click();
+    expect(save).toHaveBeenLastCalledWith({ url, revision: 'third', levels: { drums: 1, bass: 1 }, pans: { drums: 0, bass: 0 } });
+    await panel.pick(derived);
+    expect(button()).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(3);
+  } finally {
+    await panel.close();
+  }
+});
+
+it('keeps the old mix locked when polling overtakes the refresh after separating again', async () => {
+  const panel = restorePanel();
+  const path = `/v1/library/songs/${sourceTrack.id}/stems`;
+  const status = vi.fn(async () => Response.json(separationReady));
+  const separate = vi.fn(() => Response.json({ started: true }));
+  const save = vi.fn((_body: unknown) => Response.json({ id: 'new-master' }, { status: 201 }));
+  let revision = 'old';
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return status();
+    if (url === path) return init?.method === 'POST' ? separate()
+      : Response.json({ song_id: sourceTrack.id, stems: ['vocals'], revision });
+    if (url === `${path}/master`) return save(JSON.parse(String(init?.body)));
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const button = () => panel.button('Save mix as a new track')!;
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(button().disabled).toBe(false);
+    let finishRefresh!: (response: Response) => void;
+    let finishPoll!: (response: Response) => void;
+    status.mockClear()
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finishRefresh = resolve; }))
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finishPoll = resolve; }));
+    await act(async () => panel.button(en.stemsAgain)!.click());
+    const confirm = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === en.replaceStemsConfirm);
+    await act(async () => confirm!.click());
+    expect(separate).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenCalledTimes(1);
+    await panel.tick(1000);
+    expect(status).toHaveBeenCalledTimes(2);
+    await act(async () => finishRefresh(Response.json(separationReady)));
+    expect(button().disabled).toBe(true);
+    await act(async () => button().click());
+    expect(save).not.toHaveBeenCalled();
+    revision = 'new';
+    await act(async () => finishPoll(Response.json(separationReady)));
+    expect(button().disabled).toBe(false);
+    await act(async () => button().click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({ revision: 'new', levels: { vocals: 1 }, pans: { vocals: 0 } });
+  } finally {
+    await panel.close();
+  }
+});
+
 it('explains a stem request blocked by training in Russian and allows a successful retry', async () => {
   const panel = restorePanel('ru');
   const separate = vi.fn(() => Response.json({ started: true }))
