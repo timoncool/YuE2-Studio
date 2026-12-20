@@ -1,10 +1,28 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { RvcBurnTraining } from './RvcBurnTraining';
+import { sa3TrainingText } from './HotStepSa3Training';
+import { RvcBurnTraining, rvcBurnText } from './RvcBurnTraining';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 
+it('provides Slovenian SA3 and RVC training text and keeps the English RVC fallback', () => {
+  expect(sa3TrainingText.sl).toEqual([
+    'Pogon za treniranje',
+    'Potrebne so instrumentalne pesmi z opisom sloga.',
+    'Potrebna je kartica NVIDIA CUDA.',
+    'Trener HOT-Step CUDA ni na voljo.',
+    'Namesti paket za treniranje',
+    'Nameščam paket za treniranje …',
+    'Dolžina izseka (s)',
+  ]);
+  expect(rvcBurnText('sl')).toEqual([
+    'V podatkovni nabor dodajte izoliran posnetek vokala.',
+    'RVC Burn potrebuje kartico NVIDIA CUDA.',
+    'Komponente RVC Burn',
+  ]);
+  expect(rvcBurnText('unknown')).toEqual(rvcBurnText('en'));
+});
 
 it('refreshes instead of waiting for progress when setup starts no download', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

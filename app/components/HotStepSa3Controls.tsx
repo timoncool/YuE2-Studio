@@ -7,7 +7,7 @@ export const hotStepSa3Profile = 'stable-audio-3-medium';
 export const hotStepHeartmulaProfile = 'heartmula-3b-q8_0';
 export type HotStepSa3Draft = NonNullable<YueRequest['hotstep_sa3']>;
 
-const labels: Record<Language, [string, string, string, string]> = {
+const labels: Record<Language | 'sl', [string, string, string, string]> = {
   en: ['Sampler', 'Adapter', 'None', 'Adapter strength'],
   ru: ['Сэмплер', 'Адаптер', 'Без адаптера', 'Сила адаптера'],
   zh: ['采样器', '适配器', '不使用适配器', '适配器强度'],
@@ -16,6 +16,7 @@ const labels: Record<Language, [string, string, string, string]> = {
   pt: ['Amostrador', 'Adaptador', 'Sem adaptador', 'Intensidade do adaptador'],
   hu: ['Mintavételező', 'Adaptáló', 'Nincs', 'Adaptáló erőssége'],
   de: ['Sampler', 'Adapter', 'Keiner', 'Adapter-Stärke'],
+  sl: ['Vzorčevalnik', 'Adapter', 'Brez', 'Moč adapterja'],
 };
 
 export function HotStepSa3Controls({ value, onChange, adapters, control, language, hasSampler = true }: {

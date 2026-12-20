@@ -14,6 +14,7 @@ export const sa3TrainingText: Record<string, [string, string, string, string, st
   pt: ['Motor de treinamento', 'São necessárias faixas instrumentais com descrição de estilo.', 'É necessária uma GPU NVIDIA com CUDA.', 'O treinador HOT-Step CUDA está indisponível.', 'Instalar pacote de treinamento', 'Instalando pacote de treinamento…', 'Duração do trecho (s)'],
   hu: ['Tanítómotor', 'Stílusleírással ellátott hangszeres sávok szükségesek.', 'CUDA-képes NVIDIA GPU szükséges.', 'A HOT-Step CUDA tanítómodul nem érhető el.', 'Tanítási csomag telepítése', 'Tanítási csomag telepítése…', 'Részlet időtartama (mp)'],
   de: ['Trainings-Engine', 'Instrumentale Songs mit Stilbeschreibung sind erforderlich.', 'Eine NVIDIA-CUDA-Karte ist erforderlich.', 'Der HOT-Step-CUDA-Trainer ist nicht verfügbar.', 'Trainingspaket installieren', 'Trainingspaket wird installiert …', 'Ausschnittlänge (s)'],
+  sl: ['Pogon za treniranje', 'Potrebne so instrumentalne pesmi z opisom sloga.', 'Potrebna je kartica NVIDIA CUDA.', 'Trener HOT-Step CUDA ni na voljo.', 'Namesti paket za treniranje', 'Nameščam paket za treniranje …', 'Dolžina izseka (s)'],
 };
 
 const heartSamples: Record<string, string> = {
@@ -25,6 +26,7 @@ const heartSamples: Record<string, string> = {
   pt: 'Descreva o estilo de cada faixa e adicione letras às faixas vocais.',
   hu: 'Írd le minden sáv stílusát, és add meg az énekes sávok dalszövegét.',
   de: 'Beschreib den Stil jedes Tracks und füg Gesangstracks einen Songtext hinzu.',
+  sl: 'Opišite slog vsakega posnetka in posnetkom z vokalom dodajte besedilo.',
 };
 
 const fields = [
