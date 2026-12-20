@@ -19,6 +19,8 @@ use crate::{
     library::{Library, Song},
 };
 
+pub(super) mod transfer;
+
 static ARCHIVES: OnceLock<Mutex<HashMap<String, Arc<NamedTempFile>>>> = OnceLock::new();
 
 fn archives() -> &'static Mutex<HashMap<String, Arc<NamedTempFile>>> {
@@ -164,7 +166,16 @@ fn add_song(
         "{}\n\nPrompt\n{}\n\nLyrics\n{}\n\nSettings\n{settings}\n",
         song.title, song.caption, song.lyrics
     );
-    add_text(zip, &folder, "settings.txt", notes.as_bytes())
+    add_text(zip, &folder, "settings.txt", notes.as_bytes())?;
+    let manifest = serde_json::to_vec(&json!({
+        "format": transfer::FORMAT,
+        "song_id": song.id,
+        "title": song.title,
+        "caption": song.caption,
+        "lyrics": song.lyrics,
+        "audio": audio,
+    }))?;
+    add_text(zip, &folder, "song.json", &manifest)
 }
 
 fn add_file(
@@ -201,7 +212,259 @@ fn add_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{Cursor, Read};
+
+    const SONG: &[u8] = br#"{"format":"ums-song-v1","song_id":"1","title":"","caption":"","lyrics":"","audio":"audio.wav"}"#;
+
+    fn package(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for &(name, data) in entries {
+            let method = if name.ends_with(".json") {
+                CompressionMethod::Deflated
+            } else {
+                CompressionMethod::Stored
+            };
+            zip.start_file(name, SimpleFileOptions::default().compression_method(method))
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn reject(data: &[u8]) {
+        assert!(transfer::inspect(Cursor::new(data)).is_err());
+        assert!(transfer::read(Cursor::new(data), 0).is_err());
+    }
+
+    #[test]
+    fn requires_one_exact_pair_per_folder() {
+        let song = ("a/song.json", SONG);
+        let audio = ("a/audio.wav", b"wave".as_slice());
+        reject(&package(&[]));
+        reject(&package(&[audio, ("a/settings.txt", b"Prompt\nold")]));
+        reject(&package(&[song]));
+        reject(&package(&[song, ("a/audio.wav", b"")]));
+        reject(&package(&[song, ("b/audio.wav", b"wave")]));
+        reject(&package(&[song, audio, ("b/song.json", SONG), ("b/audio.wav", b"x")]));
+        for name in [
+            "a/audio.mp3", "b/settings.txt", "b/audio.wav", "../score.mid",
+            "/score.mid", "a/b/score.mid", "a\\b/score.mid", "C:/score.mid", "a/../score.mid",
+        ] {
+            reject(&package(&[song, audio, (name, b"x")]));
+        }
+        for name in ["audio.", "audio", "audio.123456789", "audio.w-v", "../audio.wav"] {
+            let mut manifest: Value = serde_json::from_slice(SONG).unwrap();
+            manifest["audio"] = json!(name);
+            reject(&package(&[
+                ("a/song.json", &serde_json::to_vec(&manifest).unwrap()),
+                (&format!("a/{name}"), b"x"),
+            ]));
+        }
+        for (field, value) in [
+            ("format", "ums-song-v2"), ("song_id", ""), ("audio", "b/audio.wav"),
+            ("audio", "audio.mp3"), ("command", "unexpected"),
+        ] {
+            let mut manifest: Value = serde_json::from_slice(SONG).unwrap();
+            manifest[field] = json!(value);
+            reject(&package(&[audio, ("a/song.json", &serde_json::to_vec(&manifest).unwrap())]));
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_central_names_even_if_zip_indexes_only_one() {
+        let mut data = package(&[
+            ("a/song.json", SONG), ("a/audio.wav", b"x"), ("a/audio.mp3", b"y"),
+        ]);
+        for offset in 0..=data.len() - 11 {
+            if &data[offset..offset + 11] == b"a/audio.mp3" {
+                data[offset..offset + 11].copy_from_slice(b"a/audio.wav");
+            }
+        }
+        reject(&data);
+    }
+
+    #[test]
+    fn rejects_duplicate_original_names_hidden_by_unicode_paths() {
+        let mut second: Value = serde_json::from_slice(SONG).unwrap();
+        second["song_id"] = json!("2");
+        let mut data = package(&[
+            ("a/song.json", SONG),
+            ("a/audio.wav", b"x"),
+            ("A/song.json", &serde_json::to_vec(&second).unwrap()),
+            ("A/audio.wav", b"y"),
+        ]);
+        let zip = zip::ZipArchive::new(Cursor::new(&data)).unwrap();
+        let start = zip.central_directory_start() as usize;
+        let mut entries = Vec::new();
+        for index in [3, 2] {
+            let file = zip.by_index_data(index).unwrap();
+            entries.push((
+                file.header_start() as usize,
+                file.central_header_start() as usize,
+                file.name_raw().to_vec(),
+            ));
+        }
+        // Insert in reverse order so the earlier header offsets stay valid.
+        for (local, central, override_name) in entries {
+            data[local + 7] &= !0x08;
+            data[central + 9] &= !0x08;
+            data[local + 30] = b'a';
+            data[central + 46] = b'a';
+            let extra = central + 46 + override_name.len();
+            let mut crc = flate2::Crc::new();
+            crc.update(&data[central + 46..extra]);
+            let mut field = 0x7075u16.to_le_bytes().to_vec();
+            field.extend_from_slice(&(5 + override_name.len() as u16).to_le_bytes());
+            field.push(1);
+            field.extend_from_slice(&crc.sum().to_le_bytes());
+            field.extend_from_slice(&override_name);
+            data[central + 30..central + 32].copy_from_slice(&(field.len() as u16).to_le_bytes());
+            data.splice(extra..extra, field);
+        }
+        let footer = data.len() - 22;
+        data[footer + 12..footer + 16].copy_from_slice(&((footer - start) as u32).to_le_bytes());
+        let zip = zip::ZipArchive::new(Cursor::new(&data)).unwrap();
+        assert_eq!(zip.len(), 4);
+        assert_eq!(zip.by_index_data(3).unwrap().name_raw(), b"A/audio.wav");
+        reject(&data);
+    }
+
+    #[test]
+    fn bounds_zip64_extensible_sector_before_parsing() {
+        for length in [16, 1024 * 1024 + 1] {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.set_raw_zip64_extensible_data_sector(vec![0; length].into_boxed_slice());
+            zip.start_file("a/song.json", stored).unwrap();
+            zip.write_all(SONG).unwrap();
+            zip.start_file("a/audio.wav", stored).unwrap();
+            zip.write_all(b"x").unwrap();
+            let data = zip.finish().unwrap().into_inner();
+            if length == 16 {
+                assert_eq!(transfer::inspect(Cursor::new(&data)).unwrap().len(), 1);
+                assert_eq!(transfer::read(Cursor::new(&data), 0).unwrap().1, b"x");
+            } else {
+                for error in [
+                    transfer::inspect(Cursor::new(&data)).unwrap_err(),
+                    transfer::read(Cursor::new(&data), 0).unwrap_err(),
+                ] {
+                    assert_eq!(error.to_string(), "ZIP64 extensible metadata too large");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unreported_duplicate_at_end_of_directory() {
+        let mut data = package(&[("a/song.json", SONG), ("a/audio.wav", b"x")]);
+        let zip = zip::ZipArchive::new(Cursor::new(&data)).unwrap();
+        let start = zip.central_directory_start() as usize;
+        let last = zip.by_index_data(1).unwrap().central_header_start() as usize;
+        let footer = data.len() - 22;
+        let duplicate = data[last..footer].to_vec();
+        let size = (footer - start + duplicate.len()) as u32;
+        data[footer + 12..footer + 16].copy_from_slice(&size.to_le_bytes());
+        data.splice(footer..footer, duplicate);
+        assert_eq!(zip::ZipArchive::new(Cursor::new(&data)).unwrap().len(), 2);
+        reject(&data);
+    }
+
+    #[test]
+    fn rejects_oversized_stored_audio_before_reading_it() {
+        let mut data = package(&[("a/audio.wav", b"x"), ("a/song.json", SONG)]);
+        let central = zip::ZipArchive::new(Cursor::new(&data))
+            .unwrap()
+            .central_directory_start() as usize;
+        let size = (512 * 1024 * 1024 + 1u32).to_le_bytes();
+        // Both compressed and original sizes must agree for Stored entries.
+        for offset in [18, 22, central + 20, central + 24] {
+            data[offset..offset + 4].copy_from_slice(&size);
+        }
+        for error in [
+            transfer::inspect(Cursor::new(&data)).unwrap_err(),
+            transfer::read(Cursor::new(&data), 0).unwrap_err(),
+        ] {
+            assert_eq!(error.to_string(), "Invalid audio storage or size");
+        }
+    }
+
+    #[test]
+    fn rejects_underreported_deflated_manifest() {
+        let mut padded = SONG.to_vec();
+        padded.push(b' ');
+        let mut data = package(&[("a/song.json", &padded), ("a/audio.wav", b"x")]);
+        let central = zip::ZipArchive::new(Cursor::new(&data))
+            .unwrap()
+            .central_directory_start() as usize;
+        // Even the declared prefix is valid JSON; the extra byte must be noticed.
+        for offset in [22, central + 24] {
+            data[offset..offset + 4].copy_from_slice(&(SONG.len() as u32).to_le_bytes());
+        }
+        reject(&data);
+    }
+
+    #[test]
+    fn only_read_checks_selected_audio_crc() {
+        let mut data = package(&[("a/audio.wav", b"wave"), ("a/song.json", SONG)]);
+        let offset = data.windows(4).position(|bytes| bytes == b"wave").unwrap();
+        data[offset] ^= 1;
+        let items = transfer::inspect(Cursor::new(&data)).unwrap();
+        assert_eq!(items[0].caption, "");
+        assert_eq!(items[0].lyrics, "");
+        assert!(transfer::read(Cursor::new(&data), 0).is_err());
+    }
+
+    #[test]
+    fn rejects_excess_tracks_files_and_total_metadata() {
+        for (count, padding, sidecars) in [
+            (17, 1024 * 1024usize, false),
+            (1025, 0, false),
+            (1025, 0, true),
+        ] {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated = stored.compression_method(CompressionMethod::Deflated);
+            for index in 0..count {
+                let mut manifest: Value = serde_json::from_slice(SONG).unwrap();
+                manifest["song_id"] = json!(index.to_string());
+                let mut data = serde_json::to_vec(&manifest).unwrap();
+                data.resize(padding.max(data.len()), b' ');
+                zip.start_file(format!("{index}/song.json"), deflated).unwrap();
+                zip.write_all(&data).unwrap();
+                zip.start_file(format!("{index}/audio.wav"), stored).unwrap();
+                zip.write_all(b"x").unwrap();
+                if sidecars {
+                    for name in ["settings.txt", "score.abc", "score.mid", "transcription.mid"] {
+                        zip.start_file(format!("{index}/{name}"), stored).unwrap();
+                    }
+                }
+            }
+            reject(&zip.finish().unwrap().into_inner());
+        }
+    }
+
+    #[test]
+    fn rejects_links_compressed_audio_and_large_metadata() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("a/song.json", stored).unwrap();
+        zip.write_all(SONG).unwrap();
+        zip.add_symlink("a/audio.wav", "target", stored).unwrap();
+        reject(&zip.finish().unwrap().into_inner());
+
+        // The test writer deflates .json entries, including this audio basename.
+        let mut manifest: Value = serde_json::from_slice(SONG).unwrap();
+        manifest["audio"] = json!("audio.json");
+        reject(&package(&[
+            ("a/song.json", &serde_json::to_vec(&manifest).unwrap()),
+            ("a/audio.json", b"x"),
+        ]));
+
+        let mut padded = SONG.to_vec();
+        padded.resize(1024 * 1024 + 1, b' ');
+        reject(&package(&[("a/song.json", &padded), ("a/audio.wav", b"x")]));
+    }
+
 
     #[test]
     fn same_title_keeps_each_original_and_available_sidecar() {
@@ -210,9 +473,11 @@ mod tests {
         std::fs::create_dir(&media).unwrap();
         let library = Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
         let sheet = "X:1\nT:Song\nM:4/4\nL:1/4\nK:C\nC D E F|]";
+        let caption = "quiet folk\n\nPrompt\nПесня\n\nSettings\n{}";
+        let lyrics = "the words\n\nLyrics\nПрипев";
         let make_song = |file: &str, score: Value| {
             library.create_song(serde_json::from_value(json!({
-            "title": "../Same Name", "audio_path": file, "caption": "quiet folk", "lyrics": "the words",
+            "title": "../Same Name", "audio_path": file, "caption": caption, "lyrics": lyrics,
             "engine_id": "minimaxmusic-cpp",
             "generation_settings": {"abc": score, "seed": 12345},
         })).unwrap()).unwrap()
@@ -224,6 +489,21 @@ mod tests {
         std::fs::write(media.join(format!("{}.mid", one.id)), b"saved midi").unwrap();
 
         let archive = build(&library, [one.id.clone(), two.id.clone()]).unwrap();
+        let items = transfer::inspect(archive.reopen().unwrap()).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].index, 0);
+        assert_eq!(items[0].song_id, one.id);
+        assert_eq!(items[0].title, "../Same Name");
+        assert_eq!(items[0].caption, caption);
+        assert_eq!(items[0].lyrics, lyrics);
+        assert_eq!(items[0].extension, "flac");
+        assert_eq!(items[0].bytes, b"first original".len() as u64);
+        let (item, audio) = transfer::read(archive.reopen().unwrap(), 1).unwrap();
+        assert_eq!(item.index, 1);
+        assert_eq!(item.song_id, two.id);
+        assert_eq!(item.extension, "mp3");
+        assert_eq!(audio, b"second original");
+        assert!(transfer::read(archive.reopen().unwrap(), 2).is_err());
         let mut zip = zip::ZipArchive::new(File::open(archive.path()).unwrap()).unwrap();
         let mut bytes = |name: &str| {
             let mut contents = Vec::new();
