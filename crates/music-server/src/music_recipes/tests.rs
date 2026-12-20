@@ -172,9 +172,17 @@ fn hot_flash_score_checks_utf8_bytes_headers_bars_and_control_markers() {
     assert_eq!(p.payload(&mut request, &plan).unwrap().body["score"], score);
     request.abc = Some(format!("X{score}"));
     assert!(p.payload(&mut request, &plan).is_err());
-    for invalid in ["CDEF|", "K:\nCDEF|", "K:C\nCDEF", "K:C\n|", "K:C\n% CDEF|", "K:C\nV: Vocal|"] {
+    for invalid in [
+        "CDEF|", "K:\nCDEF|", "K:C\nCDEF", "K:C\n|", "K:C\n% CDEF|", "K:C\nV: Vocal|",
+        "K:C\n[K:G]|", "K:C\n\"Am\"|", "K:C\n[V:Vocal] !fermata! +accent+ |",
+        "K:C\n\"^\\\"Am\\\"\"|", "K:C\nC\"^|\"", "K:C\nC[P:|]",
+    ] {
         request.abc = Some(invalid.into());
         assert!(p.payload(&mut request, &plan).is_err(), "{invalid}");
+    }
+    for valid in ["K:C\n[K:G]\"Am\"[ACE]|", "K:C\n[V:Vocal] !fermata! z4|", "K:C\n\"^|\"G|"] {
+        request.abc = Some(valid.into());
+        assert_eq!(p.payload(&mut request, &plan).unwrap().body["score"], valid);
     }
     for marker in ["<|end|>", "<abc>", "</abc>", "\0"] {
         request.abc = Some(format!("K:C\nCDEF|{marker}"));

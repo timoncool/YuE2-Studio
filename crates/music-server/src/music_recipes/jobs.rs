@@ -122,8 +122,29 @@ impl Profile {
                 if matches!(line.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..]) {
                     return false;
                 }
-                let Some((notes, _)) = line.rsplit_once('|') else { return false };
-                notes.bytes().any(|note| matches!(note, b'A'..=b'G' | b'a'..=b'g' | b'z' | b'Z' | b'x' | b'X'))
+                let mut symbols = line.chars();
+                let mut annotation_end = None;
+                let mut has_note_or_rest = false;
+                while let Some(symbol) = symbols.next() {
+                    if let Some(end) = annotation_end {
+                        if symbol == '\\' {
+                            symbols.next();
+                        } else if symbol == end {
+                            annotation_end = None;
+                        }
+                        continue;
+                    }
+                    match symbol {
+                        '"' | '!' | '+' => annotation_end = Some(symbol),
+                        '[' if matches!(symbols.as_str().as_bytes(), [key, b':', ..] if key.is_ascii_alphabetic()) => {
+                            annotation_end = Some(']');
+                        }
+                        'A'..='G' | 'a'..='g' | 'z' | 'Z' | 'x' | 'X' => has_note_or_rest = true,
+                        '|' if has_note_or_rest => return true,
+                        _ => {}
+                    }
+                }
+                false
             });
             ensure!(complete_bar, "Flash ABC requires a complete bar after K:.");
         }
