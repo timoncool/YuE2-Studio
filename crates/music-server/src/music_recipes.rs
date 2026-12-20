@@ -277,6 +277,10 @@ impl Recipe {
             "Invalid runtime IDs"
         );
         if self.has_duration_mode() {
+            ensure!(!set.roles.contains_key("duration_seconds")
+                && !self.fields.iter().any(|field| field.key == "duration_seconds"
+                    || field.wire.as_deref() == Some("duration_seconds")),
+                "duration_seconds is reserved for the Studio request");
             let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
             let prefix = format!("recipe-{package}-");
             ensure!(!self.runtimes.is_empty(), "Duration modes require a managed runtime");

@@ -107,6 +107,29 @@ fn duration_modes_require_the_paired_controls_and_a_managed_runtime() {
 }
 
 #[test]
+fn duration_modes_reserve_request_seconds_in_fields_wires_and_roles() {
+    for engine in [audio_cpp_music::ENGINE, ACEMUSIC, hotstep_cover::ENGINE] {
+        let p = mode_profile(engine);
+        for (key, wire) in [
+            ("duration_seconds", None),
+            ("duration_seconds", Some("other")),
+            ("other", Some("duration_seconds")),
+        ] {
+            let mut set = p.set.clone();
+            let mut field = json!({"key":key,"type":"number","default":120.5,"label":{"en":"Length"}});
+            if let Some(wire) = wire {
+                field["wire"] = json!(wire);
+            }
+            set.recipe.as_mut().unwrap()["fields"].as_array_mut().unwrap().push(field);
+            assert!(validate_set(engine, &set).is_err(), "{engine} {key} {wire:?}");
+        }
+        let mut set = p.set.clone();
+        set.roles.insert("duration_seconds".into(), p.set.roles[&p.recipe.primary].clone());
+        assert!(validate_set(engine, &set).is_err(), "{engine}");
+    }
+}
+
+#[test]
 fn duration_modes_reject_invalid_controls_and_reserved_parameter_aliases() {
     let engine = hotstep_cover::ENGINE;
     let p = mode_profile(engine);
