@@ -224,7 +224,7 @@ describe('r7 app shell', () => {
     expect(host.querySelector(`main[aria-label="${midiEditorTitle}"]`)).not.toBeNull();
   });
 
-  async function playOriginal(head: () => Promise<Response>, nextAudio = true) {
+  async function playOriginal(head: (signal: AbortSignal) => Promise<Response>, nextAudio = true) {
     window.history.replaceState({}, '', '/library');
     const fresh = { ...track, audio_path: 'fresh.flac', updated_at: '123' };
     const next = { ...track, id: 'next', title: 'Next track', audio_path: nextAudio ? track.audio_path : null };
@@ -238,7 +238,7 @@ describe('r7 app shell', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const request = studioRequests((url, init) => {
       if (url === '/v1/library/songs') return Response.json([fresh, next]);
-      if (init?.method === 'HEAD') return head();
+      if (init?.method === 'HEAD') return head(init.signal!);
     });
     await renderStudio();
     const start = `button[aria-label="${en.play}: ${track.title}"]`;
@@ -257,9 +257,11 @@ describe('r7 app shell', () => {
     await fail();
     expect(heads()).toEqual([[source, expect.objectContaining({ cache: 'no-store', method: 'HEAD' })]]);
     const retry = new URL(audio.src);
-    retry.searchParams.delete('retry');
+    expect(retry.searchParams.get('audioVersion')).toBe('original');
+    expect(retry.searchParams.get('v')).toBeTruthy();
+    expect(retry.searchParams.get('v')).not.toBe(new URL(source).searchParams.get('v'));
+    retry.searchParams.set('v', '123');
     expect(retry.href).toBe(source);
-    expect(audio.src).not.toBe(source);
     expect(load).toHaveBeenCalledTimes(2);
     expect(play).toHaveBeenCalledTimes(2);
     expect(audio.playbackRate).toBe(1.25);
@@ -274,6 +276,36 @@ describe('r7 app shell', () => {
     expect(host.textContent).toContain(en.unableToPlay);
     expect(host.textContent).not.toContain(en.songNotAvailable);
     expect(host.querySelector(start)).not.toBeNull();
+  });
+
+  it('recovers without AbortSignal.any or AbortSignal.timeout', async () => {
+    const { fail, load, play } = await playOriginal(async () => new Response(null));
+    vi.stubGlobal('AbortSignal', new Proxy(AbortSignal, {
+      get: (target, key) => key === 'any' || key === 'timeout' ? undefined : Reflect.get(target, key),
+    }));
+    await fail();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts a stalled HEAD after five seconds without declaring the song missing', async () => {
+    const { fail, heads, load } = await playOriginal(signal => new Promise<Response>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await fail();
+      const signal = heads()[0][1]?.signal;
+      await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+      expect(signal?.aborted).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(signal?.aborted).toBe(true);
+      expect(load).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain(en.unableToPlay);
+      expect(host.textContent).not.toContain(en.songNotAvailable);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([404, 503])('reports an original as missing only for a confirmed 404 (HEAD %i)', async status => {

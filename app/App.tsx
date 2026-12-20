@@ -1133,10 +1133,23 @@ function AppContent() {
         const { signal } = loaded.controller;
         // MediaError does not expose the HTTP status. HEAD checks it without downloading the audio again.
         try {
-          const media = await fetch(source.href, {
-            method: 'HEAD', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-          });
+          const probe = new AbortController();
+          const abortProbe = () => {
+            clearTimeout(timer);
+            probe.abort();
+          };
+          const timer = setTimeout(abortProbe, 5000);
+          signal.addEventListener('abort', abortProbe, { once: true });
+          let media: Response;
+          try {
+            media = await fetch(source.href, { method: 'HEAD', cache: 'no-store', signal: probe.signal });
+          } finally {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', abortProbe);
+            if (probe.signal.aborted) missing = false;
+          }
           if (signal.aborted) return;
+          if (probe.signal.aborted) throw new Error('Media check timed out');
           if (activeVersion === 'original') {
             missing = media.status === 404;
             if (media.ok) {
@@ -1150,7 +1163,7 @@ function AppContent() {
                 if (pendingSeekRef.current === recoverySeek) pendingSeekRef.current = null;
               }, { once: true });
               const rate = audio.playbackRate;
-              source.searchParams.set('retry', String(Date.now()));
+              source.searchParams.set('v', `${source.searchParams.get('v') ?? ''}-${Date.now()}`);
               audio.src = source.href;
               audio.load();
               setLibraryPlaybackRate(audio, rate);
