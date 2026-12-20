@@ -43,3 +43,42 @@ test('README Models section gives shared non-commercial terms for all ten adapte
   assert.ok(notice.includes('[Ethio Music](https://huggingface.co/Behailut/Ethio-Music-YuE2)'));
   assert.match(notice, /non-commercial use only/);
 });
+
+test('Flash instructions and comparison tables use the engine picker names', () => {
+  const engines = ['acemusic.cpp', 'HOT-Step-CPP', 'audio.cpp'];
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const quickStart = readme.split('### 6.0 · ACE Music V1 Flash')[1].split('## Models')[0];
+  assert.match(quickStart, /acemusic\.cpp.*ABC.*plan.*codes/i);
+  assert.match(quickStart, /HOT-Step-CPP.*native Flash LoRA/);
+  assert.match(quickStart, /audio\.cpp.*vocal language.*streaming.*Low VRAM/);
+  assert.doesNotMatch(readme.split('## Screenshots')[0], /Serveurperso(?!\/YuE2-GGUF)|HOT-Step\b(?!-CPP)/);
+
+  const benchmark = readme.split('### ACE Music V1 Flash · RTX 4090')[1].split('## Screenshots')[0];
+  const rows = [...benchmark.matchAll(/^\| (\S+) (?:BF16|F16|Q8_0) \|/gm)];
+  assert.deepEqual(rows.map(row => row[1]).sort(), [...engines, ...engines].sort());
+
+  for (const guide of ['creating-music', 'models-and-runtimes', 'getting-started', 'automation-and-development']) {
+    const text = readFileSync(new URL(`../guides/en/${guide}.md`, import.meta.url), 'utf8');
+    const instructions = text.split(/^## (?:What you can do|What runs where|Drive it from an agent)/m)[0];
+    assert.doesNotMatch(instructions, /^(?!### HOT-Step Flash LoRA).*?(?:Serveurperso|HOT-Step\b(?!-CPP))/m, guide);
+    for (const engine of guide === 'getting-started' ? ['acemusic.cpp'] : engines) {
+      assert.ok(instructions.includes(engine), `${guide}: ${engine}`);
+    }
+    if (guide === 'models-and-runtimes') {
+      const comparison = [...instructions.matchAll(/^\| \*\*([^*]+)\*\* \|/gm)];
+      assert.deepEqual(comparison.map(row => row[1]).sort(), [...engines].sort());
+    }
+  }
+});
+
+test('README credits the acemusic.cpp author and distinguishes Hissyfilter code and weight licenses', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes('[Serveurperso](https://github.com/ServeurpersoCom/acemusic.cpp)'));
+  const notice = readme.split('### Model licenses')[1].split(/^- /m).find(item => item.includes('Hissyfilter'));
+  assert.ok(notice.includes('https://huggingface.co/mcnameface/ACE-Music-v1-Flash-hissyfilter'));
+  assert.match(notice, /by mcnameface/);
+  assert.match(notice, /code.*Apache-2\.0/i);
+  assert.match(notice, /weights.*ACE Music v1 Flash Community License Agreement/);
+  assert.ok(notice.includes('https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/blob/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE'));
+  assert.ok(notice.includes('Copyright (c) 2026 TimeDomain, Inc.'));
+});

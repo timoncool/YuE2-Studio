@@ -5,9 +5,9 @@
 ## ACE Music V1 Flash
 
 In Ultimate Music Studio (UMS, formerly YuE2 Studio), open **Create** and choose
-**ACE Music V1 Flash**. Start with **Serveurperso · acemusic.cpp** and leave
+**ACE Music V1 Flash**. Start with **acemusic.cpp** and leave
 **Low VRAM** on **Auto**. Install just the selected quality variant. The model settings
-let you choose another quality or switch to HOT-Step or audio.cpp; see the
+let you choose another quality or switch to HOT-Step-CPP or audio.cpp; see the
 [Flash runtime comparison](models-and-runtimes.md#ace-music-v1-flash).
 
 Pick a prompt example or try this one from the catalogue:
@@ -22,20 +22,20 @@ On audio.cpp, **Vocal language code** can override automatic language selection.
 
 ### Scores, covers and repeat renders
 
-To supply or edit an ABC score, use **Serveurperso**. Paste ABC in the score card or choose
+To supply or edit an ABC score, use **acemusic.cpp**. Paste ABC in the score card or choose
 a score from the library. A cover made this way follows the supplied score; it does not
 send the original recording to Flash as an audio reference. With no input score, **Compose
-an ABC score first** lets the engine write one. HOT-Step and audio.cpp can compose as part
+an ABC score first** lets the engine write one. HOT-Step-CPP and audio.cpp can compose as part
 of generation, but they do not take an ABC score as input in UMS. audio.cpp uses its score
 internally rather than returning an editable score to the library.
 
 Leave **Music codes (CSV) · reuse with original plan** empty for a new composition. If providing
-codes manually, include their original plan. On Serveurperso the default step count follows the sampler
+codes manually, include their original plan. On acemusic.cpp the default step count follows the sampler
 (AB3: 15, Euler: 16) unless you set it yourself. An LM seed of `-1` follows the song seed;
 use a separate nonnegative value to control it independently.
 
-From a completed song, choose **Re-render** to use the saved engine and profile. When a
-Serveurperso take saved both the plan and music tokens, re-rendering can reuse them instead
+From a completed song, choose **Re-render** to use the saved engine and profile. If
+acemusic.cpp saved both the plan and music tokens, re-rendering can reuse them instead
 of running the language model again. Otherwise UMS sends the saved settings to the same
 profile. Re-rendering makes one take, is not an extension or a switch to another engine,
 and requires the saved profile and any selected adapter to remain available. For a different
@@ -44,7 +44,7 @@ engine, start a new take.
 ### HOT-Step Flash LoRA
 
 Use a compatible NVIDIA CUDA device and install the Flash tools under **Training**. Installing
-the tools does not start training. Choose an installed HOT-Step Flash model set and select
+the tools does not start training. Choose an installed HOT-Step-CPP Flash model set and select
 **LM** (music tokens) or **DiT** (audio latents, when the profile offers it). Confirm the
 option to generate new songs from styles and lyrics before starting. Flash training uses
 that synthetic corpus, not the source recordings, and does not clone their performances.

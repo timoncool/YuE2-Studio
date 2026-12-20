@@ -34,7 +34,7 @@ Code, save [docs/mcp-skill.md](../../docs/mcp-skill.md) as `~/.claude/skills/yue
 2. Copy the profile's `music_source` unchanged. Optionally pass it to `music_pair_select`
    to prepare the engine. The source for audio.cpp has `kind: "audio_cpp"`, not `"native"`.
    Submit the following as `song_create` arguments, or as the JSON body of
-   `POST /v1/music/jobs`, for the Serveurperso Q8_0 example above:
+   `POST /v1/music/jobs`, for the acemusic.cpp Q8_0 example above:
 
    ```json
    {
@@ -65,14 +65,14 @@ Code, save [docs/mcp-skill.md](../../docs/mcp-skill.md) as `~/.claude/skills/yue
 2. Call `lora_hf_files` (`GET /v1/adapters/hub/files`) with the `repo` and the same family.
    Read `listing.files` for each file's `slots` and `problem`. For example, using
    `{"repo":"HoppouAI/ACE-Music-v1-Flash-LM-HoppouAI-LoRA","family":"ace-music-v1-flash"}`
-   checks a Flash-named repository whose weights do not use the native HOT-Step format.
+   checks a Flash-named repository whose weights do not use the native HOT-Step-CPP format.
    Do not install files with a reported problem, with no compatible slot, or marked `built_in`.
 3. For a compatible file, call `lora_install_hf` (`POST /v1/adapters/hub/install`) with
    `repo`, `family`, `paths` (the exact file paths shown) and `revision` copied from
    `listing.revision`. If the repository changed, fetch the file list again before retrying.
    A search match or a `.safetensors` extension alone is not evidence of compatibility.
 
-For a HOT-Step Flash profile with the tools and a compatible CUDA device, use its returned
+For a HOT-Step-CPP Flash profile with the tools and a compatible CUDA device, use its returned
 `adapters` list and `adapter_slots` map. Send the selected name as `parameters.adapter` and
 optionally `parameters.adapter_scale`, not the top-level `adapters` array used by YuE2.
 Leave out streaming-only settings for a Flash LoRA render. Installing LoRA weights or the

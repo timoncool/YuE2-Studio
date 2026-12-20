@@ -73,7 +73,7 @@ The finished song appears in **Library**. If the chosen engine returned a score,
 from the song view.
 
 To try **ACE Music V1 Flash** instead, choose that family in **Create** and start with the
-recommended **Serveurperso · acemusic.cpp** variant and **Low VRAM: Auto** when available.
+recommended **acemusic.cpp** engine and **Low VRAM: Auto** when available.
 Install only the selected variant. The [Flash walkthrough](creating-music.md#ace-music-v1-flash)
 has a starting prompt and shows which engine takes an ABC score or a LoRA.
 

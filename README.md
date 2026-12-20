@@ -38,11 +38,15 @@ Already using ACE-Step Studio or MiniMax Music3 Studio? [Copy your songs and pla
 
 ### 6.0 · ACE Music V1 Flash
 
-Choose ACE Music V1 Flash in Create. Start with Serveurperso and Low VRAM on Auto. Install one preset, not all ten. HOT-Step and audio.cpp are alternatives.
+In **Create**, choose **ACE Music V1 Flash**. It’s one model with three alternative engines. Install just one profile:
+
+- **acemusic.cpp** (default) — supply your own ABC score or re-render from a saved plan and its music codes. Start with **Low VRAM** on **Auto**.
+- **HOT-Step-CPP** — use a native Flash LoRA with compatible CUDA hardware and the Flash tools.
+- **audio.cpp** — set the vocal language or keep streaming with **Low VRAM** on.
 
 Try 30 seconds. In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
 
-Enable ABC to compose a score first, or turn it off to go straight to audio. Use Serveurperso for your own ABC. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
+Enable ABC to compose a score first, or turn it off to go straight to audio. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
 
 Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and local analysis of dynamics, frequency balance and stereo width. [Flash guide](guides/en/creating-music.md#ace-music-v1-flash)
 
@@ -50,7 +54,7 @@ Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and l
 
 Local engines run on your computer. OpenRouter is an optional cloud service. In **Models and engines**, apply catalogue updates to see new compatible packages and presets.
 
-- **Flash**: Serveurperso is the default. Auto can load stages one at a time to save VRAM at the cost of a later first sound. [Engine settings and memory requirements](guides/en/models-and-runtimes.md#ace-music-v1-flash)
+- **Flash**: acemusic.cpp is the default. Auto can load stages one at a time to save VRAM at the cost of a later first sound. [Engine settings and memory requirements](guides/en/models-and-runtimes.md#ace-music-v1-flash)
 - **YuE2**: choose the original 3B sets below or Ruach FTW 4.6B v1/v2. The 4.6B models use their own presets; the table is for 3B only.
 
 The original YuE2 set includes the 3B model for the score and audio codes, a VAE for
@@ -91,7 +95,7 @@ Which card runs which part, Linux and AMD details: [Get started](guides/en/getti
 
 ### Make songs
 
-- **ACE Music V1 Flash** — on Serveurperso, keep the original plan and music codes together to render another take without recomposing.
+- **ACE Music V1 Flash** — on acemusic.cpp, keep the original plan and music codes together to render another take without recomposing.
 
 - **YuE2** — a full song up to ten minutes from a style and lyrics, with the score it was sung from.
   Read the score as sheet music, change notes, chords or key and render again: the composition
@@ -134,7 +138,7 @@ Which card runs which part, Linux and AMD details: [Get started](guides/en/getti
 
 ### Train
 
-- **HOT-Step Flash training** — [train LM or supported DiT adapters on CUDA](guides/en/creating-music.md#hot-step-flash-lora). Studio generates training examples from styles and lyrics, not the original audio.
+- **HOT-Step-CPP Flash training** — [train LM or supported DiT adapters on CUDA](guides/en/creating-music.md#hot-step-flash-lora). Studio generates training examples from styles and lyrics, not the original audio.
 - **LoRA on supported models** — a catalogue of ready ones with their authors credited, a search on Hugging Face, and
   training of your own from a folder of songs: lyrics from lyric databases or by ear, styles written
   by listening, a checkpoint in the library in one click.
@@ -172,10 +176,10 @@ Median time from launch to WAV (s) and increase in VRAM (GiB) across three 120-s
 
 | Engine | With ABC | Without ABC |
 | --- | ---: | ---: |
-| Serveurperso BF16 | 47.00 / 11.79 | 36.82 / 11.74 |
-| Serveurperso Q8_0 | 34.00 / 7.98 | 26.15 / 7.94 |
-| HOT-Step BF16 | 52.12 / 11.99 | 43.81 / 12.04 |
-| HOT-Step Q8_0 | 44.24 / 8.71 | 35.12 / 8.73 |
+| acemusic.cpp BF16 | 47.00 / 11.79 | 36.82 / 11.74 |
+| acemusic.cpp Q8_0 | 34.00 / 7.98 | 26.15 / 7.94 |
+| HOT-Step-CPP BF16 | 52.12 / 11.99 | 43.81 / 12.04 |
+| HOT-Step-CPP Q8_0 | 44.24 / 8.71 | 35.12 / 8.73 |
 | audio.cpp F16 | 54.79 / 11.64 | 43.29 / 11.45 |
 | audio.cpp Q8_0 | 44.41 / 8.23 | 33.88 / 8.08 |
 
@@ -400,6 +404,7 @@ under the **Bitstream Vera** licence in [licenses/DejaVu-Sans-score-accidentals-
 
 ### Model licenses
 
+- **[Hissyfilter](https://huggingface.co/mcnameface/ACE-Music-v1-Flash-hissyfilter)** by mcnameface: code under Apache-2.0; weights under the [ACE Music v1 Flash Community License Agreement](https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/blob/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE) (Copyright (c) 2026 TimeDomain, Inc.).
 - **[DeFormer S/M](https://github.com/facebookresearch/DeFormer)** by Meta (facebookresearch) is licensed under [CC BY-NC 4.0](https://github.com/facebookresearch/DeFormer/blob/main/LICENSE). The [original weights](https://huggingface.co/facebook/DeFormer) were converted to GGUF F32 for UMS.
 - **[MuScriptor](https://arxiv.org/abs/2607.08168)** by Kyutai and Mirelo: MIT for the code, CC BY-NC 4.0 for the weights.
 
