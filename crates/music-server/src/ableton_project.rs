@@ -1,12 +1,12 @@
 //! A song as an Ableton Live project folder, zipped: a Live set with the
-//! generated master on an active track, each separated stem on a track that is
-//! switched off, and one track per part of the song's score, at the score's
+//! generated master on an active track, then as many muted stems and MIDI
+//! parts as Live 12 Lite can hold, at the score's
 //! tempo and meter, with the audio and MIDI files beside it in the folders
 //! Live's own "Collect All and Save" uses.
 //!
 //! The project is made from what the song has now: nothing is separated or
 //! transcribed for it, and what it answers says which of the stems and MIDI
-//! the song had. Every file is on its track as a clip at bar 1, written from
+//! the song had. Each arranged clip starts at bar 1, written from
 //! the clips of a set Live 12 saved (see `ableton`). Audio clips are warped
 //! with two markers, the sample's first and last frame, at the set's tempo, so
 //! they play at their own rate. The read-me says which file is on which track
@@ -45,6 +45,13 @@ fn stem_color(stem: &str) -> u32 {
 }
 
 fn label(stem: &str) -> String {
+    match stem {
+        "ac_guitar" => return "Acoustic guitar".into(),
+        "e_guitar" => return "Electric guitar".into(),
+        "pitched_perc" => return "Pitched percussion".into(),
+        "sfx" => return "SFX".into(),
+        _ => {}
+    }
     let mut chars = stem.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
@@ -89,16 +96,17 @@ fn read_me(contents: &Contents, files: &[(String, String)], left_off: &[String])
     let mut text = format!(
         "{title} - YuE2 Studio project for Ableton Live 12\n\n\
          Open \"{title}.als\". The set is at {bpm} BPM in {num}/{den}{tempo_note}.\n\n\
-         Each file is on its track as a clip at bar 1 in Arrangement view, named for the file.\n\
+         Arrangement view: {count} of {LIVE_LITE_TRACKS} audio/MIDI tracks used (Live 12 Lite).\n\
+         Each file in the Track -> file list starts as a clip at bar 1.\n\
          The Master track is the song exactly as it was generated, and it is the one that plays.\n\
-         The separated stems are on tracks that are switched off: turn a track's activator on (and the Master off)\n\
-         to work from the stems instead.\n\
-         Every audio file starts at the song's first sample and has the song's exact length, so at bar 1 they line up.\n\
-         Audio clips are warped in Re-Pitch with a marker at the first and last sample: at this tempo they play at\n\
+         Stem tracks in the set are switched off. Turn off the Master track before enabling or adding stems\n\
+         to avoid playing the mix twice.\n\
+         Audio clips in the set are warped in Re-Pitch with a marker at the first and last sample: at this tempo they play at\n\
          their own speed. Changing the set's tempo changes their speed and pitch together.\n\
          If Live asks for a file, it is in Samples/Imported or MIDI below; if a clip is missing, drag the file\n\
          onto its track at bar 1.\n\n",
-        title = contents.title,
+        title = safe(&contents.title),
+        count = files.len(),
         bpm = contents.bpm,
         num = contents.meter.0,
         den = contents.meter.1,
@@ -112,7 +120,12 @@ fn read_me(contents: &Contents, files: &[(String, String)], left_off: &[String])
         text.push_str(&format!("  {track} -> {file}\n"));
     }
     if !left_off.is_empty() {
-        text.push_str(&format!("\nIn the folder but not on a track (Live 12 Lite holds {LIVE_LITE_TRACKS} tracks):\n"));
+        text.push_str(&format!(
+            "\nFiles in the project folder but not on a track: {} (Live 12 Lite track limit).\n\
+             In Lite, free a track first. Drag each file to the start of bar 1 in Arrangement view\n\
+             on an empty audio track for WAV or an empty MIDI track for MID. Add an instrument for MIDI.\n",
+            left_off.len()
+        ));
         for file in left_off {
             text.push_str(&format!("  {file}\n"));
         }
@@ -573,6 +586,9 @@ mod tests {
         assert!(readme.contains("Drums (separated) -> Samples/Imported/Night_ drive - Drums (separated).wav"));
         assert!(readme.contains("Master -> Samples/Imported/Night_ drive - Master.wav"));
         assert!(readme.contains("as a clip at bar 1"));
+        assert!(readme.contains("Open \"Night_ drive.als\""));
+        assert!(readme.contains("3 of 8 audio/MIDI tracks used"));
+        assert!(!readme.contains("not on a track"));
         assert!(readme.contains("switched off"));
         assert!(readme.contains("not an original recording"));
         assert!(!target.with_extension("zip.part").exists());
@@ -582,6 +598,93 @@ mod tests {
         assert!(write_project(&contents, dir).is_err());
         assert_eq!(std::fs::read_dir(dir).unwrap().count(), files_before);
         assert_eq!(std::fs::read(&original).unwrap(), b"earlier export");
+    }
+
+    #[test]
+    fn twelve_stems_and_midi_survive_the_live_lite_track_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let names = [
+            ("drums", "Drums"), ("bass", "Bass"), ("vocals", "Vocals"), ("piano", "Piano"),
+            ("ac_guitar", "Acoustic guitar"), ("e_guitar", "Electric guitar"), ("wind", "Wind"),
+            ("pitched_perc", "Pitched percussion"), ("keys", "Keys"), ("sitar", "Sitar"),
+            ("sfx", "SFX"), ("strings", "Strings"),
+        ];
+        let wav = |name: &str, sample: f32| {
+            let path = dir.join(format!("{name}.wav"));
+            let audio = audio_post::Stereo::new(vec![sample; 480], vec![-sample; 480], 48_000);
+            crate::audio_pcm::write_wav_f32(&path, &audio).unwrap();
+            path
+        };
+        let midi = smf::write(
+            &[vec![], vec![(0, smf::note_on(0, 62, 90)), (960, smf::note_off(0, 62))]],
+            smf::DIVISION,
+            960,
+        ).unwrap();
+        let contents = Contents {
+            title: "Song".into(),
+            bpm: 100.0,
+            meter: (4, 4),
+            mix: wav("mix", 0.9),
+            stems: names.iter().enumerate().map(|(index, &(id, _))| {
+                (id.to_string(), wav(id, (index + 1) as f32 / 16.0))
+            }).collect(),
+            midi: vec![("Lead (from score)".into(), "Song - Lead (from score).mid".into(), midi)],
+            tempo_from_score: true,
+            score_midi_omitted: false,
+        };
+        let (target, project) = write_project(&contents, dir).unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(target).unwrap()).unwrap();
+        let mut tracks = vec!["Master".to_string()];
+        tracks.extend(names.iter().map(|(_, name)| format!("{name} (separated)")));
+        let mut media: Vec<_> = tracks.iter().map(|name| format!("Samples/Imported/Song - {name}.wav")).collect();
+        media.push("MIDI/Song - Lead (from score).mid".into());
+        assert_eq!(project.tracks, tracks[..8]);
+        assert_eq!(project.left_off, media[8..]);
+        let mut expected = vec!["Song.als".to_string()];
+        expected.extend_from_slice(&media);
+        expected.push("READ ME.txt".into());
+        assert_eq!(project.files, expected);
+        assert_eq!(archive.len(), expected.len());
+        let mut read = |path: &str| {
+            let mut bytes = Vec::new();
+            archive.by_name(&format!("Song Project/{path}")).unwrap().read_to_end(&mut bytes).unwrap();
+            bytes
+        };
+        let sources = std::iter::once(&contents.mix).chain(contents.stems.iter().map(|(_, path)| path));
+        for (path, source) in media.iter().zip(sources) {
+            assert_eq!(read(path), std::fs::read(source).unwrap(), "{path}");
+        }
+        assert_eq!(read(&media[13]), contents.midi[0].2);
+
+        let xml = ableton::gunzip(&read("Song.als")).unwrap();
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let arranged: Vec<_> = document.descendants()
+            .filter(|node| node.has_tag_name("AudioTrack") || node.has_tag_name("MidiTrack"))
+            .collect();
+        assert_eq!(arranged.len(), 8);
+        for (index, track) in arranged.iter().enumerate() {
+            assert!(track.has_tag_name("AudioTrack"));
+            let name = track.descendants().find(|node| node.has_tag_name("UserName")).unwrap();
+            assert_eq!(name.attribute("Value"), Some(tracks[index].as_str()));
+            let paths: Vec<_> = track.descendants().filter(|node| node.has_tag_name("RelativePath"))
+                .filter_map(|node| node.attribute("Value")).filter(|path| !path.is_empty()).collect();
+            assert_eq!(paths, [media[index].as_str()]);
+        }
+        let readme = String::from_utf8(read("READ ME.txt")).unwrap();
+        assert!(readme.contains("8 of 8 audio/MIDI tracks used"));
+        assert!(readme.contains("Turn off the Master track"));
+        assert!(readme.contains("start of bar 1"));
+        assert!(!readme.contains("exact length"));
+        let (placed, overflow) = readme.split_once("Files in the project folder but not on a track: 6").unwrap();
+        for (index, path) in media.iter().enumerate() {
+            assert_eq!(readme.matches(path.as_str()).count(), 1, "{path}");
+            if index < 8 {
+                assert!(placed.contains(&format!("{} -> {path}", tracks[index])));
+            } else {
+                assert!(overflow.lines().any(|line| line.trim() == path));
+            }
+        }
     }
 
     #[test]
