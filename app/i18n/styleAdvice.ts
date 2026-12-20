@@ -1,7 +1,16 @@
 import type { StyleRule } from '../services/songWriting';
 import type { Language } from './translations';
 
-export const styleAdvice: Record<Language, Record<StyleRule | 'title', string>> = {
+export const styleAdvice: Record<Language | 'sl', Record<StyleRule | 'title', string>> = {
+  sl: {
+    title: 'Nasveti za slog', language: 'Začnite z jezikom petja ali „instrumental“.',
+    tempo: 'Za določen tempo končajte z oznako, kot je „120 BPM“.', length: 'Za popoln slog poskusite z 12–50 besedami.',
+    numbers: 'Zvok mer ali števil opišite z glasbenimi izrazi.', negative: 'Navedite zvok, ki ga želite, na primer „solo piano“.',
+    instruction: 'Navodila spremenite v kratke glasbene opise.', artist: 'Opišite zvok ali podajanje izvajalca.',
+    genres: 'Izberite en glavni žanr, da ima aranžma jasno smer.', quality: 'Navedite inštrument ali teksturo, ki ustvarja ta zvok.',
+    instruments: 'Izberite štiri do šest inštrumentov, ki so v ospredju.', voice: 'Opišite lego, barvo ali podajanje glasu.',
+    lyrics: 'Vrstice besedila in oznake delov premaknite v besedilo.',
+  },
   en: {
     title: 'Style suggestions', language: 'Start with the language of the vocals, or “instrumental”.',
     tempo: 'For a specific tempo, end with a tag such as “120 BPM”.', length: 'Try 12–50 words for a complete style.',

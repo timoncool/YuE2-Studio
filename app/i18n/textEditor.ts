@@ -4,7 +4,12 @@ type Text = {
   open: string; smaller: string; larger: string; reset: string; help: string; characters: string;
 };
 
-export const textEditorStrings: Record<Language, Text> = {
+export const textEditorStrings: Record<Language | 'sl', Text> = {
+  sl: {
+    open: 'Odpri celozaslonski urejevalnik', smaller: 'Pomanjšaj pisavo', larger: 'Povečaj pisavo',
+    reset: 'Ponastavi velikost pisave', characters: 'znakov',
+    help: 'Kolešček miške: velikost pisave · Shift + kolešček: drsenje · Esc: zapri',
+  },
   en: {
     open: 'Open full screen editor', smaller: 'Decrease text size', larger: 'Increase text size',
     reset: 'Reset text size', characters: 'Characters',

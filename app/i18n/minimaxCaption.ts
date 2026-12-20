@@ -1,5 +1,25 @@
 /** The structured caption of MiniMax Music3 Studio 4.0.2 and its prompt check, in its own words. */
 export const minimaxCaptionStrings = {
+  sl: {
+    captionStructured: 'Strukturiran opis',
+    captionStructuredHint: 'MiniMax Music 3 bere opis kot dokument z označenimi razdelki, ne kot enovrstični poziv. Skupaj približno 250–400 besed.',
+    globalMetadata: 'Splošni metapodatki',
+    globalMetadataPlaceholder: 'Basic Attributes: bpm is 96. key is A, and scale is minor. Synth-pop. Global Emotional Progression: … Application Scenarios & Imagery: … Sonics & Production Profile: …',
+    vocalDetails: 'Podrobnosti vokala',
+    vocalDetailsPlaceholder: 'Vocal Gender & Timbre: Singer A (Female), warm mid register. Vocal Style: … Harmony/Backing Vocals: … Vocal FX: …',
+    arrangementSection: 'Aranžma',
+    arrangementPlaceholder: 'Instrument Lifecycle Description (Primary/Secondary Layering): Primary: … Secondary: … Groove & Foundation Progression: … Embellishments, Textures & Spatial FX: …',
+    promptBudget: 'Proračun poziva',
+    promptBudgetShort: 'opis + besedilo',
+    promptTooLong: 'Opis in besedilo presegata proračun 5000 žetonov. Skrajšajte ju.',
+    promptBudgetEstimated: 'Ocena glede na dolžino besedila, ker pogon ne teče.',
+    lyricsWordsOnTagLine: 'Vrstica {line}: besede za oznako ne bodo zapete: „{text}“. Premaknite jih v naslednjo vrstico.',
+    captionVocalGenderMissing: 'V podrobnostih vokala manjka, kdo poje (moški, ženska ali vrsta glasu). Glas bo izbran naključno.',
+    componentOverride: 'Komponente za to zahtevo',
+    componentOverrideHint: 'Pogon lahko za vsako vlogo naloži nameščen GGUF. Obdržite izbiro nabora ali zamenjajte vseh pet komponent le za to ustvarjanje.',
+    profileDefault: 'Iz nabora',
+    componentOverridePartial: 'Izberite vseh pet vlog. Pogon ne sprejema nepopolnih naborov.',
+  },
   de: {
     captionStructured: 'Strukturierte Beschreibung',
     captionStructuredHint: 'MiniMax Music 3 liest die Beschreibung als Dokument mit beschrifteten Abschnitten, nicht als einzeiligen Prompt. Insgesamt etwa 250–400 Wörter.',

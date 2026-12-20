@@ -1,6 +1,7 @@
 import type { Language } from './translations';
 import { ptSongDetailStrings, ptSongPartHints, ptSongTokenStrings, ptSongWritingStrings } from './ptExtra';
 export const songTokenStrings = {
+  sl: { tokens: 'Žetoni', tokenLoading: 'Berem tokenizator kontrolne točke …' },
   en: { tokens: 'tokens', tokenLoading: 'Reading the checkpoint tokenizer…' },
   ru: { tokens: 'токенов', tokenLoading: 'Чтение токенизатора модели…' },
   zh: { tokens: '词元', tokenLoading: '正在读取模型词元…' },
@@ -16,7 +17,13 @@ const tokenProblemsEn = {
   tokenizerUnsupported: 'Update the music engine to see exact token boundaries.',
   lyricsNormalized: 'The model changes the Unicode normalization of these lyrics, so exact token boundaries cannot be shown.',
 };
-export const songTokenProblemStrings: Record<Language, typeof tokenProblemsEn> = {
+export const songTokenProblemStrings: Record<Language | 'sl', typeof tokenProblemsEn> = {
+  sl: {
+    songTokenizeFailed: 'Tokenizatorja modela ni bilo mogoče prebrati.',
+    engineOffline: 'Meje žetonov so na voljo, ko teče glasbeni pogon. Besedilo lahko kljub temu urejate.',
+    tokenizerUnsupported: 'Za natančne meje žetonov posodobite glasbeni pogon.',
+    lyricsNormalized: 'Model spremeni normalizacijo Unicode tega besedila. Zato natančnih mej žetonov ni mogoče prikazati.',
+  },
   en: tokenProblemsEn,
   ru: {
     songTokenizeFailed: 'Не удалось прочитать данные токенизатора модели.',
@@ -67,7 +74,12 @@ const sectionPresetsEn = {
   section_chorus: 'Chorus', section_hook: 'Hook', section_bridge: 'Bridge', section_refrain: 'Refrain',
   section_outro: 'Outro', section_instrumental: 'Instrumental', section_interlude: 'Interlude',
 };
-export const songSectionPresetStrings: Record<Language, typeof sectionPresetsEn> = {
+export const songSectionPresetStrings: Record<Language | 'sl', typeof sectionPresetsEn> = {
+  sl: {
+    section_intro: 'Uvod', section_verse: 'Kitica', section_preChorus: 'Predrefren',
+    section_chorus: 'Refren', section_hook: 'Hook', section_bridge: 'Most', section_refrain: 'Pripev',
+    section_outro: 'Zaključek', section_instrumental: 'Instrumental', section_interlude: 'Vmesni del',
+  },
   en: sectionPresetsEn,
   ru: {
     section_intro: 'Вступление', section_verse: 'Куплет', section_preChorus: 'Предприпев',
@@ -107,7 +119,8 @@ export const songSectionPresetStrings: Record<Language, typeof sectionPresetsEn>
 };
 
 const en = { parts: 'Edit style parts', sections: 'Edit sections', add: 'Add', duplicate: 'Duplicate', remove: 'Delete', up: 'Move up', down: 'Move down', tag: 'Section tag', words: 'Words', language: 'Vocal language', auto: 'Automatic', lines: 'Sung lines', instructions: 'Additional instructions', descriptor: 'Style descriptor' };
-export const songWritingStrings: Record<Language, typeof en> = {
+export const songWritingStrings: Record<Language | 'sl', typeof en> = {
+  sl: { parts: 'Uredi dele sloga', sections: 'Uredi dele', add: 'Dodaj', duplicate: 'Podvoji', remove: 'Izbriši', up: 'Navzgor', down: 'Navzdol', tag: 'Oznaka dela', words: 'Besede', language: 'Jezik petja', auto: 'Samodejno', lines: 'Zapete vrstice', instructions: 'Dodatna navodila', descriptor: 'Opis sloga' },
   en,
   ru: { parts: 'Стиль по частям', sections: 'Редактор секций', add: 'Добавить', duplicate: 'Дублировать', remove: 'Удалить', up: 'Выше', down: 'Ниже', tag: 'Название секции', words: 'Слова', language: 'Язык вокала', auto: 'Автоматически', lines: 'Строки вокала', instructions: 'Дополнительные указания', descriptor: 'Описание звучания' },
   zh: { parts: '编辑风格元素', sections: '编辑段落', add: '添加', duplicate: '复制', remove: '删除', up: '上移', down: '下移', tag: '段落标签', words: '歌词', language: '演唱语言', auto: '自动', lines: '演唱行数', instructions: '附加说明', descriptor: '风格描述' },
@@ -118,6 +131,7 @@ export const songWritingStrings: Record<Language, typeof en> = {
   de: { parts: 'Stilteile bearbeiten', sections: 'Abschnitte bearbeiten', add: 'Hinzufügen', duplicate: 'Duplizieren', remove: 'Löschen', up: 'Nach oben', down: 'Nach unten', tag: 'Abschnitts-Tag', words: 'Wörter', language: 'Gesangssprache', auto: 'Automatisch', lines: 'Gesungene Zeilen', instructions: 'Zusätzliche Anweisungen', descriptor: 'Stilbeschreibung' },
 };
 export const songDetailStrings = {
+  sl: { tempo: 'Tempo', voice: 'Glasovi', preset: 'Predloga delov', cycle: 'Naslednja oznaka dela', lineEditor: 'Uredi vrstice in velike/male črke', addLine: 'Dodaj vrstico', duplicateStanza: 'Podvoji kitico', deleteStanza: 'Izbriši kitico', flipCase: 'Obrni velike/male črke', sound: 'Zvok / žanr', caseHint: 'Kliknite črko, da spremenite veliko/malo začetnico. Model dobi urejene črke.' },
   en: { tempo: 'Tempo', voice: 'Voices', preset: 'Section preset', cycle: 'Next section tag', lineEditor: 'Edit lines and letter case', addLine: 'Add line', duplicateStanza: 'Duplicate stanza', deleteStanza: 'Delete stanza', flipCase: 'Flip letter case', sound: 'Sound / genre', caseHint: 'Click a letter to change its case. The model receives the edited letters.' },
   ru: { tempo: 'Темп', voice: 'Голоса', preset: 'Тип секции', cycle: 'Следующий тип секции', lineEditor: 'Строки и регистр букв', addLine: 'Добавить строку', duplicateStanza: 'Дублировать строфу', deleteStanza: 'Удалить строфу', flipCase: 'Сменить регистр буквы', sound: 'Звучание / жанр', caseHint: 'Нажмите букву, чтобы сменить регистр. Модель получает изменённые буквы.' },
   zh: { tempo: '速度', voice: '人声', preset: '段落类型', cycle: '下一个段落类型', lineEditor: '编辑歌词行和字母大小写', addLine: '添加行', duplicateStanza: '复制诗节', deleteStanza: '删除诗节', flipCase: '切换字母大小写', sound: '音色 / 风格', caseHint: '点击字母切换大小写。模型接收修改后的文字。' },
@@ -129,6 +143,12 @@ export const songDetailStrings = {
 };
 /** One line under each field of the style's parts: what it sets, what Automatic leaves to the model, what to type. */
 export const songPartHints = {
+  sl: {
+    languageHint: 'Jezik, v katerem se poje besedilo. Samodejno: model ga prepozna iz besedila.',
+    tempoHint: 'Udarci na minuto, zapisani v slog. Samodejno: model izbere tempo, ki ustreza žanru; nastavite ga, če pesem potrebuje določen tempo.',
+    voiceHint: 'Kdo poje, z angleškimi besedami: "sweet female vocal", "raspy male voice". Samodejno: model glas izpelje iz žanra.',
+    soundHint: 'Še en del sloga: žanr, razpoloženje ali inštrument, z angleškimi besedami, ki jih model pozna ("lo-fi", "warm piano").',
+  },
   en: {
     languageHint: 'The language the lyrics are sung in. Automatic: the model hears it from the lyrics.',
     tempoHint: 'Beats per minute, written into the style. Automatic: the model picks a tempo for the genre; set it when the song needs a given speed.',
