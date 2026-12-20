@@ -3161,6 +3161,39 @@ fn stems_on_disk(state: &AppState, song_id: &str) -> Vec<String> {
     separation::active::names(state.library.media_dir(), song_id)
 }
 
+// The blocking worker must own the temporary files even if its caller is cancelled.
+struct StemInput<T> {
+    input: T,
+    _snapshot: Option<tempfile::TempDir>,
+}
+
+impl<T> std::ops::Deref for StemInput<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.input
+    }
+}
+
+async fn capture_stems(
+    library: &library::Library,
+    id: &str,
+    names: &[String],
+    publication: tokio::sync::RwLockReadGuard<'static, ()>,
+) -> anyhow::Result<tempfile::TempDir> {
+    let media = library.media_dir().to_owned();
+    let paths: Vec<_> = names.iter().map(|name| (library_stem_path(library, id, name), format!("{name}.wav"))).collect();
+    tokio::task::spawn_blocking(move || {
+        let _publication = publication;
+        let snapshot = tempfile::tempdir_in(media)?;
+        for (source, name) in paths {
+            fs::copy(&source, snapshot.path().join(name))
+                .with_context(|| format!("Snapshot stem {}", source.display()))?;
+        }
+        Ok(snapshot)
+    }).await?
+}
+
 /// The separator as an optional module: its files, and whichever download is
 /// running. The same envelope the assistant and karaoke use, because the models
 /// page lists all three the same way.
@@ -4268,31 +4301,40 @@ async fn start_processing(
     refuse_trashed(&song)?;
     // The stages read either the track's own file or a single stem of it, and
     // a remix needs every stem, so all of it is resolved before the run starts.
-    let active = stems_on_disk(&state, &id);
-    let source = processing::RunSource {
-        path: match &request.source {
-            processing::Source::Mix => state
-                .library
-                .media_path_for_song(&song)
-                .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no stored audio".into()))?,
-            processing::Source::Stem(name) => {
-                if !separation::known_stems().contains(&name.as_str()) {
-                    return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {name}")));
-                }
-                if !active.contains(name) {
-                    return Err(api_error(
-                        StatusCode::NOT_FOUND,
-                        format!("this track has no {name} stem yet; separate it into stems first"),
-                    ));
-                }
-                stem_path(&state, &id, name)
+    let (path, stems, snapshot) = match &request.source {
+        processing::Source::Mix => {
+            let path = state.library.media_path_for_song(&song)
+                .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no stored audio".into()))?;
+            (path, Vec::new(), None)
+        }
+        processing::Source::Stem(name) => {
+            if !separation::known_stems().contains(&name.as_str()) {
+                return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {name}")));
             }
-        },
-        stem: request.source.stem().map(str::to_owned),
-        stems: active
-            .into_iter()
-            .map(|name| (name.clone(), stem_path(&state, &id, &name)))
-            .collect(),
+            let publication = STEM_PUBLICATION.read().await;
+            let mut active = stems_on_disk(&state, &id);
+            if !active.contains(name) {
+                return Err(api_error(
+                    StatusCode::NOT_FOUND,
+                    format!("this track has no {name} stem yet; separate it into stems first"),
+                ));
+            }
+            if request.remix.is_none() {
+                active.retain(|stem| stem == name);
+            }
+            let snapshot = capture_stems(&state.library, &id, &active, publication).await
+                .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
+            let path = snapshot.path().join(format!("{name}.wav"));
+            let stems = active.into_iter().map(|stem| {
+                let path = snapshot.path().join(format!("{stem}.wav"));
+                (stem, path)
+            }).collect();
+            (path, stems, Some(snapshot))
+        }
+    };
+    let source = StemInput {
+        input: processing::RunSource { path, stem: request.source.stem().map(str::to_owned), stems },
+        _snapshot: snapshot,
     };
     if request.remix.is_some() {
         // A remix of a whole mix would sum the untouched mix back over the
@@ -5810,7 +5852,9 @@ fn publish_song_stems(
     anyhow::ensure!(remaining.is_empty(), "Missing separated stems: {remaining:?}");
 
     let mut protected = HashSet::from([audio_path.canonicalize()?]);
-    for song in library.list_songs()?.into_iter().chain(library.trashed_songs()?) {
+    // A restore between separate live and trash queries could hide a shared file from both.
+    let songs = library.legacy_transaction(|tx| library::Library::read_songs(tx))?;
+    for song in songs {
         let files = if song.id == song_id {
             song_media_files(library, &song)
         } else {
@@ -19245,6 +19289,25 @@ mod tests {
         library.set_song_trashed(&shared.id, true, None).unwrap().unwrap();
         assert!(roformer(&pair, 0.6).unwrap_err().to_string().contains("cannot replace"));
         unchanged();
+
+        struct RestoreBeforePublication<'a> {
+            library: &'a library::Library,
+            id: &'a str,
+        }
+        impl StemSeparationControl for RestoreBeforePublication<'_> {
+            fn stop_requested(&self) -> bool { false }
+
+            fn begin_publication(&self) -> anyhow::Result<()> {
+                self.library.set_song_trashed(self.id, false, None)?.context("Missing shared song")?;
+                Ok(())
+            }
+        }
+        let restore = RestoreBeforePublication { library: &library, id: &shared.id };
+        let result = produce_roformer_stems(&library, &revisions, id, &source, &pair,
+            || Ok((vec![0.7; 2], vec![-0.7; 2])), &restore);
+        assert!(result.unwrap_err().to_string().contains("cannot replace"));
+        assert!(!library::is_trashed(&library.get_song(&shared.id).unwrap().unwrap()));
+        unchanged();
     }
 
     #[test]
@@ -19890,6 +19953,57 @@ mod tests {
         assert!(!song_files(&library, &song).contains(&manifest));
         fs::write(&vocals, b"voice").unwrap();
         assert!(!song_files(&library, &song).contains(&manifest));
+    }
+
+    #[tokio::test]
+    async fn stem_media_rvc_and_remix_keep_one_snapshot_after_republication() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
+        fs::write(media.join("mix.wav"), b"source").unwrap();
+        let revisions = StemRevisions::default();
+        let publish = |family: &'static [&'static str], level: f32| {
+            let library = library.clone();
+            let revisions = revisions.clone();
+            tokio::task::spawn_blocking(move || {
+                let wanted: Vec<_> = family.iter().map(|&name| name.to_owned()).collect();
+                let stems = family.iter().map(|&name| separation::Stem {
+                    name, samples: vec![level, -level],
+                }).collect();
+                publish_song_stems(&library, &revisions, "song", &library.media_dir().join("mix.wav"),
+                    &wanted, stems, &|| false).unwrap();
+            })
+        };
+        publish(&separation::ROFORMER_STEMS, 0.25).await.unwrap();
+        let publication = STEM_PUBLICATION.read().await;
+        let active = separation::active::names(&media, "song");
+        let backing = rvc_quick::active_backing(&active, true).unwrap();
+        let snapshot = capture_stems(&library, "song", &active, publication).await.unwrap();
+        let folder = snapshot.path().to_owned();
+        let input = StemInput {
+            input: processing::RunSource {
+                path: folder.join("vocals.wav"),
+                stem: Some("vocals".into()),
+                stems: active.into_iter().map(|name| {
+                    let path = folder.join(format!("{name}.wav"));
+                    (name, path)
+                }).collect(),
+            },
+            _snapshot: Some(snapshot),
+        };
+        let voice = fs::read(media.join("song-vocals.wav")).unwrap();
+        let instrumental = fs::read(media.join("song-instrumental.wav")).unwrap();
+        publish(&separation::STEMS, 0.75).await.unwrap();
+        assert_ne!(fs::read(media.join("song-vocals.wav")).unwrap(), voice);
+        assert_eq!(separation::active::names(&media, "song"), separation::STEMS);
+        tokio::task::spawn_blocking(move || {
+            assert_eq!(input.validate_remix_stems().unwrap(), "vocals");
+            assert_eq!(fs::read(&input.path).unwrap(), voice);
+            assert_eq!(backing, ["instrumental"]);
+            assert_eq!(fs::read(&input.stems[1].1).unwrap(), instrumental);
+        }).await.unwrap();
+        assert!(!folder.exists());
     }
 
     #[tokio::test]
