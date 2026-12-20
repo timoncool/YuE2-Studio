@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { toolResultStrings } from '../../i18n/toolResult';
@@ -6,6 +6,7 @@ import { apiUrl } from '../../services/apiBase';
 import { AudioWaveform } from '../AudioWaveform';
 import { SecondaryButton } from './Buttons';
 import { FailureNote, failureOf, type Failure } from './ErrorNote';
+import { PreviewVolume, usePreviewVolume } from './PreviewVolume';
 import { mediaFailure } from './StemPlayer';
 
 type Side = 'before' | 'after';
@@ -28,6 +29,10 @@ export const AudioCompare: React.FC<{
   const sideLabels = { before: labels?.[0] ?? t('processBefore'), after: labels?.[1] ?? t('processAfter') };
   const before = useRef<HTMLAudioElement | null>(null);
   const after = useRef<HTMLAudioElement | null>(null);
+  // Each subscription updates its audio element synchronously, even while muted.
+  const [previewVolume, setPreviewVolume] = usePreviewVolume(before);
+  usePreviewVolume(after);
+  const [volumeLoaded, setVolumeLoaded] = useState(false);
   const [side, setSide] = useState<Side>(initialSide);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -36,6 +41,14 @@ export const AudioCompare: React.FC<{
   const [afterFailure, setAfterFailure] = useState<Failure | null>(null);
   const failures = { before: beforeFailure, after: afterFailure };
   const duration = durations[side];
+
+  // The hooks read storage in their mount effects. Apply that render's value before enabling playback.
+  useEffect(() => setVolumeLoaded(true), []);
+  useLayoutEffect(() => {
+    if (!volumeLoaded) return;
+    if (before.current) before.current.volume = previewVolume;
+    if (after.current) after.current.volume = previewVolume;
+  }, [volumeLoaded, previewVolume, original, processed]);
 
   useEffect(() => setBeforeFailure(null), [original]);
   useEffect(() => setAfterFailure(null), [processed]);
@@ -194,7 +207,7 @@ export const AudioCompare: React.FC<{
       <audio ref={before} src={apiUrl(original)} preload="auto" muted={side !== 'before'} {...mediaEvents('before')} />
       <audio ref={after} src={apiUrl(processed)} preload="auto" muted={side !== 'after'} {...mediaEvents('after')} />
       <div className="flex items-center gap-3">
-        <SecondaryButton onClick={toggle} className="shrink-0" aria-label={playing ? words.pause : words.play} disabled={Boolean(failures[side])}>
+        <SecondaryButton onClick={toggle} className="shrink-0" aria-label={playing ? words.pause : words.play} disabled={!volumeLoaded || Boolean(failures[side])}>
           {playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
         </SecondaryButton>
         <div role="tablist" className="flex flex-1 rounded-lg bg-zinc-100 p-1 dark:bg-white/5">
@@ -219,6 +232,9 @@ export const AudioCompare: React.FC<{
           <AudioWaveform url={apiUrl(side === 'before' ? original : processed)} currentTime={time} duration={duration} height={36} onSeek={share => seek(share * duration)} />
         </div>
         <span>{clock(duration)}</span>
+      </div>
+      <div className="mt-2 min-w-0">
+        <PreviewVolume value={previewVolume} onChange={setPreviewVolume} />
       </div>
       {note ?? <p className="mt-2 text-[11px] text-zinc-500">{t('processCompareHint')}</p>}
       {(['before', 'after'] as const).map(value => {

@@ -14,6 +14,117 @@ vi.mock('../AudioWaveform', () => ({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { play, pause } = toolResultStrings.en;
+const storageKey = 'studio.previewVolume';
+
+it('blocks a mount-time click until both tracks have the saved zero volume', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const button = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${play}"]`)!;
+  const playTrack = vi.fn(async () => {});
+  const enabledLevels: number[][] = [];
+  localStorage.setItem(storageKey, '0');
+  try {
+    await act(async () => root.render(
+      <React.Profiler id="comparison" onRender={(_, phase) => {
+        const tracks = Array.from(host.querySelectorAll('audio'));
+        if (phase === 'mount') {
+          for (const track of tracks) vi.spyOn(track, 'play').mockImplementation(playTrack);
+          expect(button().disabled).toBe(true);
+          button().click();
+        }
+        if (!button().disabled) enabledLevels.push(tracks.map(track => track.volume));
+      }}>
+        <AudioCompare original="a.wav" processed="b.wav" />
+      </React.Profiler>
+    ));
+    expect(playTrack).not.toHaveBeenCalled();
+    expect(enabledLevels[0]).toEqual([0, 0]);
+  } finally {
+    act(() => root.unmount());
+    localStorage.removeItem(storageKey);
+  }
+});
+
+it.each([
+  ['0', 0],
+  ['0.2', 0.2],
+  ['invalid', 0.5],
+] as const)('applies stored preview volume "%s" to both sides before play and replay', async (stored, expected) => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  localStorage.setItem(storageKey, stored);
+  try {
+    await act(async () => root.render(<AudioCompare original="a.wav" processed="b.wav" />));
+    const tracks = Array.from(host.querySelectorAll('audio'));
+    const levels = () => tracks.map(track => track.volume);
+    expect(levels()).toEqual([expected, expected]);
+    expect(host.querySelector('label')?.textContent).toContain(`Preview volume: ${expected * 100}%`);
+    const atPlay: number[][] = [];
+    for (const track of tracks) {
+      vi.spyOn(track, 'play').mockImplementation(async () => { atPlay.push(levels()); });
+    }
+    for (const label of [play, pause, play]) {
+      await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+    }
+    expect(atPlay).toEqual(Array(4).fill([expected, expected]));
+  } finally {
+    act(() => root.unmount());
+    localStorage.removeItem(storageKey);
+  }
+});
+
+it('shares one live volume across switches, replacement and failure without restarting playback', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (original: string) => act(async () => root.render(<AudioCompare original={original} processed="b.wav" />));
+  const broadcast = (detail: number) => window.dispatchEvent(new CustomEvent(storageKey, { detail }));
+  await render('a.wav');
+  const [before, after] = host.querySelectorAll('audio');
+  try {
+    expect(host.querySelectorAll('input[type=range]')).toHaveLength(1);
+    const slider = host.querySelector<HTMLInputElement>('label input[type=range]')!;
+    for (const track of [before, after]) {
+      vi.spyOn(track, 'play').mockResolvedValue();
+      vi.spyOn(track, 'pause');
+      Object.defineProperties(track, { paused: { value: false }, readyState: { value: 1 }, duration: { value: 60 } });
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${play}"]`)!.click());
+    after.currentTime = 12;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '25');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(localStorage.getItem(storageKey)).toBe('0.25');
+    expect([before.volume, after.volume]).toEqual([0.25, 0.25]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="tab"]')!.click());
+    expect(before.currentTime).toBe(12);
+    expect([before.muted, after.muted]).toEqual([false, true]);
+    expect([before.volume, after.volume]).toEqual([0.25, 0.25]);
+    act(() => {
+      broadcast(0);
+      expect([before.volume, after.volume]).toEqual([0, 0]);
+    });
+    expect(slider.value).toBe('0');
+    for (const track of [before, after]) {
+      expect(track.play).toHaveBeenCalledOnce();
+      expect(track.pause).not.toHaveBeenCalled();
+    }
+    await render('replacement.wav');
+    await act(async () => before.dispatchEvent(new Event('loadedmetadata')));
+    expect(before.play).toHaveBeenCalledTimes(2);
+    expect([before.volume, after.volume]).toEqual([0, 0]);
+    await act(async () => before.dispatchEvent(new Event('error')));
+    expect([before.muted, after.muted]).toEqual([true, false]);
+    expect(after.volume).toBe(0);
+    expect(after.play).toHaveBeenCalledOnce();
+    expect(after.pause).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    localStorage.removeItem(storageKey);
+  }
+  broadcast(1);
+  expect([before.volume, after.volume]).toEqual([0, 0]);
+});
 
 it.each([[30, 50], [50, 30]])('plays the full active take with %ss and %ss sources', async (aLength, bLength) => {
   const host = document.createElement('div');
