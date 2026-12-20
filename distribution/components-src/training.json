@@ -42,6 +42,33 @@
       "path": "models/flash-training/flash-latent-encoder-ms2-f16.gguf",
       "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. MS2 encoder credit: mcnameface."
     },
+    "flash-latent-encoder-roman-v2-f16": {
+      "label": "ACE Music v1 Flash alternative latent encoder: AceSpecEncoder V2 by romananderson (F16)",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-latent-encoder-roman-v2-f16.gguf",
+      "bytes": 156178912,
+      "sha256": "5420d7b1830d09284d7cd31d7ffb71c019378751676684a0df36d675c8acd6f4",
+      "path": "models/flash-training/flash-latent-encoder-roman-v2-f16.gguf",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. AceSpecEncoder V2 by romananderson requires flash-spec-encoder-LICENSE and flash-spec-encoder-NOTICE."
+    },
+    "flash-spec-encoder-license": {
+      "label": "ACE Music v1 Flash AceSpecEncoder V2 by romananderson (F16) license",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-spec-encoder-LICENSE",
+      "bytes": 11558,
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
+      "path": "models/flash-training/flash-spec-encoder-LICENSE",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. AceSpecEncoder V2 by romananderson."
+    },
+    "flash-spec-encoder-notice": {
+      "label": "ACE Music v1 Flash AceSpecEncoder V2 by romananderson (F16) attribution notice",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-spec-encoder-NOTICE",
+      "bytes": 506,
+      "sha256": "f8f09bf8217ad8bdb1ae8c5011e62a6b0c5533873fa056ad50afb87cd8ea47cc",
+      "path": "models/flash-training/flash-spec-encoder-NOTICE",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. AceSpecEncoder V2 by romananderson."
+    },
     "flash-training-license": {
       "label": "ACE Music v1 Flash training license",
       "kind": "model",
