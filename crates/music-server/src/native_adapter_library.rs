@@ -4,17 +4,6 @@ use serde_json::json;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
 
-// AdapterLibrary reads the index synchronously during listing and install planning.
-// Pin the same snapshot for the family check and the operation, never across an await.
-tokio::task_local! {
-    static FAMILY_INDEX: Option<Arc<adapters::AdapterIndex>>;
-}
-
-pub(crate) fn adapter_index() -> Option<Arc<adapters::AdapterIndex>> {
-    FAMILY_INDEX.try_with(Clone::clone)
-        .unwrap_or_else(|_| component_store::components::adapter_index())
-}
-
 struct Family {
     engine: &'static str,
     library: Arc<AdapterLibrary>,
@@ -53,21 +42,6 @@ impl Family {
         Ok(Self { engine, library })
     }
 
-    fn with_catalogue<T>(&self, operation: impl FnOnce(&Arc<AdapterLibrary>) -> T) -> T {
-        let signed = adapter_index();
-        if self.engine == native_minimax::ENGINE_ID && signed.is_some()
-            && FAMILY_INDEX.sync_scope(signed.clone(), || self.library.offered().is_empty())
-        {
-            // None selects AdapterLibrary's validated embedded catalogue only for this call.
-            return FAMILY_INDEX.sync_scope(None, || operation(&self.library));
-        }
-        FAMILY_INDEX.sync_scope(signed, || operation(&self.library))
-    }
-
-    fn begin_install(&self, ids: &[String]) -> anyhow::Result<()> {
-        self.with_catalogue(|library| library.begin_install(ids))
-    }
-
     async fn catalogue(&self) -> Value {
         let mut slots = Vec::new();
         if self.engine == native_minimax::ENGINE_ID {
@@ -78,7 +52,7 @@ impl Family {
             "family": self.engine,
             "slots": slots,
             "installed": self.library.installed(None),
-            "catalog": self.with_catalogue(|library| library.offered()),
+            "catalog": self.library.offered(),
             "hub_families": adapters::hub_families(),
             "catalogue_sequence": components::sequence(),
             "model": Value::Null,
@@ -108,39 +82,43 @@ impl Family {
     }
 
     fn update(&self, id: &str, patch: Patch) -> ApiResult<AdapterMeta> {
-        let (path, mut meta) = self.metadata(id)?;
-        if let Some(scales) = patch.scales {
-            for (slot, &scale) in &scales {
-                let supported = slot == "dit" || (self.engine == native_minimax::ENGINE_ID && slot == "lm");
-                if !supported || !meta.slots.contains(slot) || !(scale as f32).is_finite()
-                    || meta.range.is_some_and(|[min, max]| !(min..=max).contains(&scale))
-                {
-                    return Err(api_error(StatusCode::BAD_REQUEST, format!("Invalid adapter scale for {slot}")));
+        adapters::with_adapter_mutation(|| {
+            let (path, mut meta) = self.metadata(id)?;
+            if let Some(scales) = patch.scales {
+                for (slot, &scale) in &scales {
+                    let supported = slot == "dit" || (self.engine == native_minimax::ENGINE_ID && slot == "lm");
+                    if !supported || !meta.slots.contains(slot) || !(scale as f32).is_finite()
+                        || meta.range.is_some_and(|[min, max]| !(min..=max).contains(&scale))
+                    {
+                        return Err(api_error(StatusCode::BAD_REQUEST, format!("Invalid adapter scale for {slot}")));
+                    }
+                }
+                meta.scales = scales;
+            }
+            if let Some(name) = patch.name {
+                if !name.trim().is_empty() {
+                    meta.name = adapters::Text::Plain(name.trim().to_owned());
                 }
             }
-            meta.scales = scales;
-        }
-        if let Some(name) = patch.name {
-            if !name.trim().is_empty() {
-                meta.name = adapters::Text::Plain(name.trim().to_owned());
+            if let Some(trigger) = patch.trigger {
+                meta.trigger = (!trigger.trim().is_empty()).then(|| trigger.trim().to_owned());
             }
-        }
-        if let Some(trigger) = patch.trigger {
-            meta.trigger = (!trigger.trim().is_empty()).then(|| trigger.trim().to_owned());
-        }
-        // Keep the validated snapshot and destination together; update() rereads the id from disk.
-        let conflict = |error: std::io::Error| api_error(StatusCode::CONFLICT, error.to_string());
-        let mut temporary = tempfile::NamedTempFile::new_in(self.library.root().join(id)).map_err(conflict)?;
-        serde_json::to_writer_pretty(&mut temporary, &meta)
-            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        temporary.persist(path).map_err(|error| conflict(error.error))?;
-        Ok(meta)
+            // Keep the validated snapshot and destination together; update() rereads the id from disk.
+            let conflict = |error: std::io::Error| api_error(StatusCode::CONFLICT, error.to_string());
+            let mut temporary = tempfile::NamedTempFile::new_in(self.library.root().join(id)).map_err(conflict)?;
+            serde_json::to_writer_pretty(&mut temporary, &meta)
+                .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            temporary.persist(path).map_err(|error| conflict(error.error))?;
+            Ok(meta)
+        })
     }
 
     fn remove(&self, id: &str) -> ApiResult<StatusCode> {
-        self.metadata(id)?;
-        self.library.remove(id).map_err(|error| api_error(StatusCode::NOT_FOUND, error.to_string()))?;
-        Ok(StatusCode::NO_CONTENT)
+        adapters::with_adapter_mutation(|| {
+            self.metadata(id)?;
+            self.library.remove_locked(id).map_err(|error| api_error(StatusCode::NOT_FOUND, error.to_string()))?;
+            Ok(StatusCode::NO_CONTENT)
+        })
     }
 }
 
@@ -161,7 +139,7 @@ async fn install(
     Json(input): Json<InstallAdaptersRequest>,
 ) -> ApiResult<Json<Value>> {
     let target = Family::open(&main, &family)?;
-    target.begin_install(&input.ids).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+    target.library.begin_install(&input.ids).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     Ok(Json(json!({"started": true})))
 }
 
@@ -233,39 +211,63 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn adapter_supplement_depends_on_signed_family_entries_not_component_sequence() {
+    #[test]
+    fn release_adapter_config_includes_minimax_sliders_and_presets() {
+        let source = include_str!("../../../config/adapter-catalog.json");
+        let catalogue: adapters::CatalogFileFormat = serde_json::from_str(source).unwrap();
+        catalogue.validate().unwrap();
+        let config: Value = serde_json::from_str(source).unwrap();
+        let ids: Vec<_> = config["adapters"].as_array().unwrap().iter()
+            .filter(|item| item["engine"] == native_minimax::ENGINE_ID)
+            .map(|item| item["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.iter().filter(|id| id.starts_with("mm3-slider-")).count(), 16);
+        assert!(ids.contains(&"mm3-fiona-ck500"));
+        assert!(ids.contains(&"mm3-turbo-8step"));
+    }
+
+    #[test]
+    fn adapter_patch_validates_the_version_published_under_the_same_id() {
         let temp = tempfile::tempdir().unwrap();
         let main = Arc::new(AdapterLibrary::new(temp.path(), crate::model_manager::ENGINE_ID));
         let mm = Family::open(&main, native_minimax::ENGINE_ID).unwrap();
-        for engine in [crate::model_manager::ENGINE_ID, mm.engine] {
-            let data: adapters::CatalogFileFormat = serde_json::from_value(json!({
-                "version": 1,
-                "adapters": [{
-                    "id": "signed-only", "engine": engine, "kind": "other",
-                    "name": "Signed", "description": "Test", "scales": {"dit": 1},
-                    "files": [{
-                        "url": "https://huggingface.co/test/repo/resolve/0000000000000000000000000000000000000000/main.safetensors",
-                        "file": "main.safetensors", "bytes": 3
-                    }]
-                }]
-            })).unwrap();
-            data.validate().unwrap();
-            FAMILY_INDEX.scope(Some(Arc::new(data.into_index())), async {
-                let view = mm.catalogue().await;
-                let entries = view["catalog"].as_array().unwrap();
-                if engine == mm.engine {
-                    assert_eq!(entries.len(), 1);
-                    assert_eq!(entries[0]["id"], "signed-only");
-                } else {
-                    assert_eq!(entries.len(), 16);
-                    assert_eq!(main.offered()[0].id, "signed-only");
-                }
-                let id = entries[0]["id"].as_str().unwrap();
-                let error = mm.begin_install(&[id.into(), "absent".into()]).unwrap_err();
-                assert_eq!(error.to_string(), "no catalogue adapter absent");
-            }).await;
-        }
+        let root = mm.library.root();
+        fixture(root, "shared", mm.engine, None);
+        let replacement = temp.path().join("replacement");
+        fs::create_dir(&replacement).unwrap();
+        let current = json!({
+            "id": "shared", "name": "New version", "engine": mm.engine,
+            "slots": ["lm"], "scales": {"lm": 0.75}, "range": [0, 1],
+            "origin": {"type": "hub", "repo": "test/voice", "revision": "new", "file": "lm.safetensors"}
+        });
+        fs::write(replacement.join("adapter.json"), current.to_string()).unwrap();
+        fs::write(replacement.join("lm.safetensors"), b"new").unwrap();
+
+        std::thread::scope(|scope| {
+            let (started, ready) = std::sync::mpsc::sync_channel(0);
+            let family = &mm;
+            let patch = adapters::with_adapter_mutation(|| {
+                fs::rename(root.join("shared"), temp.path().join("previous")).unwrap();
+                let patch = scope.spawn(move || {
+                    started.send(()).unwrap();
+                    family.update("shared", Patch {
+                        scales: Some([("dit".to_owned(), 0.5)].into()),
+                        ..Default::default()
+                    })
+                });
+                ready.recv().unwrap();
+                fs::rename(replacement, root.join("shared")).unwrap();
+                patch
+            });
+            assert_eq!(patch.join().unwrap().unwrap_err().0, StatusCode::BAD_REQUEST);
+        });
+        let persisted: Value = serde_json::from_slice(&fs::read(root.join("shared/adapter.json")).unwrap()).unwrap();
+        assert_eq!(persisted, current);
+        let updated = mm.update("shared", Patch { name: Some("Renamed".into()), ..Default::default() }).unwrap();
+        assert_eq!(updated.slots, ["lm"]);
+        assert_eq!(updated.scales["lm"], 0.75);
+        assert_eq!(serde_json::to_value(updated.origin).unwrap(), current["origin"]);
+        assert_eq!(fs::read(root.join("shared/lm.safetensors")).unwrap(), b"new");
     }
 
     #[tokio::test]
@@ -286,24 +288,31 @@ mod tests {
         assert_eq!(view["installed"][0]["id"], "shared");
         assert_eq!(view["slots"], json!([{"id":"lm","role":"composition"},{"id":"dit","role":"sound"}]));
         let signed: Value = serde_json::from_str(include_str!("../../../docs/components/1/components.json")).unwrap();
-        let expected: Vec<_> = signed["adapter_catalog"]["adapters"].as_array().unwrap().iter()
-            .filter(|item| item["engine"] == crate::model_manager::ENGINE_ID)
-            .map(|item| item["id"].as_str().unwrap()).collect();
-        let sliders: Vec<_> = view["catalog"].as_array().unwrap().iter()
-            .map(|item| item["id"].as_str().unwrap())
-            .filter(|id| id.starts_with("mm3-slider-")).collect();
-        assert_eq!(sliders.len(), 16);
+        let expected = |engine: &str| signed["adapter_catalog"]["adapters"].as_array().unwrap().iter()
+            .filter(|item| item["engine"] == engine)
+            .map(|item| item["id"].as_str().unwrap()).collect::<Vec<_>>();
         let yue = main.offered();
-        assert_eq!(yue.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), expected);
-        let foreign = yue[0].id.clone();
-        assert!(mm.begin_install(std::slice::from_ref(&foreign)).is_err());
-        // Planning reaches the final, foreign id only if every slider resolved. No download starts.
-        let mut batch: Vec<String> = sliders.iter().map(|id| id.to_string()).collect();
-        batch.push(foreign.clone());
-        let error = mm.begin_install(&batch).unwrap_err();
-        assert_eq!(error.to_string(), format!("no catalogue adapter {foreign}"));
-        assert!(main.begin_install(&[foreign, sliders[0].into()]).is_err());
-        assert!(ace.begin_install(&[sliders[0].into()]).is_err());
+        assert_eq!(yue.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), expected(crate::model_manager::ENGINE_ID));
+        let app: Router = routes().with_state(main.clone());
+        for engine in [mm.engine, ace.engine] {
+            let path = format!("/v1/adapters/families/{engine}");
+            let request = axum::http::Request::get(path.as_str()).body(axum::body::Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let actual: Vec<_> = body["catalog"].as_array().unwrap().iter()
+                .map(|item| item["id"].as_str().unwrap()).collect();
+            assert_eq!(actual, expected(engine));
+            let mixed = json!({"ids": ["mm3-slider-acoustic-folk", yue[0].id]});
+            let request = axum::http::Request::post(format!("{path}/install"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(mixed.to_string())).unwrap();
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::CONFLICT);
+            assert!(main.installing().is_empty());
+            assert!(main.downloader().active_for(adapters::SCOPE).await.is_none());
+        }
+        assert!(main.begin_install(&[yue[0].id.clone(), "mm3-slider-acoustic-folk".into()]).is_err());
         assert!(main.installing().is_empty());
 
         let view = ace.catalogue().await;

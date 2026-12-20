@@ -4,14 +4,7 @@ mod adapters;
 mod native_adapter_library;
 mod acpp_install;
 mod community;
-#[path = "."]
-mod component_store {
-    pub(crate) mod components;
-}
-mod components {
-    pub(crate) use crate::component_store::components::*;
-    pub(crate) use crate::native_adapter_library::adapter_index;
-}
+mod components;
 #[doc(hidden)]
 mod diagnostics;
 mod problem;
