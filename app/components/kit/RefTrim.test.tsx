@@ -166,6 +166,33 @@ it('ignores stale initial bounds on the same source but resets on a different re
   } finally { trim.unmount(); }
 });
 
+it('uses only the new duration when the URL and initial bounds change together', async () => {
+  const trim = await mountTrim([1, 3], 30, 1, 15);
+  try {
+    expect(trim.values()).toEqual([1, 3]);
+    trim.listen();
+    const next = mockAudio(8);
+    await trim.render('/short', false, [10, 15]);
+    expect(trim.players[0].stop).toHaveBeenCalledOnce();
+    expect(trim.values()).toEqual([0, 8]);
+    const [start] = trim.sliders();
+    expect(start.max).toBe('8');
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(start, '2');
+      start.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await trim.render('/short', false, [NaN, Infinity]);
+    expect(trim.values()).toEqual([2, 8]);
+    trim.listen();
+    expect(next.players[0].buffer).toBe(next.buffers[0]);
+    expect(next.players[0].start).toHaveBeenCalledExactlyOnceWith(0, 2, 6);
+    expect(trim.onApply).not.toHaveBeenCalled();
+    act(() => trim.apply().click());
+    expect(trim.onApply).toHaveBeenCalledExactlyOnceWith(2, 8);
+  } finally { trim.unmount(); }
+});
+
 it('preserves an applicable selection when same-source initial bounds violate min or limit', async () => {
   const trim = await mountTrim([1, 3], 8, 1, 4);
   try {

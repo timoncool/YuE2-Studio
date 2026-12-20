@@ -9,6 +9,10 @@ import { PreviewVolume, usePreviewVolume } from './PreviewVolume';
 const BARS = 160;
 type Range = [number, number];
 
+function withinRecording([start, end]: Range, duration: number) {
+  return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < end && end <= duration;
+}
+
 function waveformTick(event: PointerEvent<SVGSVGElement>, duration: number) {
   const { left, width } = event.currentTarget.getBoundingClientRect();
   if (!(width > 0)) return null;
@@ -34,7 +38,8 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
   const { language } = useI18n();
   const text = soundSourceStrings[language];
   const [peaks, setPeaks] = useState<number[] | null>(null);
-  const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
+  const [decoded, setDecoded] = useState<{ url: string; buffer: AudioBuffer } | null>(null);
+  const buffer = decoded?.url === url ? decoded.buffer : null;
   const duration = buffer?.duration ?? 0;
   const lastTick = Math.floor(duration * 10);
   const gap = Math.min(5, lastTick);
@@ -61,7 +66,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     setDraft(null);
     setPlaying(false);
     setPeaks(null);
-    setBuffer(null);
+    setDecoded(null);
     setRange([0, 0]);
     setError(null);
     const ctx = new AudioContext();
@@ -81,7 +86,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
         }
         const loudest = Math.max(...out, 1e-6);
         setPeaks(out.map(peak => peak / loudest));
-        setBuffer(audio);
+        setDecoded({ url, buffer: audio });
       })
       .catch((failure: unknown) => { if (alive) setError(failureOf('referenceRead', failure)); })
       .finally(() => { void ctx.close(); });
@@ -98,10 +103,10 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     const fits = (seconds: number) => seconds > 0 && seconds + 1e-9 >= min && (limit == null || seconds <= limit + 1e-9);
     const first = from == null ? 0 : Math.min(lastTick - gap, Math.round(from * 10));
     const last = to == null ? 0 : Math.min(lastTick, Math.max(first + gap, Math.round(to * 10)));
-    if (from == null || to == null || from < 0 || to > duration || to - from + 1e-9 < Math.min(0.5, duration)
+    if (from == null || to == null || !withinRecording([from, to], duration) || to - from + 1e-9 < Math.min(0.5, duration)
       || !fits(to - from) || !fits((last - first) / 10)) {
       const defaultEnd = Math.floor((limit ?? duration) * 10);
-      setRange(current => current[1] > current[0] ? current : [0, Math.min(lastTick, Math.max(gap, defaultEnd)) / 10]);
+      setRange(current => withinRecording(current, duration) ? current : [0, Math.min(lastTick, Math.max(gap, defaultEnd)) / 10]);
       return;
     }
     drag.current = null;
@@ -117,7 +122,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     setPlaying(false);
   };
   const changeRange = (next: Range) => {
-    if (busy || drag.current) return;
+    if (busy || drag.current || !withinRecording(next, duration)) return;
     stop();
     setRange(next);
   };
@@ -187,7 +192,9 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     return <rect key={index} x={index * 3} y={20 - peak * 18} width={2} height={Math.max(1, peak * 36)} className={inside ? 'fill-pink-500' : 'fill-zinc-400 opacity-40'} />;
   }), [peaks, duration, start, end]);
   if (error) return <FailureNote compact failure={error} />;
-  if (!peaks || (lastTick > 0 && length === 0)) return <Loader2 size={14} className="animate-spin text-zinc-500" />;
+  if (!buffer || !peaks || (lastTick > 0 && !withinRecording([start, end], duration))) {
+    return <Loader2 size={14} className="animate-spin text-zinc-500" />;
+  }
   const field = 'w-full accent-pink-500';
   const long = limit != null && length > limit + 1e-9;
   const short = length <= 0 || length + 1e-9 < min;
