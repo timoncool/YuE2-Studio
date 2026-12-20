@@ -17,7 +17,7 @@ const en = {
 };
 
 /** Words of the settings pages that were drawn from English literals or from the service's English display names. */
-export const ruFixSettings: Record<Language, typeof en> = {
+export const ruFixSettings: Record<Language | 'sl', typeof en> = {
   en,
   de: {
     systemResources: 'Ressourcen',
@@ -33,6 +33,21 @@ export const ruFixSettings: Record<Language, typeof en> = {
     modelRoleDecoder: 'Decoder',
     modelRoleCompanion: 'Decoder-Ergänzung',
     modelRoleUnknown: 'Andere Komponente',
+  },
+  sl: {
+    systemResources: 'Viri',
+    defaultLocalDisplayName: 'Lokalni studio',
+    engineLocalGguf: 'Lokalni model GGUF',
+    engineParakeetLocal: 'Parakeet TDT 0.6B (lokalno)',
+    engineWhisperLocal: 'CrisperWhisper 2.0 Turbo (lokalno)',
+    engineAgentCli: '{name} (agentni CLI)',
+    rvcUnsupported: 'Vokala na tem računalniku ni mogoče zamenjati z RVC.',
+    hipUnavailable: 'Izvajalnega okolja AMD na tem računalniku ni mogoče uporabiti.',
+    updateWhyUnknown: 'Studio je ta del v tej različici spremenil.',
+    modelRoleBackbone: 'Glavni model',
+    modelRoleDecoder: 'Dekoder',
+    modelRoleCompanion: 'Dopolnilo dekoderja',
+    modelRoleUnknown: 'Druga komponenta',
   },
   ru: {
     systemResources: 'Ресурсы',
@@ -129,7 +144,7 @@ export const ruFixSettings: Record<Language, typeof en> = {
 const AGENT_CLI_SUFFIX = ' (agent CLI)';
 
 /** What the studio calls a local engine the service lists: its own words by engine id, the service's name for the rest. */
-export function localEngineLabel(language: Language, engine: { id: string; display_name: string }): string {
+export function localEngineLabel(language: Language | 'sl', engine: { id: string; display_name: string }): string {
   const words = ruFixSettings[language];
   if (engine.id === 'local-assistant') return words.engineLocalGguf;
   if (engine.id === 'parakeet') return words.engineParakeetLocal;

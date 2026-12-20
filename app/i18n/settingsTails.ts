@@ -1,6 +1,6 @@
 import type { Language } from './translations';
 
-export const settingsTails: Record<Language, {
+export const settingsTails: Record<Language | 'sl', {
   coverModel: string;
   coverNeedsKey: string;
   coverLoading: string;
@@ -15,6 +15,14 @@ export const settingsTails: Record<Language, {
     ownSet: 'Eigener Modellsatz nach Rollen: Quantisierungen, Ruach, eigenes Modell',
     storage: 'Speicherort',
     needsCuda13: 'Benötigt einen NVIDIA-Treiber mit CUDA 13.',
+  },
+  sl: {
+    coverModel: 'Model za slike naslovnic',
+    coverNeedsKey: 'Za ustvarjanje naslovnic prek OpenRouterja dodajte ključ pod „Oblak in omrežje“.',
+    coverLoading: 'Nalagam seznam modelov …',
+    ownSet: 'Lasten nabor modelov po vlogah: kvantizacije, Ruach, lasten model',
+    storage: 'Mesto shranjevanja',
+    needsCuda13: 'Potrebuje gonilnik NVIDIA s CUDA 13.',
   },
   en: {
     coverModel: 'What draws the covers',
