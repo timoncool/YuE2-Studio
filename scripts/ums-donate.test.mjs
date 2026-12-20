@@ -33,7 +33,8 @@ test('converts the shared expense template without changing adjacent markup or l
   assert.throws(() => updateHtml(template.replace('    ru:{', '    xx:{')), /ru dictionary/);
 });
 
-function originalButtons(page, lang) {
+function checkButtons(page, language) {
+  const lang = language ?? 'en';
   const labels = {
     en: ['One-time donation', 'Monthly support'],
     ru: ['Разовый донат', 'Ежемесячная поддержка'],
@@ -49,31 +50,54 @@ function originalButtons(page, lang) {
   const lines = page.split(/\r?\n/);
   const index = lines.findIndex(line => line.includes(`/donate/${lang}-lava-`));
   assert.ok(index >= 0);
-  const [first] = lines[index].split('&nbsp;');
-  const artwork = first.match(/src="(\.github\/donate\/[a-z]+-lava-[a-f0-9]{8}\.svg)"/);
-  assert.ok(artwork);
-  assert.ok(first.startsWith(`<a href="${checkout}">`));
+  const pair = lines[index].split('&nbsp;&nbsp;');
+  assert.equal(pair.length, 2);
+  const [first, second] = pair;
+  function cardHeight(anchor, provider, href, width) {
+    const image = anchor.match(/^<a href="([^"]+)"><img src="([^"]+)" alt="[^"]+" width="(\d+)"><\/a>$/);
+    assert.ok(image);
+    assert.equal(image[1], href);
+    assert.ok(image[2].startsWith(`.github/donate/${lang}-${provider}-button-`));
+    assert.equal(Number(image[3]), width);
+    const svg = readFileSync(new URL('../' + image[2], import.meta.url), 'utf8');
+    const dimensions = svg.match(/<svg [^>]*width="(\d+)" height="(\d+)"/);
+    assert.ok(dimensions);
+    assert.equal(Number(dimensions[1]), width);
+    return Number(dimensions[2]);
+  }
+  const height = cardHeight(first, 'lava', checkout, 450);
+  assert.equal(height, cardHeight(second, 'boosty', 'https://boosty.to/neuro_art', 370));
+  assert.ok(height >= 141 && height <= 150);
   assert.ok(first.includes(`${once}. Visa`));
   assert.ok(!first.includes(monthly));
-  const svg = readFileSync(new URL('../' + artwork[1], import.meta.url), 'utf8');
-  assert.ok(!svg.includes(monthly));
   assert.equal(lines[index + 1], links);
+  const donate = language ? page : readFileSync(new URL('../DONATE.md', import.meta.url), 'utf8');
+  const compact = donate.match(/^<a href="([^"]+)"><img src="(\.github\/donate\/[a-z]+-lava-[a-f0-9]{8}\.svg)" alt="[^"]+" height="40"><\/a>$/m);
+  assert.ok(compact);
+  assert.equal(compact[1], checkout);
+  if (language) {
+    const redirected = page.replace(compact[0], compact[0].replace(checkout, 'https://example.invalid/payment'));
+    assert.throws(() => updateMarkdown(redirected, language), /standalone Lava button/);
+    assert.throws(() => updateMarkdown(page.replace(compact[0], ''), language), /standalone Lava button/);
+  }
+  assert.ok(compact[2].startsWith(`.github/donate/${lang}-lava-`));
+  const small = first.replace(/src="[^"]+"/, `src="${compact[2]}"`).replace('width="450"', 'height="40"');
+  const broken = page.replace(first, small).replace(/\r?\n/g, '\r\n');
+  assert.equal(updateMarkdown(broken, language), page.replace(/\r?\n/g, '\r\n'));
+  assert.equal(updateMarkdown(page, language), page);
+  assert.throws(() => updateMarkdown(page.replace(checkout, checkout.replace('USD', 'EUR')), language), /Lava button/);
+  assert.throws(() => updateMarkdown(page.replace('boosty.to/neuro_art', 'boosty.to/unknown'), language), /Lava button/);
   const newline = page.includes('\r\n') ? '\r\n' : '\n';
   const original = first.replace(checkout, profile)
-    .replace(artwork[1], `.github/donate/${lang}-lava-button-12345678.svg`)
-    .replace(`${once}. Visa`, `${once} · ${monthly}. Visa`)
-    .replace('height="40"', 'width="450"');
+    .replace(`${once}. Visa`, `${once} · ${monthly}. Visa`);
   return page.replace(links + newline, '').replace(first, original);
 }
 
 test('README offers separate one-time and monthly actions below the artwork', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const english = readFileSync(new URL('../DONATE.md', import.meta.url), 'utf8');
-  const template = originalButtons(readme, 'en');
-  assert.equal(updateMarkdown(template, undefined, english), readme);
-  assert.throws(() => updateMarkdown(template, undefined, ''), /one-time artwork/);
-  assert.throws(() => updateMarkdown(readme.replace('tabId=subscriptions', 'tabId=unknown'), undefined, english), /Lava actions/);
-  assert.equal(updateMarkdown(readme, undefined, english), readme);
+  const template = checkButtons(readme);
+  assert.equal(updateMarkdown(template), readme);
+  assert.throws(() => updateMarkdown(readme.replace('tabId=subscriptions', 'tabId=unknown')), /Lava actions/);
 });
 
 for (const [lang, [month, prefix]] of Object.entries(locales)) {
@@ -88,15 +112,13 @@ for (const [lang, [month, prefix]] of Object.entries(locales)) {
     const expense = `- ~~Claude Code~~ **Codex** — $500 ${month}. ${description}`;
     assert.ok(page.includes(expense));
     assert.doesNotMatch(page, /Max 20×|\$200/);
-    assert.ok(!page.includes('-lava-button-'));
     assert.ok(page.includes(`href="${profile}?tabId=subscriptions"`));
     assert.ok(page.includes('href="https://boosty.to/neuro_art"'));
     for (const currency of ['EUR', 'RUB']) assert.ok(page.includes(checkout.replace('USD', currency)));
 
-    const template = originalButtons(page, lang)
+    const template = checkButtons(page, lang)
       .replace(expense, `- **Claude Code, Max 20× plan** — $200 ${month}. Old account text.`);
     assert.equal(updateMarkdown(template, lang), page);
-    assert.equal(updateMarkdown(page, lang), page);
     assert.throws(() => updateMarkdown(template.replace(profile, profile + '?tabId=subscriptions'), lang), /Lava button/);
     assert.throws(() => updateMarkdown(template.replace('$200', '$300'), lang), /expense/);
   });
