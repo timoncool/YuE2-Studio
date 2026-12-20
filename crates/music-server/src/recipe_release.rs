@@ -23,6 +23,89 @@ const CPU: [&str; 9] = [
     "alderlake",
 ];
 
+const FLASH_PREFIX: &str = "flash-tools-v1-";
+const FLASH_EXES: [&str; 4] = [
+    "music-train.exe",
+    "music-midi.exe",
+    "ace-caption.exe",
+    "flash-corpus.exe",
+];
+const CUDART12: &str = "cudart64_12.dll";
+const CUDART12_SHA: &str = "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1";
+
+fn flash_members(backend: &str) -> Result<BTreeSet<String>> {
+    let mut names: BTreeSet<_> = FLASH_EXES.into_iter().chain([
+        "ggml.dll", "ggml-base.dll", "ggml-cuda.dll", "runtime.json",
+        "LICENSE-HOT-Step.txt", "LICENSE-ggml.txt", "CUDA-LICENSE.txt",
+    ]).map(str::to_owned).collect();
+    names.extend(CPU.map(|cpu| format!("ggml-cpu-{cpu}.dll")));
+    match backend {
+        "cuda12" => { names.insert(CUDART12.to_owned()); }
+        "cuda13" => {}
+        _ => anyhow::bail!("unsupported Flash backend {backend}"),
+    }
+    Ok(names)
+}
+
+fn check_flash_pin(pin: &FileEntry, backend: &str) -> Result<()> {
+    ensure!(pin.bytes > 0 && super::valid_sha256(&pin.sha256), "invalid Flash ZIP pin");
+    let destination = format!("flash-training-{}", &pin.sha256[..12]);
+    ensure!(
+        pin.kind == super::AssetKind::Runtime
+            && pin.marker.as_deref() == Some("music-train.exe")
+            && pin.unzip_into.as_deref() == Some(destination.as_str())
+            && pin.pick.is_empty(),
+        "wrong Flash kind, marker, destination or pick"
+    );
+    let stem = pin.path.strip_suffix(".zip").context("invalid Flash ZIP extension")?;
+    let device = stem.split('.').next().unwrap().to_ascii_uppercase();
+    ensure!(
+        !stem.is_empty() && !stem.starts_with('.')
+            && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            && !matches!(device.as_bytes(), [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']),
+        "invalid Flash ZIP name"
+    );
+    ensure!(
+        flash_members(backend)?.iter().eq(pin.contents.keys())
+            && pin.contents.values().all(|sha| super::valid_sha256(sha)),
+        "invalid Flash contents"
+    );
+    if backend == "cuda12" {
+        ensure!(pin.contents[CUDART12] == CUDART12_SHA, "wrong {CUDART12} hash");
+    }
+    Ok(())
+}
+
+fn flash_patch_sha256() -> String {
+    Sha256::digest(include_bytes!("../../../scripts/hotstep-ggml-xcr0.patch"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn check_flash_stamp(stamp: &Value, backend: &str) -> Result<()> {
+    let source: Value = serde_json::from_str(include_str!("../../../engines/music-train-source.json"))?;
+    let commit = source["commit"].as_str().context("missing training source commit")?;
+    let runtimes = stamp["runtimes"].as_array().context("missing Flash runtimes")?;
+    ensure!(
+        stamp.get("runtime").is_none()
+            && runtimes.len() == FLASH_EXES.len()
+            && FLASH_EXES.iter().all(|exe| runtimes.iter().any(|item| item.as_str() == Some(*exe))),
+        "wrong Flash runtime list"
+    );
+    ensure!(
+        commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())
+            && stamp["commit"] == commit
+            && stamp["build"] == backend
+            && stamp["cuda_architecture"] == "universal"
+            && stamp["ggml_cpu_patch_sha256"].as_str()
+                .is_some_and(|hash| hash.eq_ignore_ascii_case(&flash_patch_sha256())),
+        "wrong Flash runtime stamp"
+    );
+    Ok(())
+}
+
 fn matrix(cat: &Catalogue) -> Result<BTreeMap<String, (String, String)>> {
     let mut jobs = BTreeMap::new();
     for (engine, exe) in [
@@ -82,7 +165,25 @@ fn matrix(cat: &Catalogue) -> Result<BTreeMap<String, (String, String)>> {
         }
         ensure!(count > 0, "no Windows profiles for {engine}");
     }
+    for skipped in &cat.skipped {
+        ensure!(!skipped.starts_with("file flash-tools-v1-windows-"), "{skipped}");
+    }
+    if cat.files.keys().any(|id| id.starts_with(FLASH_PREFIX)) {
+        for backend in ["cuda12", "cuda13"] {
+            let id = format!("{FLASH_PREFIX}{PLATFORM}{backend}");
+            let pin = cat.files.get(&id).with_context(|| format!("missing {id}"))?;
+            check_flash_pin(pin, backend).with_context(|| id.clone())?;
+            jobs.insert(id, ("flash-tools".to_owned(), backend.to_owned()));
+        }
+    }
     Ok(jobs)
+}
+
+fn open_release_zip<R: Read + Seek>(reader: R) -> Result<zip::ZipArchive<R>> {
+    let zip = zip::ZipArchive::new(reader)?;
+    // The index keeps only one entry per raw filename, even for duplicate members.
+    ensure!(!zip.has_duplicate_names(), "duplicate ZIP member name");
+    Ok(zip)
 }
 
 fn check_zip(
@@ -120,14 +221,19 @@ fn check_zip(
         "ZIP SHA-256 mismatch"
     );
     file.rewind()?;
-    let mut zip = zip::ZipArchive::new(file)?;
-    let names: BTreeSet<_> = pin.pick.iter().cloned().collect();
-    ensure!(
-        names.len() == pin.pick.len()
-            && names.iter().eq(pin.contents.keys())
-            && names.len() == zip.len(),
-        "pick, contents and ZIP differ"
-    );
+    let mut zip = open_release_zip(file)?;
+    let flash = engine == "flash-tools";
+    let names: BTreeSet<_> = if flash {
+        pin.contents.keys().cloned().collect()
+    } else {
+        let picked: BTreeSet<_> = pin.pick.iter().cloned().collect();
+        ensure!(
+            picked.len() == pin.pick.len() && picked.iter().eq(pin.contents.keys()),
+            "pick and contents differ"
+        );
+        picked
+    };
+    ensure!(names.len() == zip.len(), "contents and ZIP differ");
     for cpu in CPU {
         ensure!(
             names.contains(&format!("ggml-cpu-{cpu}.dll")),
@@ -168,7 +274,7 @@ fn check_zip(
                     .map(|n| n.to_ascii_lowercase()),
             );
         }
-        if !modern && engine != "audio.cpp" {
+        if !modern && engine != "audio.cpp" && !flash {
             let bundle = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../desktop/src-tauri/resources/yue2-cpp");
             if bundle.join("cudart64_12.dll").is_file() {
@@ -225,7 +331,9 @@ fn check_zip(
             external.insert(dll);
         }
     }
-    if engine != "audio.cpp" {
+    if flash {
+        check_flash_stamp(&stamp, backend)?;
+    } else if engine != "audio.cpp" {
         let hash = stamp["commit"].as_str().context("missing runtime commit")?;
         ensure!(
             hash.len() == 40
@@ -237,7 +345,7 @@ fn check_zip(
         );
     }
     Ok(
-        json!({"id":id,"sha256":pin.sha256,"bytes":pin.bytes,"members":seen.len(),"pe":pe,"external":external,"stamp":stamp,"dispatch":dispatch}),
+        json!({"id":id,"engine":engine,"backend":backend,"sha256":pin.sha256,"bytes":pin.bytes,"members":seen.len(),"pe":pe,"external":external,"stamp":stamp,"dispatch":dispatch}),
     )
 }
 
@@ -265,6 +373,114 @@ fn dispatch_proof_is_bound_to_member_bytes_and_scanner_result() {
             assert!(dispatch_evidence(&records, &changed).is_none());
         }
     }
+}
+
+#[test]
+fn duplicate_dll_is_rejected_even_when_the_index_has_the_expected_size() -> Result<()> {
+    use std::io::{Cursor, Write};
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["ggml.dll", "copy.dll"] {
+        writer.start_file(name, zip::write::SimpleFileOptions::default())?;
+        writer.write_all(b"same bytes")?;
+    }
+    let mut bytes = writer.finish()?.into_inner();
+    assert_eq!(open_release_zip(Cursor::new(&bytes))?.len(), 2);
+    // ZipWriter forbids duplicates, so rename both the local and central entries.
+    while let Some(offset) = bytes.windows(8).position(|name| name == b"copy.dll") {
+        bytes[offset..offset + 8].copy_from_slice(b"ggml.dll");
+    }
+    let index = zip::ZipArchive::new(Cursor::new(&bytes))?;
+    assert_eq!(index.len(), 1);
+    assert!(index.has_duplicate_names());
+    assert!(open_release_zip(Cursor::new(&bytes)).is_err());
+    Ok(())
+}
+
+#[test]
+fn flash_windows_matrix_requires_the_pair_only_for_v1() -> Result<()> {
+    let mut cat = verify(BUILT_IN, BUILT_IN_SIGNATURE)?;
+    cat.files.retain(|id, _| !id.starts_with(FLASH_PREFIX));
+    let servers = matrix(&cat)?;
+    let mut pin = cat.files[servers.keys().next().unwrap()].clone();
+    pin.marker = Some("music-train.exe".into());
+    pin.unzip_into = Some(format!("flash-training-{}", &pin.sha256[..12]));
+    pin.pick.clear();
+    pin.path = "tools-cuda13.zip".into();
+    pin.contents = flash_members("cuda13")?.into_iter().map(|name| (name, "a".repeat(64))).collect();
+    assert_eq!(pin.contents.len(), 20);
+    cat.files.insert("flash-tools-v10-windows-x86_64-cuda13".into(), pin.clone());
+    assert_eq!(matrix(&cat)?, servers);
+
+    let id13 = "flash-tools-v1-windows-x86_64-cuda13";
+    let id12 = "flash-tools-v1-windows-x86_64-cuda12";
+    cat.files.insert("flash-tools-v1-linux-x86_64-cuda12".into(), pin.clone());
+    cat.files.insert(id13.into(), pin.clone());
+    assert!(matrix(&cat).unwrap_err().to_string().contains(id12));
+    let mut older = pin.clone();
+    older.path = "tools-cuda12.zip".into();
+    older.sha256 = "b".repeat(64);
+    older.unzip_into = Some("flash-training-bbbbbbbbbbbb".into());
+    assert!(check_flash_pin(&older, "cuda12").is_err());
+    older.contents.insert(CUDART12.into(), "c".repeat(64));
+    assert!(check_flash_pin(&older, "cuda12").is_err());
+    older.contents.insert(CUDART12.into(), CUDART12_SHA.into());
+    assert_eq!(older.contents.len(), 21);
+    assert!(check_flash_pin(&older, "cuda13").is_err());
+    cat.files.insert(id12.into(), older);
+    let mut jobs = matrix(&cat)?;
+    for (id, backend) in [(id12, "cuda12"), (id13, "cuda13")] {
+        assert_eq!(jobs.remove(id), Some(("flash-tools".into(), backend.into())));
+    }
+    assert_eq!(jobs, servers);
+    cat.files.remove(id13);
+    assert!(matrix(&cat).unwrap_err().to_string().contains(id13));
+
+    for corrupt in [
+        (|p: &mut FileEntry| p.marker = Some("flash-corpus.exe".into())) as fn(&mut FileEntry),
+        |p| p.unzip_into = Some("flash-training-wrong".into()),
+        |p| p.kind = super::AssetKind::Model,
+        |p| p.path = "../tools.zip".into(),
+        |p| p.pick.push("music-train.exe".into()),
+        |p| { p.contents.remove("flash-corpus.exe"); },
+        |p| { p.contents.insert("ggml.dll".into(), "invalid".into()); },
+        |p| { p.contents.insert("extra.dll".into(), "a".repeat(64)); },
+    ] {
+        let mut invalid = pin.clone();
+        corrupt(&mut invalid);
+        cat.files.insert(id13.into(), invalid);
+        assert!(matrix(&cat).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn flash_stamp_binds_all_tools_to_the_release() -> Result<()> {
+    let source: Value = serde_json::from_str(include_str!("../../../engines/music-train-source.json"))?;
+    let mut stamp = json!({
+        "runtimes": ["flash-corpus.exe", "music-midi.exe", "ace-caption.exe", "music-train.exe"],
+        "commit": source["commit"],
+        "build": "cuda12",
+        "cuda_architecture": "universal",
+        "ggml_cpu_patch_sha256": flash_patch_sha256(),
+    });
+    check_flash_stamp(&stamp, "cuda12")?;
+    assert!(check_flash_stamp(&stamp, "cuda13").is_err());
+    stamp["build"] = json!("cuda13");
+    check_flash_stamp(&stamp, "cuda13")?;
+    for (key, value) in [
+        ("runtime", json!("music-train.exe")),
+        ("commit", json!("0".repeat(40))),
+        ("cuda_architecture", json!("volta")),
+        ("ggml_cpu_patch_sha256", json!("0".repeat(64))),
+        ("runtimes", json!(["music-train.exe", "music-midi.exe", "ace-caption.exe"])),
+        ("runtimes", json!(["music-train.exe", "music-midi.exe", "ace-caption.exe", "music-midi.exe"])),
+    ] {
+        let mut invalid = stamp.clone();
+        invalid[key] = value;
+        assert!(check_flash_stamp(&invalid, "cuda13").is_err(), "{key}");
+    }
+    Ok(())
 }
 
 #[test]
