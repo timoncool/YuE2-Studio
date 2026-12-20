@@ -75,6 +75,78 @@ it('starts a separation with the engine chosen', () => {
   expect(handlers.onSeparate).toHaveBeenCalledWith('roformer');
 });
 
+it('keeps the original buttons while checking and on older servers', () => {
+  show({ separation: null });
+  expect(button('Set up: 6 tracks')!.disabled).toBe(true);
+  expect(button('Set up: Vocals / backing track')!.disabled).toBe(true);
+  expect(host.textContent).not.toContain('DeFormer');
+  const handlers = show({ separation: { ...status(null), engines: undefined } });
+  act(() => button('Separate 6 tracks')!.click());
+  act(() => button('Set up: Vocals / backing track')!.click());
+  expect(handlers.onSeparate).toHaveBeenCalledWith('htdemucs');
+  expect(handlers.onInstall).toHaveBeenCalledWith('roformer');
+  expect(host.textContent).not.toContain('DeFormer');
+  show();
+  expect(host.textContent).not.toContain('DeFormer');
+});
+
+it.each([
+  ['deformer_s', 'S', 'deformer_m', 'M'],
+  ['deformer_m', 'M', 'deformer_s', 'S'],
+] as const)('offers %s independently and routes mixed readiness to the exact variants', (engine, size, other, otherSize) => {
+  const separation = status(null);
+  separation.engine = other;
+  const engines = { ...separation.engines!, [engine]: { ready: false } };
+  show({ separation: { ...separation, engines } });
+  expect(host.textContent).not.toContain('DeFormer ' + otherSize);
+  expect(button('Set up: DeFormer ' + size + ' (12)')).toBeTruthy();
+  const handlers = show({ separation: { ...separation, engines: { ...engines, [other]: { ready: true } } } });
+  expect(button('Separate 6 tracks')!.disabled).toBe(false);
+  expect(button('Separate Vocals / backing track')!.disabled).toBe(false);
+  act(() => button('Set up: DeFormer ' + size + ' (12)')!.click());
+  act(() => button('Separate DeFormer ' + otherSize + ' (12)')!.click());
+  expect(handlers.onInstall.mock.calls).toEqual([[engine]]);
+  expect(handlers.onSeparate.mock.calls).toEqual([[other]]);
+});
+
+it('ignores malformed readiness even for a selected variant', () => {
+  const separation = status(null);
+  separation.engine = 'deformer_s';
+  Object.assign(separation.engines!, { deformer_s: { ready: 'true' }, deformer_m: { ready: 0 } });
+  show({ separation });
+  expect(host.textContent).not.toContain('DeFormer');
+  Object.assign(separation.engines!, { deformer_s: null, deformer_m: {} });
+  show({ separation });
+  expect(host.textContent).not.toContain('DeFormer');
+});
+
+it('locks both variants during downloads and other jobs and localizes progress', () => {
+  language = 'ru';
+  const separation = status(null);
+  separation.engines = { ...separation.engines!, deformer_s: { ready: false }, deformer_m: { ready: true } };
+  separation.download = { scope: 'separation', asset_id: 'deformer_s', downloaded_bytes: 1, total_bytes: 4, done: false, error: null };
+  show({ separation, installing: 'deformer_s' });
+  expect(button('Готовим: DeFormer S (12)…')!.disabled).toBe(true);
+  expect(button('Разделить: DeFormer M (12)')!.disabled).toBe(true);
+  expect(host.querySelector('[role="status"]')!.textContent).toBe('25%');
+  separation.download = null;
+  separation.run = status({ song_id: 'other' }).run;
+  show({ separation });
+  expect(button('Подготовить: DeFormer S (12)')!.disabled).toBe(true);
+  expect(button('Разделить: DeFormer M (12)')!.disabled).toBe(true);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(button('Отменить')).toBeUndefined();
+});
+
+it('offers no separation actions on a derived stem', () => {
+  const separation = status(null);
+  separation.engines = { ...separation.engines!, deformer_s: { ready: false }, deformer_m: { ready: true } };
+  const derivedDeck = deck();
+  Object.assign(derivedDeck.state, { song: { ...song, derived: { tool: 'stems', settings: { stem: 'keys' } } } });
+  show({ deck: derivedDeck, separation });
+  expect(host.querySelector('button')).toBeNull();
+});
+
 it('names a failure with a retry', () => {
   const retry = vi.fn();
   show({ error: { detail: '[separation_failed] out of memory', retry } });

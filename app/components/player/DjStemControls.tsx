@@ -26,6 +26,15 @@ export const DjStemControls: React.FC<{
   const s = djStrings[useI18n().language];
   const state = deck.state;
   if (!state.song) return null;
+  const engines: DjSeparationEngine[] = ['htdemucs', 'roformer'];
+  if (typeof separation?.engines?.deformer_s?.ready === 'boolean') engines.push('deformer_s');
+  if (typeof separation?.engines?.deformer_m?.ready === 'boolean') engines.push('deformer_m');
+  const engineNames: Record<DjSeparationEngine, string> = {
+    htdemucs: s.sixStems,
+    roformer: s.vocalsInstrumental,
+    deformer_s: 'DeFormer S (12)',
+    deformer_m: 'DeFormer M (12)',
+  };
   const busy = actionBusy || Boolean(separation?.run && !separation.run.done) || installing !== null;
   const run = separation?.run?.song_id === state.song.id ? separation.run : null;
   const downloading = installing !== null && separation?.download?.scope === 'separation' ? separation.download : null;
@@ -80,9 +89,9 @@ export const DjStemControls: React.FC<{
       )}
       {stemOf(state.song) === null && (
         <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2">
-          {(['htdemucs', 'roformer'] as const).map(engine => {
+          {engines.map(engine => {
             const ready = djEngineReady(separation, engine);
-            const name = engine === 'htdemucs' ? s.sixStems : s.vocalsInstrumental;
+            const name = engineNames[engine];
             const label = ready ? s.separate(name) : s.installEngine(name);
             return (
               <SecondaryButton key={engine} disabled={busy || !separation} onClick={() => ready ? onSeparate(engine) : onInstall(engine)}>

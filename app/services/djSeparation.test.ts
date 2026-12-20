@@ -5,6 +5,32 @@ import { cancelDjSeparation, djEngineReady, installDjSeparationEngine, readDjNat
 afterEach(() => vi.unstubAllGlobals());
 
 describe('DJ native stem separation', () => {
+  it.each(['deformer_s', 'deformer_m'] as const)('requires explicit readiness for %s even when selected', engine => {
+    const status: DjSeparationStatus = {
+      engine, ready: true, settings: { runtime: 'auto', stems: [...DEFORMER_STEMS] }, run: null,
+    };
+    expect(djEngineReady(status, engine)).toBe(false);
+    const engines = { htdemucs: { ready: true }, roformer: { ready: true } };
+    for (const ready of [false, true]) {
+      status.engines = { ...engines, [engine]: { ready } };
+      expect(djEngineReady(status, engine)).toBe(ready);
+      expect(djEngineReady(status, engine === 'deformer_s' ? 'deformer_m' : 'deformer_s')).toBe(false);
+    }
+  });
+
+  it.each(['deformer_s', 'deformer_m'] as const)('installs and starts %s without writing settings', async engine => {
+    const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => Response.json({ started: true }));
+    vi.stubGlobal('fetch', fetcher);
+    await installDjSeparationEngine(engine);
+    await startDjSeparation('song/a', engine);
+    expect(fetcher.mock.calls.map(([url, options]) => ({
+      url, method: options?.method, body: JSON.parse(String(options?.body)),
+    }))).toEqual([
+      { url: '/v1/separation/runtime/install', method: 'POST', body: { asset_id: engine } },
+      { url: '/v1/library/songs/song%2Fa/stems', method: 'POST', body: { engine } },
+    ]);
+  });
+
   it('reports engine-specific readiness without confusing the selected engine with the other', () => {
     const status = {
       ready: false, engine: 'roformer', settings: { runtime: 'auto', stems: ['vocals', 'instrumental'] },
