@@ -17,6 +17,7 @@ import { foldStems } from '../services/songStems';
 import { LegacyLibraryPreview, type LegacySource } from './LegacyLibraryPreview';
 import { LibraryTrash } from './LibraryTrash';
 import { AlbumFolderImport } from './AlbumFolderImport';
+import { TrackZipImport } from './TrackZipImport';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -471,6 +472,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                  onCancel={() => setDeleting(null)}
              />
              {activeTab === 'import' && <div className="mb-6"><AlbumFolderImport /></div>}
+             {activeTab === 'import' && <div className="mb-6"><TrackZipImport onImported={onImported} /></div>}
              {activeTab === 'import' && <LegacyLibraryPreview sources={legacySources} />}
              {activeTab === 'import' && (
                  <div
