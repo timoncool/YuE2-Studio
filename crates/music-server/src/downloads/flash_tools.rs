@@ -29,11 +29,11 @@ struct State<'a> {
     missing: Vec<&'a str>,
 }
 
-fn valid_sha(sha: &str) -> bool {
+pub(super) fn valid_sha(sha: &str) -> bool {
     sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn safe_name(name: &str) -> bool {
+pub(super) fn safe_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
     name.len() <= 128
         && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -60,7 +60,7 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-fn directory(path: &Path) -> Result<bool> {
+pub(super) fn directory(path: &Path) -> Result<bool> {
     let Some(meta) = metadata(path)? else { return Ok(false) };
     ensure!(meta.is_dir(), "not a directory: {}", path.display());
     Ok(true)
@@ -68,11 +68,15 @@ fn directory(path: &Path) -> Result<bool> {
 
 // Studio moves entire storage roots, never a generation or a member within one.
 fn storage_directory(path: &Path) -> Result<PathBuf> {
+    storage_root(path, &["hotstep", "training/runtime", "midi"])
+}
+
+pub(super) fn storage_root(path: &Path, names: &[&str]) -> Result<PathBuf> {
     let Some(target) = model_storage::link_target(path) else {
         directory(path)?;
         return Ok(path.to_owned());
     };
-    let name = ["hotstep", "training/runtime", "midi"].into_iter()
+    let name = names.iter().copied()
         .find(|name| path.ends_with(name)).context("unexpected Flash storage link")?;
     ensure!(target.is_absolute() && directory(&target)?, "invalid Flash storage target");
     let resolved = fs::canonicalize(path)?;
@@ -327,6 +331,20 @@ impl<'a> Flash<'a> {
         }
         Ok(())
     }
+}
+
+pub(super) fn file_size(path: &Path) -> Result<Option<u64>> {
+    let Some(meta) = metadata(path)? else { return Ok(None) };
+    ensure!(meta.is_file(), "not a Flash file: {}", path.display());
+    identity(path, &meta)?;
+    Ok(Some(meta.len()))
+}
+
+pub(super) fn validate(d: &Downloader, download: DownloadAsset<'_>, contents: &[(&str, &str)]) -> Result<()> {
+    let flash = Flash::new(d, download, contents)?;
+    flash.check_roots()?;
+    flash.check_receipt(&BTreeMap::new())?;
+    Ok(())
 }
 
 pub(super) fn ready(d: &Downloader, download: DownloadAsset<'_>, contents: &[(&str, &str)]) -> Result<bool> {

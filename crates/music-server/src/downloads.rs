@@ -21,6 +21,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, Notify};
 pub(crate) mod flash_tools;
+mod flash_turn;
 
 /// What a downloadable asset is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +289,19 @@ struct DownloadTurn {
 }
 
 pub(crate) type FinalizeSet = Box<dyn FnOnce(bool, bool) -> Result<()> + Send>;
+
+// A failed safety check must stop the turn, not schedule the file for replacement.
+trait Readiness: 'static {
+    fn checked(self) -> Result<bool>;
+}
+
+impl Readiness for bool {
+    fn checked(self) -> Result<bool> { Ok(self) }
+}
+
+impl Readiness for Result<bool> {
+    fn checked(self) -> Result<bool> { self }
+}
 
 impl DownloadTurn {
     fn try_start(&mut self, cancel: &AtomicBool) -> Result<bool> {
@@ -933,11 +947,11 @@ impl Downloader {
         self.queue_selected_set_by(scope, assets, finalize, Self::is_selected_ready)
     }
 
-    fn queue_selected_set_by<F>(
+    fn queue_selected_set_by<F, R: Readiness>(
         &self, scope: String, assets: Vec<DownloadAsset<'static>>, finalize: Option<FinalizeSet>, is_installed: F,
-    ) -> (RequestId, impl std::future::Future<Output = Result<()>> + use<F>)
+    ) -> (RequestId, impl std::future::Future<Output = Result<()>> + use<F, R>)
     where
-        F: Fn(&Self, DownloadAsset<'static>) -> bool + Copy + Send + 'static,
+        F: Fn(&Self, DownloadAsset<'static>) -> R + Copy + Send + 'static,
     {
         let turn = self.enqueue(&scope, assets.clone(), None);
         let request_id = turn.request.id;
@@ -1054,10 +1068,10 @@ impl Downloader {
         self.install_queued_set(turn, assets, source, hint, cancelled, Self::is_selected_ready, None).await
     }
 
-    async fn install_queued_set(
+    async fn install_queued_set<R: Readiness>(
         &self, mut turn: DownloadTurn, assets: Vec<DownloadAsset<'static>>, source: Option<&Path>,
         hint: &mut Option<ManualArchive>, cancelled: Option<&(dyn Fn() -> bool + Sync)>,
-        is_installed: impl Fn(&Self, DownloadAsset<'static>) -> bool + Copy + Send + 'static, finalize: Option<FinalizeSet>,
+        is_installed: impl Fn(&Self, DownloadAsset<'static>) -> R + Copy + Send + 'static, finalize: Option<FinalizeSet>,
     ) -> Result<()> {
         let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
         let pending = self.missing_in_set(&turn.request.assets, is_installed).await?;
@@ -1077,19 +1091,25 @@ impl Downloader {
         outcome
     }
 
-    async fn missing_in_set(
-        &self, assets: &[DownloadAsset<'static>], is_installed: impl Fn(&Self, DownloadAsset<'static>) -> bool + Send + 'static,
+    async fn missing_in_set<R: Readiness>(
+        &self, assets: &[DownloadAsset<'static>], is_installed: impl Fn(&Self, DownloadAsset<'static>) -> R + Send + 'static,
     ) -> Result<Vec<DownloadAsset<'static>>> {
         let missing = move |assets: &[DownloadAsset<'static>], downloader: &Self| {
-            assets.iter().copied().filter(|&download| !is_installed(downloader, download)).collect()
+            let mut pending = Vec::new();
+            for &download in assets {
+                if !is_installed(downloader, download).checked()? {
+                    pending.push(download);
+                }
+            }
+            Ok(pending)
         };
         if assets.iter().any(|download| download.adapter_catalogue || is_native_model_file(download.asset)
             || download.verify_model_bytes) {
             let (assets, downloader) = (assets.to_vec(), self.clone());
             return tokio::task::spawn_blocking(move || missing(&assets, &downloader))
-                .await.context("the model file check stopped");
+                .await.context("the model file check stopped")?;
         }
-        Ok(missing(assets, self))
+        missing(assets, self)
     }
 
     fn register_set(
@@ -1110,9 +1130,9 @@ impl Downloader {
         validation.map(|()| total)
     }
 
-    async fn finish_set(
+    async fn finish_set<R: Readiness>(
         &self, request: &QueuedDownload, assets: &[DownloadAsset<'static>], pending: &[DownloadAsset<'static>], total: u64,
-        source: Option<&Path>, hint: &mut Option<ManualArchive>, is_installed: impl Fn(&Self, DownloadAsset<'static>) -> bool + Send + 'static,
+        source: Option<&Path>, hint: &mut Option<ManualArchive>, is_installed: impl Fn(&Self, DownloadAsset<'static>) -> R + Send + 'static,
         finalize: Option<FinalizeSet>,
     ) -> Result<()> {
         const AT_ONCE: usize = 4;
@@ -1189,7 +1209,7 @@ impl Downloader {
         }
         *hint = manual_archive.filter(|_| !self.cancel.load(std::sync::atomic::Ordering::Relaxed));
         let mut progress = self.progress.lock().await;
-        if !has_finalizer && outcome.is_ok() {
+        if !has_finalizer && outcome.is_ok() && assets.iter().any(|download| download.verify_model_bytes) {
             outcome = self.check_cancelled();
         }
         let mut queue = self.queue.lock().expect("download queue poisoned");
@@ -2924,6 +2944,36 @@ mod tests {
         assert_eq!(check_downloaded_file(selected, &path).unwrap(), ADAPTER_FIXTURE_SHA);
         assert!(recheck.await);
         assert_eq!(downloader.active_for("trainer").await.unwrap().total_bytes, 0);
+    }
+
+    #[tokio::test]
+    async fn verified_turn_honours_final_cancellation_with_no_pending_models() {
+        static CHECKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned());
+        let model = trainer_model_fixture();
+        let path = downloader.path_of(model);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"abc").unwrap();
+        let record = downloader.record_of(model);
+        crate::install_record::write(&record, model.url, ADAPTER_FIXTURE_SHA, std::slice::from_ref(&path), root.path()).unwrap();
+        let saved = fs::read(&record).unwrap();
+        crate::pin_sha::TEST_CATALOGUE_PIN.set(Some((model.url, ADAPTER_FIXTURE_SHA)));
+        let (_, install) = downloader.queue_verified_set_with_id("trainer".into(), vec![model], |downloader, _| {
+            if CHECKS.fetch_add(1, Ordering::Relaxed) == 1 {
+                downloader.cancel();
+            }
+            true
+        }).unwrap();
+        crate::pin_sha::TEST_CATALOGUE_PIN.set(None);
+        assert!(!install.await);
+        assert_eq!(CHECKS.load(Ordering::Relaxed), 2);
+        let progress = downloader.active_for("trainer").await.unwrap();
+        assert!(progress.done);
+        assert_eq!(progress.total_bytes, 0);
+        assert_eq!(progress.error.as_deref(), Some("cancelled"));
+        assert_eq!(fs::read(&record).unwrap(), saved);
+        assert_eq!(fs::read(&path).unwrap(), b"abc");
     }
 
     #[tokio::test]
