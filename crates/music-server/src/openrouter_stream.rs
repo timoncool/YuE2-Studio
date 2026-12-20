@@ -133,6 +133,16 @@ fn normalize_audio(audio: Vec<u8>) -> Result<Vec<u8>> {
                 if tag[7] & 2 != 0 {
                     let bytes = frame.get(field..field + 4).context("missing MP3 byte count")?;
                     declared_bytes = Some(u32::from_be_bytes(bytes.try_into()?) as usize);
+                    field += 4;
+                }
+                if tag[7] & 4 != 0 {
+                    field += 100;
+                }
+                if tag[7] & 8 != 0 {
+                    field += 4;
+                }
+                if field > frame.len() {
+                    bail!("truncated OpenRouter MP3 Xing/Info fields");
                 }
                 data = &data[size..];
                 continue;
@@ -164,7 +174,53 @@ fn normalize_audio(audio: Vec<u8>) -> Result<Vec<u8>> {
             let bit = prefix_bits + record * record_bits;
             let at = bit / 8;
             let word = u32::from_be_bytes([0, side[at], side[at + 1], side[at + 2]]);
-            used_bits += ((word >> (12 - bit % 8)) & 0xfff) as usize;
+            let length = ((word >> (12 - bit % 8)) & 0xfff) as usize;
+            used_bits += length;
+            if length != 0 {
+                continue;
+            }
+            let bits = |start: usize, width: usize| {
+                (bit + start..bit + start + width).fold(0usize, |value, pos| {
+                    (value << 1) | usize::from((side[pos / 8] >> (7 - pos % 8)) & 1)
+                })
+            };
+            let lines = 2 * bits(12, 9);
+            if lines == 0 {
+                continue;
+            }
+            // Table zero codes pairs of zeros without bits. Selectors beyond big_values are unused.
+            let switch = if version == 3 { 33 } else { 38 };
+            let (tables, second, third) = if bits(switch, 1) != 0 {
+                let short = bits(switch + 1, 2) == 2;
+                let boundary = match version {
+                    0 => {
+                        let pure_short = short && bits(switch + 3, 1) == 0;
+                        let start = if pure_short { 36 } else { 54 };
+                        if rate == 8000 { start * 2 } else { start }
+                    }
+                    2 if !short => 54,
+                    _ => 36,
+                };
+                (switch + 4, boundary, None)
+            } else {
+                // Layer III long-block scalefactor band boundaries (ISO 11172-3 / 13818-3).
+                let bands = match rate {
+                    44_100 => [0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162, 196, 238, 288, 342, 418, 576],
+                    48_000 => [0, 4, 8, 12, 16, 20, 24, 30, 36, 42, 50, 60, 72, 88, 106, 128, 156, 190, 230, 276, 330, 384, 576],
+                    32_000 => [0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 54, 66, 82, 102, 126, 156, 194, 240, 296, 364, 448, 550, 576],
+                    24_000 => [0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 114, 136, 162, 194, 232, 278, 332, 394, 464, 540, 576],
+                    8_000 => [0, 12, 24, 36, 48, 60, 72, 88, 108, 132, 160, 192, 232, 280, 336, 400, 476, 566, 568, 570, 572, 574, 576],
+                    _ => [0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238, 284, 336, 396, 464, 522, 576],
+                };
+                let first_count = bits(switch + 16, 4) + 1;
+                let total = first_count + bits(switch + 20, 3) + 1;
+                (switch + 1, bands[first_count], bands.get(total).copied())
+            };
+            if bits(tables, 5) != 0 || (lines > second && bits(tables + 5, 5) != 0)
+                || third.is_some_and(|start| lines > start && bits(tables + 10, 5) != 0)
+            {
+                bail!("missing OpenRouter MP3 Huffman data");
+            }
         }
         reservoir = (back + size - main_start).checked_sub(used_bits.div_ceil(8))
             .context("truncated OpenRouter MP3 main data")?;
@@ -407,6 +463,77 @@ mod tests {
         assert!(dependent > 0);
         let error = normalize_audio(mp3[dependent * 576..].to_vec()).unwrap_err();
         assert!(error.to_string().contains("reservoir"), "{error}");
+    }
+
+    #[test]
+    fn empty_granules_require_zero_tables_only_in_used_regions() {
+        let tone: Vec<_> = (0..4800).map(|i| 0.4 * (i as f32 * 0.05).sin()).collect();
+        let mp3 = audio_post::encode::mp3(&audio_post::Stereo::new(tone.clone(), tone, 48_000), 192).unwrap();
+        // MPEG-1 stereo (last granule, right channel) and MPEG-2 mono.
+        for (header, size, record, switch) in [
+            ([0xff, 0xfb, 0xb4, 0], 576, 20 + 3 * 59, 33),
+            ([0xff, 0xf3, 0xa4, 0xc0], 288, 9, 38),
+        ] {
+            for (short, region, pairs, invalid) in [
+                (false, 0, 0, false), (false, 0, 1, true),
+                (false, 1, 2, false), (false, 1, 4, true),
+                (false, 2, 4, false), (false, 2, 7, true),
+                (true, 1, 18, false), (true, 1, 19, true),
+            ] {
+                let mut input = vec![0u8; size];
+                input[..4].copy_from_slice(&header);
+                let mut set = |offset: usize| {
+                    let bit = record + offset;
+                    input[4 + bit / 8] |= 0x80 >> (bit % 8);
+                };
+                for bit in 0..9 {
+                    if pairs & (1 << bit) != 0 {
+                        set(20 - bit);
+                    }
+                }
+                if short {
+                    set(switch);
+                    set(switch + 1);
+                }
+                set(switch + (if short { 4 } else { 1 }) + region * 5 + 4);
+                input.extend_from_slice(&mp3);
+                let result = normalize_audio(input);
+                if invalid {
+                    assert!(result.unwrap_err().to_string().contains("Huffman"));
+                } else if size == 576 {
+                    result.unwrap();
+                } else {
+                    // The following real audio is MPEG-1 stereo, not MPEG-2 mono.
+                    assert!(result.unwrap_err().to_string().contains("stream parameters"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn xing_optional_fields_must_fit_the_metadata_frame() {
+        let tone: Vec<_> = (0..4800).map(|i| 0.4 * (i as f32 * 0.05).sin()).collect();
+        let mp3 = audio_post::encode::mp3(&audio_post::Stereo::new(tone.clone(), tone, 48_000), 192).unwrap();
+        for (bitrate, size, flags, valid) in [
+            (0x14, 96, 4, false), (0x34, 144, 4, true), (0x34, 144, 12, false),
+            (0x34, 144, 7, false), (0x44, 168, 15, true),
+        ] {
+            let mut input = vec![0; size];
+            input[..4].copy_from_slice(&[0xff, 0xfb, bitrate, 0]);
+            input[36..40].copy_from_slice(b"Xing");
+            input[43] = flags;
+            if flags & 3 == 3 {
+                input[44..48].copy_from_slice(&((mp3.len() / 576) as u32).to_be_bytes());
+                input[48..52].copy_from_slice(&((size + mp3.len()) as u32).to_be_bytes());
+            }
+            input.extend_from_slice(&mp3);
+            let result = normalize_audio(input);
+            if valid {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().to_string().contains("Xing/Info fields"));
+            }
+        }
     }
 
     #[test]
