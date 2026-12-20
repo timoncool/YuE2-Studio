@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcVoiceStrings } from '../i18n/rvcVoices';
@@ -39,33 +39,83 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong, onDisplayedJobC
   const [trainingFailure, setTrainingFailure] = useState<string | null>(null);
   const [trainingReload, setTrainingReload] = useState(0);
   const trainingActive = Boolean(training?.active);
+  const previousInstalls = useRef<Map<string, string> | null>(null);
+  const initialListChecked = useRef(false);
+  const pendingChanges = useRef<Map<string, Voice | null> | null>(null);
 
   // one read of the training state serves the warning on the first tab and the whole third tab
-  useEffect(() => poll(async () => {
-    try {
-      setTraining(await fetchTraining());
-      setTrainingFailure(null);
-    } catch (failure) {
-      setTrainingFailure(failure instanceof Error ? failure.message : String(failure));
+  useEffect(() => {
+    let live = true;
+    const stop = poll(async () => {
+      try {
+        const next = await fetchTraining();
+        if (!live) return;
+        setTraining(next);
+        setTrainingFailure(null);
+      } catch (failure) {
+        if (live) setTrainingFailure(failure instanceof Error ? failure.message : String(failure));
+      }
+    }, 2500);
+    return () => { live = false; stop(); };
+  }, [trainingReload]);
+
+  const trainingInstalls = useMemo(() => {
+    if (!training?.runs) return null;
+    const installed = new Map<string, string>();
+    for (const run of training.runs) {
+      if (run.engine === 'rvc-burn' && run.status === 'done' && run.rvc_voice_id && !run.install_error) {
+        installed.set(run.id, run.rvc_voice_id);
+      }
     }
-  }, 2500), [trainingReload]);
+    return installed;
+  }, [training]);
+
+  useEffect(() => {
+    if (!trainingInstalls) return;
+    const previous = previousInstalls.current;
+    previousInstalls.current = trainingInstalls;
+    // Record the baseline even while the initial list is pending. A later run can reinstall the same ID.
+    if (!previous && !voices) return;
+    const checkInitial = !initialListChecked.current && voices !== null;
+    if (checkInitial) initialListChecked.current = true;
+    if ([...trainingInstalls].some(([runId, id]) =>
+      (checkInitial || previous?.get(runId) !== id) && !voices?.some(voice => voice.id === id))) {
+      initialListChecked.current = true;
+      setReload(count => count + 1);
+    }
+  }, [trainingInstalls, voices]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const changes = new Map<string, Voice | null>();
+    pendingChanges.current = changes;
     void fetch(URL, { signal: controller.signal }).then(responseJson<Voice[]>)
-      .then(list => { if (!controller.signal.aborted) { setVoices(list); setError(null); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failureOf('voicesLoad', failure)); });
+      .then(list => {
+        if (controller.signal.aborted) return;
+        // Imports and deletions completed after this read started take precedence over its snapshot.
+        if (changes.size) {
+          list = list.filter(voice => !changes.has(voice.id));
+          for (const voice of changes.values()) {
+            if (voice) list.push(voice);
+          }
+        }
+        setVoices(list);
+        setError(null);
+      })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failureOf('voicesLoad', failure)); })
+      .finally(() => { if (!controller.signal.aborted) pendingChanges.current = null; });
     return () => controller.abort();
   }, [reload]);
 
   const acceptVoice = (installed: Voice) => {
+    pendingChanges.current?.set(installed.id, installed);
     setVoices(current => [...(current ?? []).filter(item => item.id !== installed.id), installed]
       .sort((a, b) => voiceName(a).localeCompare(voiceName(b), language)));
     chooseLastRvcVoice(installed.id);
   };
   const singWith = (id: string) => {
     chooseLastRvcVoice(id);
-    if (!voices?.some(item => item.id === id)) setReload(count => count + 1);
+    if (!pendingChanges.current && !voices?.some(item => item.id === id)) setReload(count => count + 1);
     setReplaceKind('voice');
     setTab('replace');
   };
@@ -85,7 +135,7 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong, onDisplayedJobC
           { value: 'train', label: words.tabTrain },
         ]} />
 
-        {error && <FailureNote compact failure={error} action={!voices ? { label: labels.retry, run: () => setReload(count => count + 1) } : undefined}
+        {error && <FailureNote compact failure={error} action={{ label: labels.retry, run: () => setReload(count => count + 1) }}
           onClose={voices ? () => setError(null) : undefined} />}
 
         {trainingFailure && <ErrorNote compact text={trainingPanelStrings[language].loadFailed} detail={trainingFailure}
@@ -95,7 +145,15 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong, onDisplayedJobC
           initialKind={replaceKind} trainingActive={trainingActive} onOpenPick={() => setTab('pick')} onDisplayedJobChange={onDisplayedJobChange} />}
 
         {tab === 'pick' && <VoicesMine voices={voices} onChoose={singWith} onInstalled={acceptVoice}
-          onRemoved={id => setVoices(current => current?.filter(item => item.id !== id) ?? null)}
+          onRemoved={id => {
+            pendingChanges.current?.set(id, null);
+            setVoices(current => current?.filter(item => item.id !== id) ?? null);
+            // This callback retains the installation snapshot from when DELETE started.
+            const latest = previousInstalls.current;
+            if (latest && [...latest].some(([runId, voiceId]) => voiceId === id && trainingInstalls?.get(runId) !== id)) {
+              setReload(count => count + 1);
+            }
+          }}
           onOpenTraining={() => setTab('train')} />}
 
         {tab === 'train' && <VoiceTraining training={training} onSingWith={singWith} onSample={singFromSample}
