@@ -34,4 +34,6 @@ Abra **Biblioteca → Importar → Biblioteca do ACE-Step ou MiniMax**. Selecion
 
 [Instalação e migração (em inglês)](guides/en/getting-started.md) · [Criação musical (em inglês)](guides/en/creating-music.md) · [Modelos e ambientes de execução (em inglês)](guides/en/models-and-runtimes.md) · [MCP e desenvolvimento (em inglês)](guides/en/automation-and-development.md) · [Capturas e amostras (em inglês)](guides/en/showcase.md) · [Comunidade (em inglês)](guides/en/community.md)
 
+[Licenças dos modelos (em inglês)](README.md#model-licenses)
+
 [![Motores YuE2, MiniMax Music3, ACE-Step, HOT-Step e audio.cpp (interface em inglês)](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/pt.html#screenshots)

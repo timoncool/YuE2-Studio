@@ -55,4 +55,6 @@ YuE2, ACE Music V1 Flash, ACE-Step и MiniMax в одной музыкально
 
 [Установка и миграция (англ.)](guides/en/getting-started.md) · [Создание музыки (англ.)](guides/en/creating-music.md) · [Модели и движки (англ.)](guides/en/models-and-runtimes.md) · [MCP и разработка (англ.)](guides/en/automation-and-development.md) · [Скриншоты и примеры (англ.)](guides/en/showcase.md) · [Сообщество (англ.)](guides/en/community.md)
 
+[Лицензии моделей (англ.)](README.md#model-licenses)
+
 [![Движки YuE2, MiniMax Music3, ACE-Step, HOT-Step и audio.cpp (интерфейс на английском)](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/ru.html#screenshots)

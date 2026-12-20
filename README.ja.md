@@ -34,4 +34,6 @@ ABC をオンにすると先に楽譜を作り、オフなら直接音楽を生�
 
 [インストールと移行 (英語)](guides/en/getting-started.md) · [曲を作る (英語)](guides/en/creating-music.md) · [モデルと実行環境 (英語)](guides/en/models-and-runtimes.md) · [MCP と開発 (英語)](guides/en/automation-and-development.md) · [画面・試聴 (英語)](guides/en/showcase.md) · [コミュニティ (英語)](guides/en/community.md)
 
+[モデルのライセンス（英語）](README.md#model-licenses)
+
 [![YuE2、MiniMax Music3、ACE-Step、HOT-Step、audio.cpp のエンジン（英語インターフェース）](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/ja.html#screenshots)

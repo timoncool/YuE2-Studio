@@ -398,4 +398,21 @@ editor is [signal](https://github.com/ryohey/signal), **MIT**, built from
 The ♭ ♮ ♯ of chord names in a score's PDF come from a subset of [DejaVu Sans](https://dejavu-fonts.github.io/),
 under the **Bitstream Vera** licence in [licenses/DejaVu-Sans-score-accidentals-Bitstream-Vera.md](licenses/DejaVu-Sans-score-accidentals-Bitstream-Vera.md).
 
+### Model licenses
+
+- **[DeFormer S/M](https://github.com/facebookresearch/DeFormer)** by Meta (facebookresearch) is licensed under [CC BY-NC 4.0](https://github.com/facebookresearch/DeFormer/blob/main/LICENSE). The [original weights](https://huggingface.co/facebook/DeFormer) were converted to GGUF F32 for UMS.
+- **[MuScriptor](https://arxiv.org/abs/2607.08168)** by Kyutai and Mirelo: MIT for the code, CC BY-NC 4.0 for the weights.
+
+For other downloadable models, see the authors’ terms and model cards:
+[MuLaCover](https://github.com/HeartMuLa/MuLaCover/blob/e27fa7fa0da7c9817879cc6210cc5693f9327946/MODEL_LICENSE),
+[Vevo2](https://huggingface.co/RMSnow/Vevo2),
+[Stable Audio 3](https://huggingface.co/stabilityai/stable-audio-3-small-music),
+[StableStep](https://huggingface.co/scragnog/HOT-Step-CPP-StableStep),
+[MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE),
+[Magenta RealTime 2](https://huggingface.co/google/magenta-realtime-2#terms-of-use),
+[MiDashengLM](https://huggingface.co/mispeech/midashenglm-gen#license) and
+[SoulX-Singer](https://huggingface.co/audio-cpp/SoulX-Singer-GGUF).
+
+For each catalogue voice or LoRA adapter, follow the terms at its source, not the studio’s MIT license.
+
 What changed and when is in [CHANGELOG.md](CHANGELOG.md).

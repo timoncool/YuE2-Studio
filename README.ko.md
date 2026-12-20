@@ -34,4 +34,6 @@ ABC를 켜면 악보부터 만들고 끄면 곧바로 음악을 생성합니다.
 
 [설치 및 이전 (영어)](guides/en/getting-started.md) · [음악 만들기 (영어)](guides/en/creating-music.md) · [모델 및 런타임 (영어)](guides/en/models-and-runtimes.md) · [MCP 및 개발 (영어)](guides/en/automation-and-development.md) · [스크린샷과 샘플 (영어)](guides/en/showcase.md) · [커뮤니티 (영어)](guides/en/community.md)
 
+[모델 라이선스 (영어)](README.md#model-licenses)
+
 [![YuE2, MiniMax Music3, ACE-Step, HOT-Step, audio.cpp 엔진 (영어 인터페이스)](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/ko.html#screenshots)

@@ -253,6 +253,8 @@ Nyílt forráskódú programokat készítek és MI-kutatással foglalkozom. Munk
 
 ## Licenc
 
+[A modellek licencei (angolul)](README.md#model-licenses)
+
 A stúdió és a yue2.cpp MIT-licencű. **A modellek nem.** A YuE2-3B és a YuE2 VAE súlyai a **CC BY-NC 4.0 licenc egyéni alkotóknak szóló engedélyével** használhatók ([MODEL_LICENSE](https://github.com/multimodal-art-projection/YuE/blob/main/MODEL_LICENSE), 2026. szeptember 16.). Magánszemélyek, önálló tartalomkészítők és zenészek ingyen használhatják a modellt; a zenét közzétehetik, eladhatják, licencelhetik vagy más módon hasznosíthatják, ha a felhasználás nem jogellenes, káros vagy megtévesztő. A súlyok üzleti felhasználásához a vállalatoknak a szerzők engedélye kell. A feldolgozáshoz használt SheetSage2 és a Mothersuperior dekóderadaptere **CC BY-NC 4.0**, az említett egyéni engedély nélkül.
 
 A spektrum megjelenítését az **AGPL-3.0** licencű [audioMotion-analyzer](https://github.com/hvianna/audioMotion-analyzer) végzi. A kottaírás, -olvasás és MIDI-import alapja az **Apache-2.0** licencű [YuE2-ComfyUI](https://github.com/pytraveler/YuE2-ComfyUI) ([licenc](licenses/YuE2-ComfyUI-Apache-2.0.txt)). A MIDI-szerkesztő az MIT-licencű [signal](https://github.com/ryohey/signal) [saját változatából](https://github.com/timoncool/signal/tree/studio) készül. A hozzá adott A320U SoundFont-készlet [GPL-2.0](licenses/A320U-soundfont-GPL-2.0.txt) licencű. A PDF-kottában az akkordnevek ♭ ♮ ♯ jelei a [DejaVu Sans](https://dejavu-fonts.github.io/) részhalmazából származnak, [Bitstream Vera](licenses/DejaVu-Sans-score-accidentals-Bitstream-Vera.md) licenccel.
