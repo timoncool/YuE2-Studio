@@ -887,6 +887,63 @@ describe('pauses between repeated generations (#261)', () => {
   });
 });
 
+describe('Create form project selection', () => {
+  const playlists = [{ id: 'work', name: 'Work' }, { id: '7', name: 'Record', kind: 'album' as const }];
+
+  it.each(['local', 'minimaxmusic-cpp'] as const)('sends the controlled project on %s', async musicEngine => {
+    if (musicEngine === 'minimaxmusic-cpp') {
+      vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/v1/music/native/minimaxmusic-cpp/profiles' ? {
+        engine: 'minimaxmusic-cpp', engine_installed: true,
+        profiles: [{ id: 'quality-q8', label: 'Quality', ready: true, missing: [], recommended: true }],
+      } : {}));
+    }
+    const onChoosePlaylist = vi.fn();
+    const render = (playlistId: string, available = playlists) =>
+      act(() => root.render(panel({ musicEngine, playlists: available, playlistId, onChoosePlaylist })));
+    render('');
+    await flush();
+    const label = musicEngine === 'local' ? 'styleCardTitle' : 'Global metadata';
+    type(field(`textarea[aria-label="${label}"]`)!, 'Quiet folk');
+
+    for (const playlist_id of ['work', '7', '']) {
+      act(() => { bridgeCommands.get('create_set')!({ fields: { playlist_id } }); });
+      expect(onChoosePlaylist).toHaveBeenCalledExactlyOnceWith(playlist_id);
+      onChoosePlaylist.mockClear();
+      render(playlist_id);
+      act(() => { bridgeCommands.get('create_set')!({ fields: { lyrics: 'Stay until morning' } }); });
+      expect(onChoosePlaylist).not.toHaveBeenCalled();
+      expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { playlist_id } });
+      const index = sent.length;
+      click(buttonNamed('create')!);
+      expect(sent).toHaveLength(index + 1);
+      if (playlist_id) expect(sent[index].playlist_id).toBe(playlist_id);
+      else expect(sent[index]).not.toHaveProperty('playlist_id');
+    }
+    render('work', [playlists[1]]);
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { playlist_id: '' } });
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(4);
+    expect(sent[3]).not.toHaveProperty('playlist_id');
+  });
+
+  it('rejects invalid projects and inherited field names before applying any changes', async () => {
+    const onChoosePlaylist = vi.fn();
+    act(() => root.render(panel({ playlists, playlistId: 'work', onChoosePlaylist })));
+    await flush();
+    type(field('textarea[aria-label="lyrics"]')!, 'Original');
+    act(() => {
+      for (const playlist_id of [null, 7, ['work'], { id: 'work' }, 'Work', ' work ', 'deleted']) {
+        expect(() => bridgeCommands.get('create_set')!({ fields: { lyrics: 'Changed', playlist_id } }))
+          .toThrow(/playlist_list.*""/);
+      }
+      expect(() => bridgeCommands.get('create_set')!({ fields: { lyrics: 'Changed', playlist_id: '7', constructor: 'bad' } }))
+        .toThrow(/Unknown fields: constructor/);
+    });
+    expect(onChoosePlaylist).not.toHaveBeenCalled();
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { lyrics: 'Original', playlist_id: 'work' } });
+  });
+});
+
 describe('automatic Create submissions', () => {
   const enableContinuous = () => {
     click(host.querySelector('button[aria-label="More: create without stopping"]')!);

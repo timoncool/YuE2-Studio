@@ -3410,6 +3410,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   // An agent connected over MCP reads and fills this form as the user sees it
   const formFields: Record<string, [unknown, (value: string) => void]> = {
+    playlist_id: [chosenPlaylist, choosePlaylist],
     title: [name, typeName],
     style: [style, setStyle],
     lyrics: [lyrics, setLyrics],
@@ -3518,10 +3519,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const fields = (args.fields && typeof args.fields === 'object' ? args.fields : args) as Record<string, unknown>;
     // every field is checked before any changes, so a refused call leaves the form as it was
     const choices: Record<string, string[]> = { mode: ['studio', 'simple', 'cover'], cot: ['full', 'melody', 'off', ''], output_format: ['flac', 'mp3', 'wav32'] };
-    const unknown = Object.keys(fields).filter(key => !formFields[key] && !['mode', 'randomize_seed', 'adapters'].includes(key));
+    const unknown = Object.keys(fields).filter(key => !Object.prototype.hasOwnProperty.call(formFields, key) && !['mode', 'randomize_seed', 'adapters'].includes(key));
     choices.plan_variety = ['', ...Object.keys(samplingPresets.abc_sampling)];
     choices.performance = ['', ...Object.keys(samplingPresets.semantic_sampling)];
     if (unknown.length) throw new Error(`Unknown fields: ${unknown.join(', ')}. The form has: ${[...Object.keys(formFields), 'mode', 'randomize_seed', 'adapters'].join(', ')}.`);
+    if (Object.prototype.hasOwnProperty.call(fields, 'playlist_id')) {
+      const id = fields.playlist_id;
+      if (typeof id !== 'string' || (id !== '' && !playlists.some(entry => entry.id === id))) {
+        throw new Error('playlist_id must be an exact playlist or album id from playlist_list. Set playlist_id to "" to clear the selection.');
+      }
+    }
     for (const [key, allowed] of Object.entries(choices)) {
       if (key in fields && !allowed.includes(String(fields[key] ?? ''))) throw new Error(`${key} is one of: ${allowed.filter(Boolean).join(', ')}.`);
     }
