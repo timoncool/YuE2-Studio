@@ -2955,13 +2955,22 @@ it('submits the same MuLaCover reference after switching engines in either direc
   await flush();
   choose('Original song', 'first-recording');
   click(buttonNamed('create')!);
-  expect(sent[0]).toMatchObject({ music_source: { kind: 'audio_cpp', model: 'mulacover' }, cover_of: 'first-recording' });
+  expect(sent[0]).toMatchObject({ music_source: { kind: 'audio_cpp', model: 'mulacover' }, cover_of: 'first-recording', style: '' });
   expect(sent[0]).not.toHaveProperty('abc');
   chooseEngine('hotstep');
   await flush();
   expect(select('Original song').value).toBe('First');
+  for (const style of ['', '   ', ',']) {
+    act(() => { bridgeCommands.get('create_set')?.({ fields: { style } }); });
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    expect(host.textContent).toContain('Describe the cover style, for example rock or jazz.');
+    expect(document.activeElement?.getAttribute('data-create-field')).toBe('style');
+  }
+  act(() => { bridgeCommands.get('create_set')?.({ fields: { style: 'rock' } }); });
   click(buttonNamed('create')!);
   expect(sent[1]).toMatchObject({
+    style: 'rock', lyrics: '',
     music_source: { kind: 'native', engine: 'hotstep', model: 'heartmula-mulacover' }, cover_of: 'first-recording', abc: firstScore,
   });
   choose('Original song', 'second-recording');
@@ -2976,6 +2985,21 @@ it('submits the same MuLaCover reference after switching engines in either direc
   await flush();
   click(buttonNamed('create')!);
   expect(sent[3]).toMatchObject({ cover_of: 'second-recording', abc: secondScore });
+
+  const style = 'я'.repeat(2048);
+  const lyrics = 'а'.repeat(16383) + '\r\nx';
+  act(() => { bridgeCommands.get('create_set')?.({ fields: { style: style + 'x' } }); });
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(4);
+  expect(host.textContent).toContain('Shorten the style description to 4096 bytes.');
+  act(() => { bridgeCommands.get('create_set')?.({ fields: { style: style + ', ', lyrics: lyrics + 'x' } }); });
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(4);
+  expect(host.textContent).toContain('Shorten the lyrics to 32768 bytes.');
+  expect(document.activeElement?.getAttribute('data-create-field')).toBe('lyrics');
+  act(() => { bridgeCommands.get('create_set')?.({ fields: { lyrics: ' ' + lyrics + ' ' } }); });
+  click(buttonNamed('create')!);
+  expect(sent[4]).toMatchObject({ style, lyrics: lyrics.replace('\r\n', '\n'), cover_of: 'second-recording', abc: secondScore });
 });
 
 it('edits the same style and lyrics drafts full screen, remembers zoom and never submits from the editor', async () => {

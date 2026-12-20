@@ -3282,6 +3282,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (magenta && !magentaReady) field.push({ kind: 'field', text: createText.magentaNeeds, field: 'magenta' });
       if ((mulaCover || hotstep) && !mulaCoverDraft.original) field.push({ kind: 'field', text: createText.pickCoverSong, field: 'cover' });
       if (hotstep && !mulaCoverDraft.abc.trim()) field.push({ kind: 'field', text: createText.addCoverScore, field: 'cover' });
+      if (hotstep) {
+        const encoder = new TextEncoder();
+        const styleBytes = encoder.encode(finishedStyle(style)).byteLength;
+        if (!styleBytes) field.push({ kind: 'field', text: createText.addCoverStyle, field: 'style' });
+        else if (styleBytes > 4096) field.push({ kind: 'field', text: createText.coverStyleTooLong, field: 'style' });
+        if (encoder.encode(lyrics.replace(/\r\n?/g, '\n').trim()).byteLength > 32768) {
+          field.push({ kind: 'field', text: createText.coverLyricsTooLong, field: 'lyrics' });
+        }
+      }
       if (soulx && (!soulxInputs.reference_song_id || (soulxConversion
         ? !soulxInputs.source_song_id : !soulxInputs.reference_metadata || !soulxInputs.target_metadata))) {
         field.push({ kind: 'field', text: soulxRequired(language), field: 'voice' });
@@ -4280,6 +4289,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   label={tt('instrumentalOnly')} hint={recipeText[language].instrumental} />}
                 <AutoTextarea className={CONTROL} value={lyrics} disabled={Boolean(recipe && skipRecipeVocals)} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
                   aria-label={t('lyrics')} data-create-field="lyrics" />
+                {issueAt('lyrics')}
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
                   <div key={`${issue.code}-${issue.line ?? 0}`} className="mt-1.5"><Notice variant="plain" text={issue.code === 'words_on_tag_line'
