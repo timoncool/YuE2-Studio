@@ -150,12 +150,12 @@ export function useProfileCatalog(engine: ProfileMusicEngine | undefined, refres
   const [response, setResponse] = useState<{ engine: ProfileMusicEngine; data?: NativeProfiles; error?: boolean }>();
   useEffect(() => {
     if (!engine) return;
-    const controller = new AbortController();
+    let controller = new AbortController();
     setResponse(undefined);
-    void (async () => {
+    const load = async (signal: AbortSignal) => {
       try {
         const url = engine === 'audio.cpp' ? '/v1/music/audio-cpp/models' : managedRecipe(engine) ? recipeCatalogue(engine) : `/v1/music/native/${engine}/profiles`;
-        const reply = await fetch(apiUrl(url), { signal: controller.signal });
+        const reply = await fetch(apiUrl(url), { signal });
         if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
         const body = await reply.json();
         const data: NativeProfiles = engine === 'audio.cpp' && body.engine === engine && Array.isArray(body.models)
@@ -170,12 +170,23 @@ export function useProfileCatalog(engine: ProfileMusicEngine | undefined, refres
               })) }
           : body;
         if (data.engine !== engine || !Array.isArray(data.profiles)) throw new Error('Invalid native profile response');
-        if (!controller.signal.aborted) setResponse({ engine, data });
+        if (!signal.aborted) setResponse({ engine, data });
       } catch {
-        if (!controller.signal.aborted) setResponse({ engine, error: true });
+        if (!signal.aborted) setResponse({ engine, error: true });
       }
-    })();
-    return () => controller.abort();
+    };
+    void load(controller.signal);
+    const refreshAdapters = () => {
+      controller.abort();
+      controller = new AbortController();
+      void load(controller.signal);
+    };
+    const nativeAdapters = engine === 'acestep-cpp' || engine === 'minimaxmusic-cpp';
+    if (nativeAdapters) window.addEventListener('yue:adapters-changed', refreshAdapters);
+    return () => {
+      if (nativeAdapters) window.removeEventListener('yue:adapters-changed', refreshAdapters);
+      controller.abort();
+    };
   }, [engine, refreshCount]);
   return response?.engine === engine ? response : undefined;
 }

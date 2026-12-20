@@ -84,6 +84,81 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test.each(['acestep-cpp', 'minimaxmusic-cpp'] as const)(
+  '%s refreshes only its native adapters and keeps the selected draft across overlapping requests',
+  async engine => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const catalogue = (adapter: string) => Response.json({
+      engine, engine_installed: true,
+      profiles: [
+        { id: 'default', ready: true, recommended: true },
+        { id: 'chosen', ready: true, native_adapters: [{ id: adapter }] },
+      ],
+    });
+    const requests = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url.endsWith('/' + engine + '/profiles')) return catalogue('original');
+      if (url.endsWith('/audio-cpp/models')) return Response.json({ engine: 'audio.cpp', models: [] });
+      return Response.json({ engine: url.split('/').at(-2), profiles: [] });
+    });
+    vi.stubGlobal('fetch', requests);
+    let profiles!: ReturnType<typeof useNativeMusicProfiles>;
+    function Probe({ current }: { current: ProfileMusicEngine }) {
+      profiles = useNativeMusicProfiles(current, true);
+      return null;
+    }
+    const root = createRoot(document.createElement('div'));
+    const render = (current: ProfileMusicEngine) => act(async () => root.render(createElement(Probe, { current })));
+    const changed = () => act(async () => { window.dispatchEvent(new CustomEvent('yue:adapters-changed')); });
+    try {
+      await render(engine);
+      await act(async () => profiles.select('chosen'));
+      await act(async () => profiles.set('seed', '42'));
+      expect(profiles.profile?.native_adapters).toEqual([{ id: 'original' }]);
+      requests.mockClear();
+      let resolveLate!: (reply: Response) => void;
+      requests.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveLate = resolve; }));
+      await changed();
+      expect(profiles.profile?.id).toBe('chosen');
+      expect(profiles.settings.seed).toBe('42');
+      requests.mockResolvedValueOnce(catalogue('latest'));
+      await changed();
+      expect(requests).toHaveBeenCalledTimes(2);
+      for (const [url] of requests.mock.calls) expect(url).toContain('/native/' + engine + '/profiles');
+      expect(requests.mock.calls[0][1].signal?.aborted).toBe(true);
+      expect(profiles.profile?.native_adapters).toEqual([{ id: 'latest' }]);
+      await act(async () => resolveLate(catalogue('stale')));
+      expect(profiles.profile?.native_adapters).toEqual([{ id: 'latest' }]);
+      expect(profiles.selectedId).toBe('chosen');
+      expect(profiles.settings).toEqual({ seed: '42' });
+
+      requests.mockResolvedValueOnce(new Response(null, { status: 500 }));
+      await changed();
+      expect(profiles.error).toBe(true);
+      await changed();
+      expect(profiles.error).toBe(false);
+      expect(profiles.profile?.id).toBe('chosen');
+      expect(profiles.settings.seed).toBe('42');
+
+      requests.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveLate = resolve; }));
+      await changed();
+      const pending = requests.mock.calls.at(-1)![1].signal;
+      await render('hotstep');
+      expect(pending?.aborted).toBe(true);
+      await act(async () => resolveLate(catalogue('stale')));
+      requests.mockClear();
+      await changed();
+      expect(requests).not.toHaveBeenCalled();
+      await render(engine);
+      await changed();
+    } finally {
+      await act(async () => root.unmount());
+    }
+    expect(requests.mock.calls.at(-1)![1].signal?.aborted).toBe(true);
+    requests.mockClear();
+    await changed();
+    expect(requests).not.toHaveBeenCalled();
+  });
+
 test('switching to a Flash profile and back keeps the original ACE draft separate', async () => {
   const ace = 'acestep-cpp';
   const flash = 'acemusic-cpp';
