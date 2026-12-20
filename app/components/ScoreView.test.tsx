@@ -144,7 +144,7 @@ it('exports all staves followed by complete Unicode lyrics, and never saves a pa
     expect(pdf.addImage).toHaveBeenCalledTimes(3);
     expect(fillText.mock.calls.slice(-8).map(([text]) => text)).toEqual(['Песня', ...verses.slice(-5), '[Outro]', '끝']);
     expect(pdf.addImage.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...pdf.svg.mock.invocationCallOrder));
-    expect(pdf.addImage).toHaveBeenCalledWith('data:image/png;base64,AQ==', 'PNG', 0, 0, 595, 842);
+    expect(pdf.addImage).toHaveBeenCalledWith('data:image/png;base64,AQ==', 'PNG', 0, 0, 595, 842, undefined, 'FAST');
     const rows = fillText.mock.calls.filter(([text]) => text !== 'Песня');
     expect(rows[2][2] - rows[1][2]).toBe(40);
     const nextVerse = rows.find(([text]) => text === verses[26])!;
@@ -159,6 +159,23 @@ it('exports all staves followed by complete Unicode lyrics, and never saves a pa
     await act(async () => { retry.click(); await vi.dynamicImportSettled(); });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not export the PDF.');
     expect(saveFile).toHaveBeenCalledTimes(2);
+
+    pdf.addPage.mockClear();
+    pdf.addImage.mockClear();
+    fillText.mockClear();
+    const blanks = Array(72).fill('');
+    const stanza = Array(35).fill('  Два  слова');
+    const lastLine = 'A'.repeat(52);
+    const boundaryLyrics = [...blanks, ...stanza, 'Verse', ...blanks, ...stanza, lastLine + ' '.repeat(10)].join('\n');
+    act(() => root.render(<ScoreView abc={abc} title="Песня" lyrics={boundaryLyrics} onChange={onChange} />));
+    const boundaryExport = menu()[2];
+    await act(async () => { boundaryExport.click(); await vi.dynamicImportSettled(); });
+    expect(saveFile).toHaveBeenCalledTimes(3);
+    expect(pdf.addPage).toHaveBeenCalledTimes(2);
+    expect(pdf.addImage).toHaveBeenCalledTimes(2);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual([
+      'Песня', ...stanza, 'Verse', 'Песня', ...stanza, lastLine,
+    ]);
   } finally {
     if (originalBox) Object.defineProperty(SVGElement.prototype, 'getBBox', originalBox);
     else Reflect.deleteProperty(SVGElement.prototype, 'getBBox');

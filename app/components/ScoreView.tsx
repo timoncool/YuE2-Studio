@@ -467,6 +467,7 @@ function appendLyrics(doc: import('jspdf').jsPDF, text: string, heading: string,
   const firstBaseline = margin + 46;
   let y = firstBaseline;
   let pendingBlankLines = 0;
+  let hasLyrics = false;
 
   const startPage = () => {
     context.fillStyle = '#fff';
@@ -476,26 +477,35 @@ function appendLyrics(doc: import('jspdf').jsPDF, text: string, heading: string,
     context.fillText(heading, margin, margin + 16, available);
     context.font = '13px system-ui, sans-serif';
     y = firstBaseline;
+    hasLyrics = false;
   };
   const finishPage = () => {
     const png = canvas.toDataURL('image/png');
     if (!png.startsWith('data:image/png;base64,') || png.endsWith(',')) throw new Error('Invalid lyrics PNG');
     doc.addPage();
-    doc.addImage(png, 'PNG', 0, 0, width, height);
+    doc.addImage(png, 'PNG', 0, 0, width, height, undefined, 'FAST');
   };
   const drawLine = (line: string) => {
     if (y + 5 > height - margin) {
-      finishPage();
-      startPage();
+      if (hasLyrics) {
+        finishPage();
+        startPage();
+      } else {
+        y = firstBaseline;
+      }
     }
-    if (line) context.fillText(line, margin, y, available);
+    if (line.trim()) {
+      context.fillText(line, margin, y, available);
+      hasLyrics = true;
+    }
     y += lineHeight;
   };
 
   startPage();
   const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  for (const line of text.split(/\r\n?|\n/)) {
-    if (!line.trim()) {
+  for (const source of text.split(/\r\n?|\n/)) {
+    const line = source.trimEnd();
+    if (!line) {
       pendingBlankLines++;
       continue;
     }
@@ -518,5 +528,5 @@ function appendLyrics(doc: import('jspdf').jsPDF, text: string, heading: string,
     }
     drawLine(row);
   }
-  if (y > firstBaseline) finishPage();
+  if (hasLyrics) finishPage();
 }
