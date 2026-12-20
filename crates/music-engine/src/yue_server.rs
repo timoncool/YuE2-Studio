@@ -695,8 +695,7 @@ impl YueServerSupervisor {
         configure_child_process(&mut command);
         // Through `spawn_dying_with_parent`, not `Command::spawn`: the engine must
         // not outlive a studio that is killed rather than closed.
-        let process = music_core::process::spawn_dying_with_parent(command)
-            .map_err(|error| spawn_error(&self.config.executable, error))?;
+        let process = music_core::process::spawn_dying_with_parent(command).map_err(spawn_error)?;
         // The engine must not outlive the studio, however the studio ends.
         music_core::process::adopt(&process);
         self.paused = false;
@@ -1102,12 +1101,23 @@ fn last_startup_line(log: &mut fs::File, output_start: u64) -> Result<String> {
     Ok(last_line)
 }
 
-fn spawn_error(executable: &Path, error: std::io::Error) -> anyhow::Error {
+fn spawn_error(error: std::io::Error) -> anyhow::Error {
     if music_core::process::blocked_by_app_control(None, Some(&error)) {
-        anyhow::Error::new(error).context(music_core::process::APP_CONTROL_BLOCKED)
-    } else {
-        anyhow::Error::new(error).context(format!("start yue-server {}", executable.display()))
+        return anyhow::Error::new(error).context(music_core::process::APP_CONTROL_BLOCKED);
     }
+    let code = error.raw_os_error();
+    let reason = match error.kind() {
+        #[cfg(windows)]
+        _ if matches!(code, Some(193 | 216)) => "invalid executable",
+        std::io::ErrorKind::NotFound => "not found",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        _ => "OS refused",
+    };
+    let message = match code {
+        Some(code) => format!("start yue-server: {reason} (OS error {code})"),
+        None => format!("start yue-server: {reason}"),
+    };
+    anyhow::Error::new(error).context(message)
 }
 
 /// Keep the processor capabilities even if Windows never supplies an Event 1000.
@@ -1213,13 +1223,39 @@ mod tests {
 
     #[test]
     fn engine_spawn_diagnoses_app_control_refusals() {
-        let executable = Path::new(EXECUTABLE);
-        let blocked = spawn_error(executable, std::io::Error::from_raw_os_error(4551));
+        let blocked = spawn_error(std::io::Error::from_raw_os_error(4551));
         assert_eq!(blocked.to_string(), music_core::process::APP_CONTROL_BLOCKED);
+        assert_eq!(blocked.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(4551));
+    }
 
-        let missing = spawn_error(executable, std::io::Error::from_raw_os_error(2));
-        assert_eq!(missing.to_string(), format!("start yue-server {EXECUTABLE}"));
-        assert_eq!(missing.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(2));
+    #[test]
+    fn engine_spawn_reports_os_codes_and_keeps_the_cause() {
+        for (code, reason) in [
+            (2, "not found"),
+            #[cfg(windows)]
+            (5, "permission denied"),
+            #[cfg(unix)]
+            (libc::EACCES, "permission denied"),
+            #[cfg(windows)]
+            (193, "invalid executable"),
+            #[cfg(windows)]
+            (216, "invalid executable"),
+            #[cfg(not(windows))]
+            (193, "OS refused"),
+            (99999, "OS refused"),
+        ] {
+            let error = spawn_error(std::io::Error::from_raw_os_error(code));
+            assert_eq!(error.to_string(), format!("start yue-server: {reason} (OS error {code})"));
+            assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(code));
+        }
+    }
+
+    #[test]
+    fn engine_spawn_keeps_private_details_only_in_the_cause() {
+        let secret = r"secret: C:\Users\Анна Иванова!\yue-server.exe";
+        let error = spawn_error(std::io::Error::other(secret));
+        assert_eq!(error.to_string(), "start yue-server: OS refused");
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().to_string(), secret);
     }
 
     #[test]
