@@ -109,7 +109,7 @@ fn digest(value: &str) -> bool {
 
 fn labels(value: &Labels, required: bool) -> bool {
     (!required || value.contains_key("en")) && value.iter().all(|(lang, text)| {
-        matches!(lang.as_str(), "en" | "ru" | "de" | "pt" | "hu" | "zh" | "ja" | "ko")
+        matches!(lang.as_str(), "en" | "ru" | "de" | "pt" | "hu" | "zh" | "ja" | "ko" | "sl")
             && !text.trim().is_empty() && text.len() <= 512 && !text.chars().any(char::is_control)
     })
 }
@@ -287,6 +287,39 @@ mod tests {
                 {"key":"clip_layers", "kind":"integer", "label":{"en":"Clip layers"}, "default":2, "min":0, "max":4}
             ]
         })
+    }
+
+    #[test]
+    fn accepts_slovenian_field_labels_hints_and_preset_labels() {
+        let mut definition = schema();
+        definition["fields"][2]["hint"] = json!({"en":"Record statistics during training"});
+        definition["presets"] = json!([{
+            "id":"lr", "label":{"en":"Slow learning"}, "values":{"learning_rate":0.00001}
+        }]);
+        assert!(valid_catalogue(&json!([definition])));
+        assert_eq!(parse(json!([definition])).len(), 1);
+
+        definition["fields"][2]["label"]["sl"] = json!("Beleži statistiko");
+        definition["fields"][2]["hint"]["sl"] = json!("Beleži statistiko med učenjem");
+        definition["presets"][0]["label"]["sl"] = json!("Počasno učenje");
+        assert!(valid_catalogue(&json!([definition])));
+        let parsed = parse(json!([definition])).pop().unwrap();
+        assert_eq!(parsed.fields[2].label["sl"], "Beleži statistiko");
+        assert_eq!(parsed.fields[2].hint["sl"], "Beleži statistiko med učenjem");
+        assert_eq!(parsed.presets[0].label["sl"], "Počasno učenje");
+
+        for (path, invalid) in [
+            ("/fields/2/label", json!({"sl":"Beleži statistiko"})),
+            ("/presets/0/label", json!({"sl":"Počasno učenje"})),
+            ("/fields/2/hint", json!({"xx":"Unknown"})),
+            ("/fields/2/label/sl", json!("")),
+            ("/fields/2/hint/sl", json!("Beleži\nstatistiko")),
+        ] {
+            let mut rejected = definition.clone();
+            *rejected.pointer_mut(path).unwrap() = invalid;
+            assert!(!valid_catalogue(&json!([rejected])), "accepted {path}");
+            assert!(parse(json!([rejected])).is_empty(), "parsed {path}");
+        }
     }
 
     #[test]
