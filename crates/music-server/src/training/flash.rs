@@ -15,6 +15,7 @@ use std::{
 };
 use std::{io::Write, path::PathBuf, sync::Arc};
 
+pub(super) mod pack;
 mod plan;
 
 const MAX_SECONDS: f64 = 600.;
@@ -28,6 +29,41 @@ pub(crate) fn limits() -> serde_json::Value {
         "frames_per_second": FRAMES_PER_SECOND,
         "dit_min_frames": DIT_MIN_FRAMES,
     })
+}
+
+pub(crate) fn recording_limits(training: &Training) -> serde_json::Value {
+    let mut result = limits();
+    if let Ok(catalogue) = pack::Catalogue::current() {
+        let recordings = catalogue.recordings(training.downloader());
+        if !recordings.is_empty() {
+            result["recordings"] = recordings.into();
+        }
+    }
+    result
+}
+
+pub(crate) fn queue_recording_tools(
+    training: &Training,
+    target: Target,
+) -> Result<(
+    crate::downloads::RequestId,
+    impl std::future::Future<Output = bool> + use<>,
+)> {
+    let downloader = training.downloader();
+    let assets = pack::Catalogue::current()?.install_assets(downloader, target)?;
+    downloader.queue_flash_set_with_id(super::SCOPE.into(), assets, pack::verified)
+}
+
+pub(crate) fn recording_ready(training: &Training, target: Target) -> Result<()> {
+    pack::resolve(training, target).map(|_| ())
+}
+
+pub(super) fn verify_generation(
+    training: &Training,
+    trainer: &Path,
+    identity: &super::TrainerIdentity,
+) -> Result<()> {
+    pack::Catalogue::current()?.verify_generation(training.downloader(), trainer, identity)
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
