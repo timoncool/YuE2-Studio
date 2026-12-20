@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { SecondaryButton } from './kit/Buttons';
+import { stemMaster } from '../i18n/stemMaster';
 import { Notice } from './kit/Notice';
 import { Download, Pause, Play, Repeat, SlidersHorizontal } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
@@ -24,6 +26,8 @@ interface Props {
   mixUrl: string;
   label: (stem: string) => string;
   onDownload: (stem: string) => void;
+  onSaveMix?: (mix: { levels: Record<string, number>; pans: Record<string, number> }) => Promise<void>;
+  mixDisabled?: boolean;
   /** Opens the stem in the audio editor. */
   onEdit?: (stem: string) => void;
 }
@@ -169,7 +173,54 @@ const wavMetadata = (data: ArrayBuffer) => {
 const SLIDER = 'h-1 w-20 accent-pink-500';
 const SMALL_BUTTON = 'grid h-6 w-6 place-items-center rounded text-[10px] font-bold transition';
 
-export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDownload, onEdit }) => {
+function SaveMix({ stems, channels, onSaveMix, mixDisabled }: {
+  stems: string[];
+  channels: Record<string, StemChannel>;
+  onSaveMix: NonNullable<Props['onSaveMix']>;
+  mixDisabled?: boolean;
+}) {
+  const { language } = useI18n();
+  const words = stemMaster[language];
+  const busy = useRef(false);
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const active = stems.map(stem => channels[stem] ?? freshChannel());
+  const audible = active.some(channel => heardGain(channel, active) > 0);
+  const disabled = mixDisabled || !audible || state === 'saving';
+
+  const save = async () => {
+    if (disabled || busy.current) return;
+    busy.current = true;
+    setState('saving');
+    setError(null);
+    try {
+      await onSaveMix({
+        levels: Object.fromEntries(stems.map((stem, index) => [stem, heardGain(active[index], active)])),
+        pans: Object.fromEntries(stems.map((stem, index) => [stem, clampPan(active[index].pan)])),
+      });
+      setState('saved');
+    } catch (reason) {
+      setState('idle');
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  return (
+    <div className="min-w-0 space-y-1 break-words text-xs text-zinc-600 dark:text-zinc-300">
+      <SecondaryButton className="max-w-full whitespace-normal" disabled={disabled} onClick={() => void save()}>
+        {state === 'saving' ? words.saving : words.save}
+      </SecondaryButton>
+      <p>{words.description}</p>
+      {!audible && <p>{stems.length ? words.silent : words.empty}</p>}
+      {state === 'saved' && <p role="status">{words.saved}</p>}
+      {error !== null && <ErrorNote compact text={words.failed} detail={error} onClose={() => setError(null)} />}
+    </div>
+  );
+}
+
+export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDownload, onEdit, onSaveMix, mixDisabled }) => {
   const { language, t } = useI18n();
   const graph = useRef<Graph | null>(null);
   const playback = useRef<Playback | null>(null);
@@ -792,7 +843,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       {stems.map(stem => {
         const channel = channels[stem] ?? freshChannel();
         return (
-          <div key={stem} className="flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-1.5 dark:border-white/10" data-testid={`stem-row-${stem}`}>
+          <div key={stem} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 px-3 py-1.5 dark:border-white/10" data-testid={`stem-row-${stem}`}>
             <span className="w-20 shrink-0 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{label(stem)}</span>
             <button type="button" aria-pressed={channel.mute} aria-label={`${t('stemMixMute')}: ${label(stem)}`} title={t('stemMixMute')}
               onClick={() => update(stem, { mute: !channel.mute })}
@@ -817,6 +868,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
         );
       })}
       <p className="text-[11px] leading-5 text-zinc-500">{t('stemMixNote')}</p>
+      {onSaveMix && <SaveMix key={sourceKey} stems={stems} channels={channels} onSaveMix={onSaveMix} mixDisabled={mixDisabled} />}
     </div>
   );
 };
