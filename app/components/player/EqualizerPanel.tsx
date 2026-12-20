@@ -30,11 +30,18 @@ const FREQUENCIES = (() => {
   return list;
 })();
 
+const formatGain = (value: number) => {
+  const gain = Number(value.toFixed(1));
+  return gain > 0 ? `+${gain}` : String(gain);
+};
+
 const Slider: React.FC<{ value: number; label: string; title: string; onChange: (value: number) => void; disabled: boolean }> = ({ value, label, title, onChange, disabled }) => (
-  <label className="flex flex-col items-center gap-1" title={title}>
-    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={number => (number > 0 ? `+${number.toFixed(0)}` : number.toFixed(0))} onChange={onChange} className="w-6 px-0 !text-center !text-[10px]" />
+  <div className="flex flex-col items-center gap-1" title={title}>
+    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={formatGain} onChange={onChange} className="w-[31px] !px-0 !text-center !text-[10px] tracking-tight" />
     <input
       type="range"
+      aria-label={title}
+      aria-valuetext={`${formatGain(value)} dB`}
       min={-EQ_RANGE_DB}
       max={EQ_RANGE_DB}
       step={0.5}
@@ -45,7 +52,7 @@ const Slider: React.FC<{ value: number; label: string; title: string; onChange: 
       className="h-28 w-4 cursor-pointer accent-pink-500 disabled:opacity-40 [direction:rtl] [writing-mode:vertical-lr]"
     />
     <span className="text-[10px] font-semibold text-zinc-500">{label}</span>
-  </label>
+  </div>
 );
 
 export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
@@ -200,9 +207,9 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
             <path d={curve} fill="none" strokeWidth="2" className={eq.enabled && heard ? 'stroke-pink-500' : 'stroke-zinc-400'} />
           </svg>
 
-          <div className="flex items-end justify-between gap-1 overflow-x-auto">
+          <div className="flex items-end justify-between overflow-x-auto">
             <Slider value={heard ? eq.preamp : 0} label={t('eqPreamp')} title={t('eqPreampHint')} onChange={(value) => setEqualizer({ preamp: value, preset: null })} disabled={!eq.enabled || !heard} />
-            <div className="mx-1 h-28 w-px self-center bg-zinc-200 dark:bg-white/10" />
+            <div className="mx-0.5 h-28 w-px shrink-0 self-center bg-zinc-200 dark:bg-white/10" />
             {EQ_BANDS.map((frequency, index) => (
               <Slider key={frequency} value={heard ? eq.gains[index] ?? 0 : 0} label={BAND_LABELS[index]} title={`${frequency} Hz`} onChange={(value) => band(index, value)} disabled={!eq.enabled || !heard} />
             ))}

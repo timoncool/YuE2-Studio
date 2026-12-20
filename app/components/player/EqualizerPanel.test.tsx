@@ -85,6 +85,38 @@ it('moves immediately from the visible edge of a displaced panel at 150% scale',
   }
 });
 
+it('names the preamp and bands and shows signed half-decibels without padding whole gains', async () => {
+  const graph = await mount(false);
+  const gains = [0.5, -0.5, 11.5, -11.5, 12, -12, 3, -3, 0, -0];
+  act(() => { graph.setEqualizer({ preamp: 11.5, gains }); });
+  const names = ['eqPreampHint', ...graph.EQ_BANDS.map(hz => `${hz} Hz`)];
+  const shown = ['+11.5', '+0.5', '-0.5', '+11.5', '-11.5', '+12', '-12', '+3', '-3', '0', '0'];
+  names.forEach((name, index) => {
+    const field = host.querySelector<HTMLInputElement>(`input[role=spinbutton][aria-label="${name}"]`);
+    const range = host.querySelector<HTMLInputElement>(`input[type=range][aria-label="${name}"]`);
+    expect(field?.value).toBe(shown[index]);
+    expect(range?.getAttribute('aria-valuetext')).toBe(`${shown[index]} dB`);
+    expect(range?.step).toBe('0.5');
+  });
+});
+
+it('raises 60 Hz by half a decibel on ArrowUp and resets it on double click', async () => {
+  const graph = await mount(false);
+  act(() => { graph.setEqualizer({ gains: graph.EQ_BANDS.map(() => 0) }); });
+  const field = host.querySelector<HTMLInputElement>('input[role=spinbutton][aria-label="60 Hz"]')!;
+  const range = host.querySelector<HTMLInputElement>('input[type=range][aria-label="60 Hz"]')!;
+  expect(range.classList.contains('[direction:rtl]')).toBe(true);
+  expect(range.classList.contains('[writing-mode:vertical-lr]')).toBe(true);
+  act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+  expect(graph.equalizer().gains[0]).toBe(0.5);
+  expect(field.value).toBe('+0.5');
+  expect(range.value).toBe('0.5');
+  act(() => { range.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(graph.equalizer().gains[0]).toBe(0);
+  expect(field.value).toBe('0');
+  expect(range.getAttribute('aria-valuetext')).toBe('0 dB');
+});
+
 it('keeps normal controls active and shows a bridge change pending in the open panel', async () => {
   await mount(false);
   expect(host.querySelector('[role=status]')).toBeNull();
@@ -111,6 +143,7 @@ it('bypasses controls without overwriting saved EQ and cancels after reopening',
   expect(host.textContent).toContain('eqOff');
   expect(host.textContent).toContain('STEREO');
   expect(host.querySelectorAll('input[type=range]:disabled')).toHaveLength(12);
+  expect(host.querySelectorAll('input[role=spinbutton]:disabled')).toHaveLength(11);
   expect(host.querySelector<HTMLInputElement>('[title=eqBalance]')!.value).toBe('0');
   for (const title of ['eqReset', 'eqImport', 'eqSavePreset', 'eqMonoHint']) {
     expect(host.querySelector(`button[title="${title}"]:disabled`)).not.toBeNull();
