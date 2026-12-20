@@ -12,6 +12,7 @@ use super::Q;
 pub const VOICES: [&str; 2] = ["Vocal", "Ins"];
 pub const VOCAL: usize = 0;
 pub const INS: usize = 1;
+pub const NO_CHORD: &str = "N.C.";
 
 /// The lengths one token may have, in L: units.
 pub const DURATIONS: [i64; 11] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48];
@@ -80,14 +81,13 @@ pub fn meter_value(text: &str) -> Result<(u32, u32), String> {
     Ok((numerator, denominator))
 }
 
-/// A chord symbol the dialect writes: a root, one of its qualities and an
-/// optional bass after a slash.
+/// A chord rest or a root, one of its qualities and an optional slash bass.
 pub fn chord_pattern() -> &'static Regex {
     static CHORD: OnceLock<Regex> = OnceLock::new();
     CHORD.get_or_init(|| {
         let qualities: Vec<String> = QUALITIES.iter().map(|quality| regex::escape(quality)).collect();
         let pitch = "[A-G](?:bb|##|b|#)?";
-        Regex::new(&format!("^{pitch}(?:{})(?:/{pitch})?$", qualities.join("|"))).expect("chord pattern")
+        Regex::new(&format!("^(?:{}|{pitch}(?:{})(?:/{pitch})?)$", regex::escape(NO_CHORD), qualities.join("|"))).expect("chord pattern")
     })
 }
 
@@ -463,6 +463,14 @@ mod tests {
         assert!(problem.contains("duration 3 quarter notes != meter duration 4"), "{problem}");
         let text = format!("{HEADER}V: Vocal\n\"Xmaj\"B32|\nV: Ins\nZ|\n");
         assert!(parse(&text).expect_err("a chord it does not know").contains("unsupported chord"));
+    }
+
+    #[test]
+    fn only_the_exact_no_chord_symbol_is_a_chord_rest() {
+        for name in ["NC", "N.C", "NxCy", "n.c.", "N.C./G", "N.C.7", " N.C.", "N.C. ", "xN.C.", "Cjunk"] {
+            let text = format!("{HEADER}V: Vocal\n\"{name}\"B32|\nV: Ins\nZ|\n");
+            assert!(parse(&text).unwrap_err().contains("unsupported chord"), "{name}");
+        }
     }
 
     #[test]

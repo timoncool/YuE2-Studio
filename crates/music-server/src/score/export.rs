@@ -4,7 +4,7 @@
 //! follows for each line that sounds - `Vocal` on channel 1 with a voice
 //! sound, `Ins` on channel 2 with a piano - and, where the score has chord
 //! symbols, `Chords` on channel 3 with strings holding each chord until the
-//! next: the root between C3 and B3, the chord above it, a slash bass an
+//! next symbol (including a silent N.C.): the root between C3 and B3, the chord above it, a slash bass an
 //! octave below. The track names are the ones the MIDI reader looks for, so a
 //! file saved here and read again gives the same score.
 
@@ -91,6 +91,9 @@ fn split_symbol(symbol: &str) -> Option<(&str, &str, Option<&str>)> {
 
 /// The pitches a chord symbol is held as, or why it is not one the score format knows.
 pub fn chord_pitches(symbol: &str) -> Result<Vec<i32>, String> {
+    if symbol == abc::NO_CHORD {
+        return Ok(Vec::new());
+    }
     let unknown = || format!("'{symbol}' is not a chord symbol the score format knows");
     let (root, quality, bass) = split_symbol(symbol).ok_or_else(unknown)?;
     let steps = QUALITY_STEPS.iter().find(|(name, _)| *name == quality).map(|(_, steps)| *steps).ok_or_else(unknown)?;
@@ -189,8 +192,13 @@ fn write_midi(text: &str, keep: impl Fn(&str) -> bool, source: Option<&smf::Song
             if stop <= *onset {
                 continue;
             }
+            let start = tick(*onset)?;
+            if symbol == abc::NO_CHORD {
+                events.push((start, smf::text(smf::TEXT, symbol)));
+                continue;
+            }
             for pitch in chord_pitches(symbol)? {
-                events.push((tick(*onset)?, smf::note_on(channel, pitch as u8, velocity)));
+                events.push((start, smf::note_on(channel, pitch as u8, velocity)));
                 events.push((tick(stop)?, smf::note_off(channel, pitch as u8)));
             }
         }
@@ -225,6 +233,8 @@ mod tests {
         assert_eq!(chord_pitches("C").unwrap(), vec![48, 52, 55]);
         assert_eq!(chord_pitches("Bbm7").unwrap(), vec![58, 61, 65, 68]);
         assert_eq!(chord_pitches("F#m(maj7)/C#").unwrap(), vec![37, 54, 57, 61, 65]);
+        assert!(chord_pitches("N.C.").unwrap().is_empty());
+        assert!(chord_pitches("N.C. ").is_err());
         assert!(chord_pitches("H7").is_err());
         assert!(chord_pitches("Cadd9").is_err());
     }

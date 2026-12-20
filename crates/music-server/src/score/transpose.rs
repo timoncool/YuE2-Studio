@@ -23,6 +23,7 @@ fn key(text: &str, step: i32) -> Result<String, String> {
 }
 
 fn chord(text: &str, step: i32, flats: bool) -> Result<String, String> {
+    if text == abc::NO_CHORD { return Ok(text.to_string()); }
     if !abc::chord_pattern().is_match(text) { return Err("Unsupported chord symbol".into()); }
     let names = if flats { rebuild::FLAT_NAMES } else { rebuild::SHARP_NAMES };
     let (head, bass) = text.split_once('/').map_or((text, None), |(head, bass)| (head, Some(bass)));
@@ -125,6 +126,16 @@ mod tests {
             assert_eq!(root(&read.bars[0].key).unwrap().0, step.rem_euclid(12));
         }
     }
+    #[test]
+    fn a_chord_rest_stays_between_transposed_slash_chords() {
+        let source = tune().replace("G4A4B4c4", "\"N.C.\"G4A4\"G7/B\"B4c4");
+        let moved = move_score(&source, 2).unwrap();
+        let sheet = notation::read(&moved).unwrap();
+        assert_eq!(sheet.notes.Vocal[0].pitch, 62);
+        assert_eq!(sheet.chords.iter().map(|chord| (chord.start, chord.name.as_str())).collect::<Vec<_>>(),
+            [(0, "Bm7/D"), (16, "N.C."), (24, "A7/C#")]);
+    }
+
     #[test]
     fn the_voice_moves_by_octaves_and_the_band_chords_and_key_stay() {
         let source = tune().replace("V: Ins\nZ4|", "V: Ins\nC,4E,4G,4c4|Z3|");

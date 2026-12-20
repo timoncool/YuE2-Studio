@@ -98,7 +98,9 @@ fn syllables(song: &smf::Song) -> Vec<(u64, Vec<u8>)> {
     }
     let mut best: Vec<(u64, Vec<u8>)> = Vec::new();
     for track in &song.tracks {
-        let found: Vec<(u64, Vec<u8>)> = track.texts.iter().filter(|(_, kind, payload)| *kind == smf::TEXT && !payload.starts_with(b"@")).map(|(tick, _, payload)| (*tick, payload.clone())).collect();
+        let found: Vec<(u64, Vec<u8>)> = track.texts.iter()
+            .filter(|(_, kind, payload)| *kind == smf::TEXT && !payload.starts_with(b"@") && !super::is_chord_rest(track, *kind, payload))
+            .map(|(tick, _, payload)| (*tick, payload.clone())).collect();
         if found.len() > best.len() {
             best = found;
         }
@@ -239,6 +241,21 @@ mod tests {
         assert_eq!(section_label("Verse:"), Some("verse"));
         assert_eq!(section_label("Choruses"), None);
         assert_eq!(section_label("intro and verse"), Some("intro and verse"));
+    }
+
+    #[test]
+    fn only_chord_rest_text_is_excluded_from_words() {
+        for (name, kind, text, sung) in [
+            ("Chords", smf::TEXT, "N.C.", false),
+            ("Chords", smf::LYRIC, "N.C.", true),
+            ("Chords", smf::TEXT, "N.C. ", true),
+            ("Vocal", smf::TEXT, "N.C.", true),
+        ] {
+            let texts = (0..8).map(|tick| (tick, kind, text.as_bytes().to_vec())).collect();
+            let track = smf::Track { name: name.as_bytes().to_vec(), texts, ..Default::default() };
+            let song = smf::Song { division: 480, tracks: vec![track], ..Default::default() };
+            assert_eq!(read(&song).is_some(), sung, "{name} {kind} {text:?}");
+        }
     }
 
     #[test]
