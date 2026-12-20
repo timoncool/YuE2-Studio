@@ -450,6 +450,111 @@ fn prompts(dataset: &Dataset, settings: &Settings) -> Result<(Vec<u8>, usize)> {
     Ok((lines, count))
 }
 
+pub(super) fn original_dataset(
+    dataset: &Dataset,
+    dataset_dir: &Path,
+    settings: &Settings,
+) -> Result<(Vec<u8>, usize)> {
+    settings.validate()?;
+    ensure!(
+        settings.seed <= u64::from(u32::MAX),
+        "The studio supports Flash seeds up to 4294967295"
+    );
+    let root = dataset_dir.canonicalize()?;
+    let audio = root.join("audio").canonicalize()?;
+    ensure!(
+        audio.is_dir() && audio != root && audio.starts_with(&root),
+        "Expected an audio directory inside the dataset"
+    );
+    let trigger = dataset.trigger.trim();
+    let prefix = format!("{trigger}, ");
+    let min_frames = if settings.target == Target::Dit {
+        DIT_MIN_FRAMES
+    } else {
+        settings.window()
+    };
+    let mut seen = HashSet::new();
+    let mut samples = Vec::new();
+    for item in &dataset.items {
+        if !item.style.contains(&settings.caption_filter) {
+            continue;
+        }
+        ensure!(
+            !item.style.trim().is_empty() && (item.instrumental || !item.lyrics.trim().is_empty()),
+            "Flash needs a style and either lyrics or Instrumental: {}",
+            item.title
+        );
+        ensure!(
+            item.seconds.is_finite() && item.seconds > 0. && item.seconds <= MAX_SECONDS,
+            "Invalid original recording duration: {}",
+            item.title
+        );
+        ensure!(
+            (item.seconds * FRAMES_PER_SECOND).floor() >= f64::from(min_frames),
+            "Song shorter than the token window: {}",
+            item.title
+        );
+        ensure!(
+            !item.file.contains(['/', '\\', ':', '\0'])
+                && Path::new(&item.file)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wav")),
+            "Invalid WAV file name: {}",
+            item.title
+        );
+        let path = audio.join(&item.file).canonicalize()
+            .with_context(|| format!("Missing recording: {}", item.title))?;
+        ensure!(path.starts_with(&audio), "Recording outside audio: {}", item.title);
+        let metadata = path.metadata()?;
+        ensure!(
+            metadata.is_file() && metadata.len() > 0,
+            "Expected a nonempty recording: {}",
+            item.title
+        );
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(windows)]
+        let identity = same_file::Handle::from_path(&path)
+            .with_context(|| format!("Cannot identify recording: {}", item.title))?;
+        #[cfg(not(any(unix, windows)))]
+        let identity = path.clone();
+        ensure!(seen.insert(identity), "Duplicate recording: {}", item.title);
+
+        let audio_path = path.to_str().context("Recording path is not UTF-8")?;
+        #[cfg(windows)]
+        let audio_path = match path.components().next() {
+            Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)) =>
+            {
+                audio_path.strip_prefix(r"\\?\").context("Invalid Windows drive path")?
+            }
+            _ => audio_path,
+        };
+        let caption = if trigger.is_empty() || item.style == trigger || item.style.starts_with(&prefix) {
+            item.style.clone()
+        } else {
+            format!("{prefix}{}", item.style)
+        };
+        let lyrics = if item.instrumental { "" } else { &item.lyrics };
+        samples.push(serde_json::json!({
+            "audio_path": audio_path,
+            "caption": caption,
+            "lyrics": lyrics,
+            "duration": item.seconds,
+        }));
+    }
+    ensure!(
+        samples.len() > settings.held_out() as usize,
+        "Need more than {} matching songs",
+        settings.held_out()
+    );
+    let input = serde_json::json!({ "trigger": trigger, "samples": samples });
+    Ok((serde_json::to_vec(&input)?, samples.len()))
+}
+
 pub(crate) async fn start(
     State(state): State<AppState>,
     Json(input): Json<Start>,
@@ -774,7 +879,8 @@ mod tests {
         assert_eq!(rows[0]["lyrics"], "[Verse]\nПривет");
         assert_eq!(rows[1]["lyrics"], "");
         assert_eq!(rows[1]["seconds"], 600.0);
-        assert!(!rows.iter().any(|row| row.get("file").is_some()));
+        assert!(rows.iter().all(|row| row.get("file").is_none() && row.get("audio_path").is_none()));
+        assert!(!std::str::from_utf8(&lines).unwrap().contains(".wav"));
         settings.depth = 4;
         assert!(prompts(&dataset, &settings).is_err());
         settings.depth = 2;
@@ -784,6 +890,132 @@ mod tests {
         assert_eq!(prompts(&dataset, &settings).unwrap().1, 1);
         dataset.items[0].lyrics.clear();
         assert!(prompts(&dataset, &settings).is_err());
+    }
+
+    fn recordings() -> (tempfile::TempDir, Dataset, Settings) {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("audio");
+        fs::create_dir(&audio).unwrap();
+        fs::write(audio.join("голос.wav"), b"voice").unwrap();
+        fs::write(audio.join("пиано.wav"), b"piano").unwrap();
+        let dataset = serde_json::from_value(serde_json::json!({
+            "id":"demo","name":"example","created_at":"today","trigger":"  Звук  ","items":[
+                {"id":"one","title":"Песня","file":"голос.wav","seconds":120.5,
+                 "lyrics":"[Verse]\nПривет","style":"рок","lyrics_state":"done","style_state":"done"},
+                {"id":"two","title":"Пиано","file":"пиано.wav","seconds":600,
+                 "instrumental":true,"lyrics":"unused","style":"Звук, джаз","lyrics_state":"done","style_state":"done"}
+            ]
+        })).unwrap();
+        (dir, dataset, Settings { holdout: 0, ..Settings::default() })
+    }
+
+    #[test]
+    fn originals_preserve_order_and_filter_before_adding_trigger() {
+        let (dir, mut dataset, mut settings) = recordings();
+        let root = dir.path();
+        let (bytes, count) = original_dataset(&dataset, root, &settings).unwrap();
+        let input: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(input["trigger"], "Звук");
+        let samples = input["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), count);
+        for (sample, item) in samples.iter().zip(&dataset.items) {
+            let audio_path = sample["audio_path"].as_str().unwrap();
+            let path = Path::new(audio_path);
+            assert!(path.is_absolute());
+            assert!(!audio_path.starts_with(r"\\?\") || audio_path.starts_with(r"\\?\UNC\"));
+            assert_eq!(
+                path.canonicalize().unwrap(),
+                root.join("audio").join(&item.file).canonicalize().unwrap()
+            );
+            assert_eq!(sample["duration"], item.seconds);
+        }
+        assert_eq!(samples[0]["caption"], "Звук, рок");
+        assert_eq!(samples[0]["lyrics"], "[Verse]\nПривет");
+        assert_eq!(samples[1]["caption"], "Звук, джаз");
+        assert_eq!(samples[1]["lyrics"], "");
+
+        settings.caption_filter = "Звук".into();
+        dataset.items[0].file.clear();
+        dataset.items[1].style = "Звук".into();
+        let (bytes, count) = original_dataset(&dataset, root, &settings).unwrap();
+        assert_eq!(count, 1);
+        let input: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(input["samples"][0]["caption"], "Звук");
+        settings.holdout = 1;
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+    }
+
+    #[test]
+    fn originals_validate_settings_metadata_and_unclipped_duration() {
+        let (dir, mut dataset, mut settings) = recordings();
+        let root = dir.path();
+        settings.depth = 4;
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+        settings.depth = 2;
+        settings.seed = u64::from(u32::MAX) + 1;
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+        settings.seed = 1;
+        dataset.items[0].seconds = 8. / FRAMES_PER_SECOND;
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+        settings.target = Target::Dit;
+        settings.holdout = 3;
+        assert_eq!(original_dataset(&dataset, root, &settings).unwrap().1, 2);
+        for seconds in [7. / FRAMES_PER_SECOND, 0., -1., f64::NAN, f64::INFINITY, 600.01] {
+            dataset.items[0].seconds = seconds;
+            assert!(original_dataset(&dataset, root, &settings).is_err());
+        }
+        dataset.items[0].seconds = 120.;
+        dataset.items[1].style.clear();
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+        dataset.items[1].style = "джаз".into();
+        dataset.items[0].lyrics.clear();
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+    }
+
+    #[test]
+    fn originals_reject_missing_empty_duplicate_and_unsafe_files() {
+        let (dir, mut dataset, settings) = recordings();
+        let root = dir.path();
+        fs::write(root.join("audio/empty.wav"), b"").unwrap();
+        fs::create_dir(root.join("audio/dir.wav")).unwrap();
+        fs::write(root.join("audio/song.mp3"), b"song").unwrap();
+        fs::write(root.join("outside.wav"), b"outside").unwrap();
+        for name in [
+            "missing.wav", "empty.wav", "dir.wav", "song.mp3", "голос.wav",
+            "../outside.wav", r"..\outside.wav", "./пиано.wav", r".\пиано.wav",
+            "C:пиано.wav", "track\0.wav", "", ".", "..",
+        ] {
+            dataset.items[1].file = name.into();
+            assert!(original_dataset(&dataset, root, &settings).is_err(), "{name:?}");
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn originals_reject_hard_links_to_the_same_recording() {
+        let (dir, mut dataset, settings) = recordings();
+        let audio = dir.path().join("audio");
+        fs::hard_link(audio.join("голос.wav"), audio.join("alias.wav")).unwrap();
+        dataset.items[1].file = "alias.wav".into();
+        let error = original_dataset(&dataset, dir.path(), &settings).unwrap_err();
+        assert!(error.to_string().contains("Duplicate recording"), "{error:#}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn originals_reject_links_escaping_audio_or_dataset() {
+        use std::os::unix::fs::symlink;
+        let (dir, mut dataset, settings) = recordings();
+        let root = dir.path();
+        fs::write(root.join("outside.wav"), b"outside").unwrap();
+        symlink(root.join("outside.wav"), root.join("audio/link.wav")).unwrap();
+        dataset.items[1].file = "link.wav".into();
+        assert!(original_dataset(&dataset, root, &settings).is_err());
+        dataset.items[1].file = "пиано.wav".into();
+        let other = tempfile::tempdir().unwrap();
+        symlink(root.join("audio"), other.path().join("audio")).unwrap();
+        assert!(original_dataset(&dataset, other.path(), &settings).is_err());
     }
 
     #[test]
