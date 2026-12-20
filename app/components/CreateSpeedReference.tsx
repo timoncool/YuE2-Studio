@@ -29,6 +29,7 @@ const strings = {
   pt: { heading: 'Velocidade de referência na RTX 4090 · Windows 11', median: 'Mediana de três execuções aquecidas', unit: 's de áudio/s' },
   hu: { heading: 'Mért sebesség RTX 4090-en · Windows 11', median: 'Három bemelegített futás mediánja', unit: 'mp hang/mp' },
   de: { heading: 'Referenztempo auf RTX 4090 · Windows 11', median: 'Median aus drei warmen Durchläufen', unit: 'Audio-s/s' },
+  sl: { heading: 'Referenčna hitrost na RTX 4090 · Windows 11', median: 'Mediana treh ogretih zagonov', unit: 'zvočnih s/s' },
 };
 
 export type CreateSpeedProfile = keyof typeof referenceIds;

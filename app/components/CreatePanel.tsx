@@ -1399,6 +1399,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     ja: 'ライブラリの伴奏に歌を重ねる', ko: '라이브러리 반주에 노래 얹기',
     hu: 'Éneklés könyvtári kíséretre',
     de: 'Über eine Begleitspur aus der Bibliothek singen',
+    sl: 'Petje na spremljavo iz knjižnice',
   }[language];
   const [bedBpm, setBedBpm] = useState('100');
   const [bedKey, setBedKey] = useState('C');
