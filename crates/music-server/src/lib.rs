@@ -5430,14 +5430,18 @@ async fn upload_training_files(State(state): State<AppState>, Path(id): Path<Str
         return Err(api_error(StatusCode::BAD_REQUEST, format!("no audio in the upload: {}", audio_pcm::AUDIO_EXTENSIONS.join(", "))));
     }
     let training = state.training.clone();
+    let downloads = state.analysis_downloads.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let mut dataset = training.dataset(&id)?;
         for (path, stem, name, relative) in audio {
+            let converted = tokio::runtime::Handle::current()
+                .block_on(sound_analysis::training_aac::prepare(&downloads, &path))?;
+            let audio_path = converted.as_ref().map_or(&path, |wav| &wav.path);
             // an album in one file comes with the cue sheet that cuts it
             let sheet = cues.iter().find(|(cue_stem, file, tracks)| tracks.len() > 1 && (file.as_deref() == Some(name.as_str()) || *cue_stem == stem));
             if let Some((_, _, tracks)) = sheet {
                 let album_artist = audio_pcm::tags(&path).artist;
-                dataset = training.add_album(&id, &path, tracks, &album_artist, &format!("file:{relative}"))?;
+                dataset = training.add_album(&id, audio_path, tracks, &album_artist, &format!("file:{relative}"))?;
                 continue;
             }
             // a text beside the file, else the lyrics the file carries in its own tags
@@ -5447,7 +5451,7 @@ async fn upload_training_files(State(state): State<AppState>, Path(id): Path<Str
                 .filter(|text| !text.trim().is_empty())
                 .unwrap_or_else(|| training::plain_lyrics(&audio_pcm::tags(&path).lyrics));
             let (artist, title) = training::identify(&path, &relative);
-            dataset = training.add_item(&id, &path, &title, &artist, "", &lyrics, false, &format!("file:{relative}"))?;
+            dataset = training.add_item(&id, audio_path, &title, &artist, "", &lyrics, false, &format!("file:{relative}"))?;
         }
         Ok::<_, anyhow::Error>(dataset)
     })

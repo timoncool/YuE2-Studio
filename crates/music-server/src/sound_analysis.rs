@@ -3,6 +3,7 @@
 //! a model, a reference upload, an intermediate render or a database write.
 mod score;
 mod spectrum;
+pub(super) mod training_aac;
 
 use super::{api_error, refuse_trashed, typed_coded_error, ApiError, AppState, LibraryMediaQuery};
 use anyhow::{ensure, Context, Result};
@@ -170,6 +171,10 @@ async fn read_limited(input: impl tokio::io::AsyncRead + Unpin, limit: u64) -> R
 
 async fn run(cmd: &mut Command, name: &str, limit: u64) -> Result<Vec<u8>> {
     let mut child = cmd.spawn().with_context(|| format!("Cannot start {name}"))?;
+    run_child(&mut child, name, limit).await
+}
+
+async fn run_child(child: &mut tokio::process::Child, name: &str, limit: u64) -> Result<Vec<u8>> {
     let stdout = child.stdout.take().context("No measurement output")?;
     let stderr = child.stderr.take().context("No diagnostic output")?;
     let (out, err) = tokio::try_join!(read_limited(stdout, limit), read_limited(stderr, MIB))?;
