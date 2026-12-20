@@ -178,22 +178,44 @@ struct Preset {
     parameters: BTreeMap<String, Value>,
 }
 
+fn duration_option(key: &str) -> bool {
+    matches!(key, "auto_duration" | "duration_mode" | "natural_duration" | "target_duration_sec" | "max_duration_sec")
+}
+
 impl Recipe {
+    fn has_duration_mode(&self) -> bool {
+        self.fields.iter().any(|field| field.key == "duration_mode")
+    }
+
     fn decode(engine: &str, set: &components::ModelSet, raw: &Value) -> anyhow::Result<Self> {
         let mut recipe: Self = serde_json::from_value(raw.clone())?;
-        ensure!(!recipe.fields.iter().any(|field| field.key == "auto_duration"
-            || field.wire.as_deref() == Some("auto_duration")),
-            "Declare auto_duration only via auto_duration_control");
-        // Older clients must not see a Studio-only switch among runtime parameters.
+        ensure!(!recipe.fields.iter().any(|field| duration_option(&field.key)
+            || field.wire.as_deref().is_some_and(duration_option)),
+            "Declare duration controls separately from runtime parameters");
+        // Older clients must not see Studio-only controls among runtime parameters.
+        let mode = raw.get("duration_mode_control");
         if let Some(control) = raw.get("auto_duration_control") {
             let field: Field = serde_json::from_value(control.clone())?;
             ensure!(recipe.family == "ace_music"
-                && matches!((engine, recipe.route.as_str()), (ACEMUSIC, "synth") | (hotstep_cover::ENGINE, "flash"))
+                && (matches!((engine, recipe.route.as_str()), (ACEMUSIC, "synth") | (hotstep_cover::ENGINE, "flash"))
+                    || (engine == audio_cpp_music::ENGINE && recipe.route == "ace_music" && mode.is_some()))
                 && field.key == "auto_duration" && field.kind == "boolean" && field.default == false
                 && field.label.get("en").is_some_and(|label| !label.trim().is_empty())
                 && field.wire.is_none() && !field.session && field.when.is_empty() && field.default_when.is_none(),
                 "Invalid auto_duration_control for this profile");
             recipe.fields.insert(0, field);
+        }
+        if let Some(control) = mode {
+            let field: Field = serde_json::from_value(control.clone())?;
+            ensure!(raw.get("auto_duration_control").is_some()
+                && field.key == "duration_mode" && field.kind == "select"
+                && field.options == ["target", "limit"] && field.default == "target"
+                && field.label.get("en").is_some_and(|label| !label.trim().is_empty())
+                && field.when == BTreeMap::from([("auto_duration".into(), json!(false))])
+                && field.wire.is_none() && !field.session && field.default_when.is_none()
+                && field.omit_session_value.is_none(),
+                "Invalid duration_mode_control for this profile");
+            recipe.fields.insert(1, field);
         }
         recipe.validate(engine, set)?;
         Ok(recipe)
@@ -254,10 +276,26 @@ impl Recipe {
                 .all(|ids| !ids.is_empty() && ids.iter().all(|id| identifier(id))),
             "Invalid runtime IDs"
         );
+        if self.has_duration_mode() {
+            let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
+            let prefix = format!("recipe-{package}-");
+            ensure!(!self.runtimes.is_empty(), "Duration modes require a managed runtime");
+            for (platform, ids) in &self.runtimes {
+                let [id] = ids.as_slice() else {
+                    anyhow::bail!("Expected one duration runtime for {platform}");
+                };
+                let (revision, target) = id.strip_prefix(&prefix).and_then(|rest| rest.split_once('-'))
+                    .context("Invalid duration runtime ID")?;
+                ensure!(identifier(platform) && target == platform && revision.len() == 8
+                    && revision.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    && !matches!(revision, "a6aca20a" | "8f5717dc" | "d8a79c3e"),
+                    "Unsupported duration runtime for {platform}");
+            }
+        }
         ensure!(
-            set.roles.keys().all(|role| !matches!(
+            set.roles.keys().all(|role| !duration_option(role) && !matches!(
                 role.as_str(),
-                "path" | "duration" | "duration_sec" | "auto_duration" | "caption" | "abc" | "seed" | "lyrics" | "stream" | "adapter"
+                "path" | "duration" | "duration_sec" | "caption" | "abc" | "seed" | "lyrics" | "stream" | "adapter"
             )),
             "Reserved role name"
         );
@@ -268,7 +306,7 @@ impl Recipe {
         for preset in &self.presets {
             ensure!(
                 preset.label.contains_key("en")
-                    && !preset.parameters.contains_key("auto_duration")
+                    && !preset.parameters.keys().any(|key| duration_option(key))
                     && preset.parameters.iter().all(|(key, value)| self
                         .fields
                         .iter()
@@ -289,7 +327,7 @@ impl Recipe {
             let wire = field.wire.as_ref().unwrap_or(&field.key);
             if let Some(rule) = &field.default_when {
                 ensure!(field.accepts(&rule.value) && self.fields.iter().any(|source|
-                    source.key == rule.key && source.key != field.key && source.key != "adapter" && source.key != "auto_duration"
+                    source.key == rule.key && source.key != field.key && source.key != "adapter" && !duration_option(&source.key)
                     && (source.when.is_empty() || source.when == field.when) && source.default_when.is_none()
                     && matches!(source.kind.as_str(), "select" | "boolean") && source.accepts(&rule.equals)),
                     "Invalid conditional default for {}", field.key);
@@ -298,7 +336,8 @@ impl Recipe {
                 field.group.as_ref().is_none_or(|group| identifier(group)
                     && self.groups.get(group).is_some_and(|labels| labels.contains_key("en")))
                     && field.when.iter().all(|(key, option)| self.fields.iter().any(|source|
-                        source.key == *key && source.key != "auto_duration" && source.when.is_empty() && source.default_when.is_none() && (source.key != "adapter" || (option == "" && self.adapters))
+                        source.key == *key && (source.key != "auto_duration" || field.key == "duration_mode")
+                            && source.when.is_empty() && source.default_when.is_none() && (source.key != "adapter" || (option == "" && self.adapters))
                             && matches!(source.kind.as_str(), "select" | "boolean")
                             && source.accepts(option))),
                 "Invalid field group or condition for {}", field.key

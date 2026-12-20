@@ -600,6 +600,11 @@ fn adapter_prompt(body: &serde_json::Value, file: &Path, dit: bool) -> Result<se
         ensure!(duration.is_number(), "Invalid Flash LoRA duration");
         prompt["seconds"] = duration.clone();
     }
+    if let Some(mode) = body.get("duration_mode") {
+        ensure!(matches!(mode.as_str(), Some("target" | "limit")) && body["duration"].is_number(),
+            "Flash LoRA duration mode requires target or limit and a numeric duration");
+        prompt["duration_mode"] = mode.clone();
+    }
     let key = if dit { "dit_lora" } else { "lora" };
     prompt[key] = serde_json::to_value(file)?;
     prompt[format!("{key}_scale")] = body["adapter_scale"].as_f64().unwrap_or(1.0).into();
@@ -623,6 +628,7 @@ fn confirmed_song(prompt: &serde_json::Value, details: &serde_json::Value) -> Re
             && details["seed"] == prompt["seed"]
             && details["depth"] == prompt["depth"]
             && details["seconds_requested"].as_f64() == Some(seconds)
+            && prompt.get("duration_mode").is_none_or(|mode| details.get("duration_mode") == Some(mode))
             && details[scale].as_f64().map(|v| v as f32)
                 == prompt[scale].as_f64().map(|v| v as f32)
             && details["n_tokens"].as_u64().unwrap_or(0) > 0,
@@ -875,6 +881,32 @@ mod tests {
         confirmed_song(&manual, &manifest).unwrap();
         body["duration"] = json!(null);
         assert!(adapter_prompt(&body, file, false).is_err());
+    }
+
+    #[test]
+    fn adapter_duration_modes_require_seconds_and_matching_confirmation() {
+        use serde_json::json;
+        let file = Path::new("test.safetensors");
+        for (mode, other) in [("target", "limit"), ("limit", "target")] {
+            let mut body = json!({"seed":42,"depth":2,"duration_mode":mode,"adapter_scale":0.7});
+            assert!(adapter_prompt(&body, file, false).is_err());
+            body["duration"] = json!("120.5");
+            assert!(adapter_prompt(&body, file, false).is_err());
+            body["duration"] = json!(120.5);
+            let prompt = adapter_prompt(&body, file, false).unwrap();
+            assert_eq!(prompt["seconds"], 120.5);
+            assert_eq!(prompt["duration_mode"], mode);
+            let mut manifest = json!({"id":"song","seed":42,"depth":2,"audio":"audio/song.wav",
+                "seconds_requested":120.5,"n_tokens":3000,"lora":"test.safetensors","lora_scale":0.7_f32});
+            assert!(confirmed_song(&prompt, &manifest).is_err());
+            manifest["duration_mode"] = json!(other);
+            assert!(confirmed_song(&prompt, &manifest).is_err());
+            manifest["duration_mode"] = json!(mode);
+            confirmed_song(&prompt, &manifest).unwrap();
+        }
+        for mode in [json!("auto"), json!("exact"), json!(null), json!(false)] {
+            assert!(adapter_prompt(&json!({"duration_mode":mode,"duration":120}), file, true).is_err());
+        }
     }
 
     #[test]

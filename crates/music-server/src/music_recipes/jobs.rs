@@ -85,6 +85,9 @@ impl Profile {
     pub(super) fn payload(&self, request: &mut CreateMusicJobRequest, plan: &Plan) -> anyhow::Result<Payload> {
         let recipe = &self.recipe;
         let acpp = self.engine == audio_cpp_music::ENGINE;
+        let duration_modes = recipe.has_duration_mode();
+        ensure!(!duration_modes || (plan.exe.is_some() && recipe.runtimes.contains_key(&plan.runtime_key)),
+            "No duration runtime for the selected platform and device.");
         request.lyrics = submitted_lyrics(request).into();
         request.style = request.style.trim().into();
         ensure!(
@@ -142,7 +145,7 @@ impl Profile {
             );
         }
         let mut body = if acpp {
-            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics,"duration_sec":request.duration_seconds}})
+            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics}})
         } else if self.engine == ACEMUSIC {
             json!({"caption":request.style,"lyrics":request.lyrics,
                 "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
@@ -161,9 +164,6 @@ impl Profile {
             }
             body
         };
-        if !acpp && let Some(duration) = request.duration_seconds {
-            body["duration"] = json!(duration);
-        }
         let adapter = request
             .parameters
             .get("adapter")
@@ -217,7 +217,7 @@ impl Profile {
                 *value = json!(if old { "on" } else { "off" });
             }
             ensure!(field.accepts(value), "Invalid value for {}", field.key);
-            if field.key == "auto_duration" {
+            if matches!(field.key.as_str(), "auto_duration" | "duration_mode") {
                 continue;
             }
             let wire = field.wire.as_ref().unwrap_or(&field.key);
@@ -267,6 +267,27 @@ impl Profile {
             } else {
                 body[wire] = value.clone();
             }
+        }
+        if let Some(seconds) = request.duration_seconds {
+            let mode = request.parameters.get("duration_mode");
+            if acpp {
+                let key = match mode.and_then(Value::as_str) {
+                    Some("target") => "target_duration_sec",
+                    Some("limit") => "max_duration_sec",
+                    None if !duration_modes => "duration_sec",
+                    _ => anyhow::bail!("Invalid audio.cpp duration mode"),
+                };
+                body["options"][key] = json!(seconds);
+            } else {
+                body["duration"] = json!(seconds);
+                if duration_modes {
+                    body["duration_mode"] = mode.context("Missing duration mode")?.clone();
+                }
+            }
+        } else if acpp {
+            body["options"]["natural_duration"] = json!(true);
+        } else if self.engine == ACEMUSIC && duration_modes {
+            body["duration_mode"] = json!("auto");
         }
         if self.engine == ACEMUSIC && body["streaming"] == false {
             body.as_object_mut().context("Invalid Flash request")?.remove("redo");
