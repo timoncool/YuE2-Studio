@@ -315,3 +315,144 @@ it('opens a configured engine file initially and keeps the user’s collapse acr
     vi.unstubAllGlobals();
   }
 });
+
+it('lists the HIP cards by their PCI slot and saves the chosen one', async () => {
+  const xtx = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const put = vi.fn();
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'hip' }, platform: 'windows' });
+    if (url === '/engine/hip') return Response.json({ platform_supported: true, installed: true, gfx: 'gfx1100' });
+    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+      { index: 0, uuid: xtx, name: 'AMD Radeon RX 7900 XTX', memory_gb: 24, pci: '03:00.0' },
+      { index: 1, uuid: 'vulkan:00000000-0400-0000-0000-000000000000', name: 'AMD Radeon RX 7900 XTX', memory_gb: 24, pci: '04:00.0' },
+    ] });
+    return Response.json({});
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    expect(fetch).toHaveBeenCalledWith('/v1/system/gpus?backend=hip', { headers: {} });
+    act(() => host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!.click());
+    const list = document.querySelector('[role="listbox"][aria-label="gpuChoice"]')!;
+    expect(list.textContent).toContain('The largest AMD card with a HIP package');
+    expect(list.textContent).toContain('PCI 04:00.0');
+    const card = [...list.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('PCI 03:00.0'))!;
+    expect(card.textContent).not.toMatch(/^0:/);
+    await act(async () => card.click());
+    expect(put).not.toHaveBeenCalled();
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: xtx }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['empty', 'legacy', 'failed', 'missing', 'selected'])('handles %s HIP inventory without changing the saved option automatically', async scenario => {
+  const uuid = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const gpu = scenario === 'empty' || scenario === 'legacy' ? null : uuid;
+  const card = { index: 0, uuid, name: 'Radeon', memory_gb: 16 };
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'hip', gpu }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=hip') {
+      if (scenario === 'failed') return new Response(null, { status: 503 });
+      if (scenario === 'empty') return Response.json({ cards: null });
+      if (scenario === 'selected') return Response.json({ cards: [{ ...card, pci: '03:00.0' }], chosen_uuid: uuid });
+      return Response.json({
+        cards: [card, { ...card, uuid: 'GPU-other', pci: '05:00.0' }, { ...card, uuid: 'vulkan:invalid', pci: '06:00.0' }],
+        chosen_uuid: 'GPU-other',
+        chosen_missing: 'AMD card disconnected',
+      });
+    }
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const picker = host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]');
+    expect(put).not.toHaveBeenCalled();
+    if (!gpu) {
+      expect(picker).toBeNull();
+      return;
+    }
+    if (scenario === 'selected') {
+      expect(picker?.value).toContain('PCI 03:00.0');
+      expect(host.textContent).not.toContain('gpuChoiceGone');
+      act(() => picker!.click());
+      const auto = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('largest AMD'))!;
+      act(() => auto.click());
+    } else {
+      expect(picker?.value).toContain(uuid);
+      expect(host.textContent).toContain(scenario === 'missing' ? 'AMD card disconnected' : 'gpuChoiceGone');
+      act(() => [...host.querySelectorAll('button')].find(button => button.textContent === 'clear')!.click());
+    }
+    expect(put).not.toHaveBeenCalled();
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: null }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('drops a late HIP response and clears the AMD identity when switching to CUDA', async () => {
+  let replyHip!: (response: Response) => void;
+  const hip = new Promise<Response>(resolve => { replyHip = resolve; });
+  const gpu = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'hip', gpu }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=hip') return (await hip).clone();
+    if (url === '/v1/system/gpus?backend=cuda') return Response.json({ cards: [{ index: 0, uuid: 'GPU-cuda', name: 'CUDA card', memory_gb: 16 }] });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const cuda = [...host.querySelectorAll('button')].find(button => button.textContent === 'computeBackend_cuda')!;
+    await act(async () => cuda.click());
+    await act(async () => replyHip(Response.json({ cards: [{ index: 0, uuid: gpu, name: 'Radeon', memory_gb: 8, pci: '03:00.0' }] })));
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')!.click());
+    const list = document.querySelector('[role="listbox"][aria-label="gpuChoice"]');
+    expect(list?.textContent).toContain('0: CUDA card');
+    expect(list?.textContent).not.toContain('Radeon');
+    expect(put).not.toHaveBeenCalled();
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'cuda', gpu: null }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
