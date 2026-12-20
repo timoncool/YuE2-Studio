@@ -15,6 +15,8 @@ use std::{
 };
 use std::{io::Write, path::PathBuf, sync::Arc};
 
+mod plan;
+
 const MAX_SECONDS: f64 = 600.;
 const FRAMES_PER_SECOND: f64 = 25.;
 const DIT_MIN_FRAMES: u32 = 8;
@@ -544,12 +546,22 @@ pub(super) fn original_dataset(
             format!("{prefix}{}", item.style)
         };
         let lyrics = if item.instrumental { "" } else { &item.lyrics };
-        samples.push(serde_json::json!({
+        let meta = &item.flash_meta;
+        meta.validate().with_context(|| format!("Invalid Flash metadata: {}", item.title))?;
+        let mut sample = serde_json::json!({
             "audio_path": audio_path,
             "caption": caption,
             "lyrics": lyrics,
             "duration": item.seconds,
-        }));
+            "language": meta.language.to_ascii_lowercase(),
+            "bpm": meta.bpm,
+            "timesignature": plan::meter(&meta.timesignature),
+            "keyscale": plan::keyscale(&meta.keyscale),
+        });
+        if !meta.abc.trim().is_empty() {
+            sample["abc"] = plan::abc(&meta.abc, meta.bpm).into();
+        }
+        samples.push(sample);
     }
     ensure!(
         samples.len() > settings.held_out() as usize,
@@ -1010,6 +1022,11 @@ mod tests {
         assert_eq!(samples[0]["lyrics"], "[Verse]\nПривет");
         assert_eq!(samples[1]["caption"], "Звук, джаз");
         assert_eq!(samples[1]["lyrics"], "");
+        for sample in samples {
+            assert_eq!(sample["language"], "");
+            assert_eq!(sample.get("bpm"), Some(&serde_json::Value::Null));
+            assert!(sample.get("abc").is_none());
+        }
 
         settings.caption_filter = "Звук".into();
         dataset.items[0].file.clear();
@@ -1020,6 +1037,61 @@ mod tests {
         assert_eq!(input["samples"][0]["caption"], "Звук");
         settings.holdout = 1;
         assert!(original_dataset(&dataset, root, &settings).is_err());
+    }
+
+    #[test]
+    fn originals_project_individual_flash_metadata_and_first_abc_tempo() {
+        let (dir, mut dataset, mut settings) = recordings();
+        let voice = &mut dataset.items[0].flash_meta;
+        voice.language = "RU".into();
+        voice.bpm = Some(121);
+        voice.timesignature = "4/4".into();
+        voice.keyscale = "  Ab MAJOR ".into();
+        voice.abc = "  X:1\r\nQ:1/4=65 % темп\r\nK:C\r\nQ:1/4=80\r\nC D |  ".into();
+        let piano = &mut dataset.items[1].flash_meta;
+        piano.bpm = Some(90);
+        piano.timesignature = "6/8".into();
+        piano.keyscale = "A♭ minor".into();
+        piano.abc = "Q:1/4=170\nK:Am\nA B |".into();
+
+        let (bytes, count) = original_dataset(&dataset, dir.path(), &settings).unwrap();
+        let input: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(count, 2);
+        let voice = &input["samples"][0];
+        assert_eq!(voice["caption"], "Звук, рок");
+        assert_eq!(voice["duration"], 120.5);
+        assert_eq!(voice["language"], "ru");
+        assert_eq!(voice["bpm"], 121);
+        assert_eq!(voice["timesignature"], "4");
+        assert_eq!(voice["keyscale"], "A♭ major");
+        assert_eq!(voice["abc"], "X:1\r\nQ:1/4=61 % темп\r\nK:C\r\nQ:1/4=80\r\nC D |\n\n");
+        let piano = &input["samples"][1];
+        assert_eq!(piano["caption"], "Звук, джаз");
+        assert_eq!(piano["language"], "");
+        assert_eq!(piano["bpm"], 90);
+        assert_eq!(piano["timesignature"], "6");
+        assert_eq!(piano["keyscale"], "G# minor");
+        assert_eq!(piano["abc"], "Q:1/4=180\nK:Am\nA B |\n\n");
+
+        settings.caption_filter = "Звук".into();
+        dataset.items[0].flash_meta.language = "invalid".into();
+        let piano = &mut dataset.items[1].flash_meta;
+        piano.timesignature = "5/4".into();
+        piano.keyscale = "C#".into();
+        piano.abc = " K:C\nC D |\n".into();
+        let (bytes, count) = original_dataset(&dataset, dir.path(), &settings).unwrap();
+        let input: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(count, 1);
+        let piano = &input["samples"][0];
+        assert_eq!(piano["bpm"], 90);
+        assert_eq!(piano["timesignature"], "");
+        assert_eq!(piano["keyscale"], "");
+        assert_eq!(piano["abc"], "K:C\nC D |\n\n");
+        settings.caption_filter.clear();
+        assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
+        dataset.items[0].flash_meta.language.clear();
+        dataset.items[0].flash_meta.abc = "<abc>K:C</abc>".into();
+        assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
     }
 
     #[test]
