@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { flashPassesForSteps, flashPresetEdits } from './flashTrainingPresets';
+import { flashLmAdapterBytes, flashPassesForSteps, flashPresetEdits } from './flashTrainingPresets';
 
 test('fixed presets apply exactly their own fields without prepared tokens', () => {
   expect(flashPresetEdits('base', 0, 0)).toEqual({
@@ -57,4 +57,45 @@ test.each([
   [301, 2, 1.51],
 ])('estimates passes for %i steps with scoreEvery=%i', (steps, scoreEvery, expected) => {
   expect(flashPassesForSteps(51200, 512, steps, scoreEvery)).toBeCloseTo(expected, 10);
+});
+
+test('estimates HOT-Step Flash LM F32 payload with the native defaults', () => {
+  expect(flashLmAdapterBytes({ rank: 64 })).toBe(250232836);
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'lora' })).toBe(250232836);
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'dora' })).toBe(252520708);
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'lokr' })).toBe(31334236);
+  expect(flashLmAdapterBytes({ rank: 32, adapter_type: 'lokr' })).toBe(15685468);
+});
+
+test.each([
+  [64, 8, 31334236],
+  [32, 8, 15685468],
+  [128, 8, 59166556],
+  [64, -1, 3905116],
+  [10, 5, 9784924],
+])('estimates LoKr payload for dim=%i factor=%i', (lokr_dim, lokr_factor, bytes) => {
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'lokr', lokr_dim, lokr_factor })).toBe(bytes);
+});
+
+test('accepts inclusive bounds and rejects unsupported adapter types', () => {
+  expect(flashLmAdapterBytes({ rank: 1, adapter_type: 'lokr', lokr_dim: 1, lokr_factor: 1 })).toBeGreaterThan(0);
+  expect(flashLmAdapterBytes({ rank: 256, adapter_type: 'lokr', lokr_dim: 65536, lokr_factor: 65536 })).toBeGreaterThan(0);
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'unknown' as never })).toBeNull();
+});
+
+test.each([0, -2, 1.5, NaN, Infinity, 65537, '64', null])('rejects invalid adapter counts: %s', input => {
+  const value = input as number;
+  const lokr = { rank: 64, adapter_type: 'lokr' } as const;
+  expect(flashLmAdapterBytes({ ...lokr, rank: value })).toBeNull();
+  expect(flashLmAdapterBytes({ ...lokr, lokr_dim: value })).toBeNull();
+  expect(flashLmAdapterBytes({ ...lokr, lokr_factor: value })).toBeNull();
+});
+
+test('only LoKr validates its hidden fields and only factor accepts -1', () => {
+  expect(flashLmAdapterBytes({ rank: 257 })).toBeNull();
+  expect(flashLmAdapterBytes({ rank: -1 })).toBeNull();
+  expect(flashLmAdapterBytes({ rank: 64, adapter_type: 'lokr', lokr_dim: -1 })).toBeNull();
+  const hidden = { rank: 64, lokr_dim: -1, lokr_factor: 0 };
+  expect(flashLmAdapterBytes({ ...hidden, adapter_type: 'lora' })).toBe(250232836);
+  expect(flashLmAdapterBytes({ ...hidden, adapter_type: 'dora' })).toBe(252520708);
 });
