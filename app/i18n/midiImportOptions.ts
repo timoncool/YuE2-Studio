@@ -9,4 +9,13 @@ export const midiImportOptions = {
   pt: ptMidiImportOptions,
   hu: { grid: 'Időzítési rács', auto: 'Automatikus', voice: 'Ének: további oktávok', instrument: 'Hangszer: további oktávok', hint: 'Mindegyik kottaszólam az átfedő hangjegyek legmagasabbikát tartja meg. Az oktáveltolás az automatikus hangterjedelem-illesztés után történik.', keep: 'A szerkesztett kotta megőrzése új szöveghez', keepHint: 'A dallam a stílus vagy a dalszöveg módosítása után is elénekelhető.' },
   de: { grid: 'Zeitraster', auto: 'Automatisch', voice: 'Stimme: zusätzliche Oktaven', instrument: 'Instrument: zusätzliche Oktaven', hint: 'Jede Partiturlinie behält bei überlappenden Noten den obersten Ton. Die Oktaven werden nach der automatischen Lagenanpassung angewendet.', keep: 'Bearbeitete Partitur für neuen Text behalten', keepHint: 'Diese Melodie darf auch nach einer Änderung von Stil oder Songtext gesungen werden.' },
+  sl: {
+    grid: 'Časovna mreža',
+    auto: 'Samodejno',
+    voice: 'Glas: dodatne oktave',
+    instrument: 'Inštrument: dodatne oktave',
+    hint: 'Vsaka linija notnega zapisa pri prekrivajočih se notah obdrži najvišji ton. Če je samodejna prilagoditev lege vklopljena, se dodatne oktave uporabijo po njej.',
+    keep: 'Obdrži urejeni notni zapis za novo besedilo',
+    keepHint: 'To melodijo je dovoljeno peti tudi po spremembi sloga ali besedila.',
+  },
 };

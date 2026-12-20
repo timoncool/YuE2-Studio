@@ -6,7 +6,7 @@ type EditorStrings = {
   midiEdCoverTrackOpenFailed: string;
 };
 
-export const ruFixEditorStrings: Record<Language, EditorStrings> = {
+export const ruFixEditorStrings: Record<Language | 'sl', EditorStrings> = {
   ru: {
     midiEdOpenFailed: 'Не удалось открыть проект в MIDI-редакторе.',
     midiEdSaveFailed: 'Не удалось сохранить проект из MIDI-редактора.',
@@ -16,6 +16,11 @@ export const ruFixEditorStrings: Record<Language, EditorStrings> = {
     midiEdOpenFailed: 'Das Projekt konnte nicht im MIDI-Editor geöffnet werden.',
     midiEdSaveFailed: 'Das Projekt konnte nicht aus dem MIDI-Editor gespeichert werden.',
     midiEdCoverTrackOpenFailed: 'Das MIDI wurde gespeichert, aber der Track konnte nicht für das Cover geladen werden.',
+  },
+  sl: {
+    midiEdOpenFailed: 'Projekta ni bilo mogoče odpreti v urejevalniku MIDI.',
+    midiEdSaveFailed: 'Projekta ni bilo mogoče shraniti iz urejevalnika MIDI.',
+    midiEdCoverTrackOpenFailed: 'MIDI je bil shranjen, posnetka pa ni bilo mogoče naložiti za priredbo.',
   },
   en: {
     midiEdOpenFailed: 'Could not open the project in the MIDI editor.',
