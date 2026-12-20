@@ -377,6 +377,100 @@ it.each([false, true])('locks DeFormer settings through device save and refresh 
   }
 });
 
+it.each(['saved', 'rejected'])('waits for fresh settings after a DeFormer PUT across remounts: %s', async outcome => {
+  const panel = restorePanel();
+  const initial = { engine: 'deformer_s', runtime: 'auto', stems: ['ac_guitar'], overlap_seconds: 2 };
+  const edited = { ...initial, overlap_seconds: 0 };
+  const status = {
+    ...separationReady, engine: initial.engine, settings: initial, stems: DEFORMER_STEMS,
+    engines: { deformer_s: { ready: true }, deformer_m: { ready: true } },
+  };
+  let finishPut!: (response: Response) => void;
+  const put = new Promise<Response>(resolve => { finishPut = resolve; });
+  let finishRefresh!: (response: Response) => void;
+  const refresh = new Promise<Response>(resolve => { finishRefresh = resolve; });
+  const read = vi.fn(async () => Response.json(status));
+  const save = vi.fn(async (body: typeof initial) => {
+    status.engine = body.engine;
+    status.settings = body;
+    return Response.json(body);
+  }).mockReturnValueOnce(put);
+  const saveDevice = vi.fn(() => Response.json(toolDevicesFixture));
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return read();
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/tools/devices/stems' && init?.method === 'PUT') return saveDevice();
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const open = () => panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+  const overlap = () => panel.host.querySelector<HTMLInputElement>(`[role="spinbutton"][aria-label="${toolsPageStrings.en.sepOverlap}"]`)!;
+  const medium = () => [...panel.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .find(button => button.textContent?.startsWith('DeFormer M'))!;
+  const commitZero = async () => {
+    const input = overlap();
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '0');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => input.blur());
+  };
+  const expectLocked = async () => {
+    expect(overlap().disabled).toBe(true);
+    expect(medium().getAttribute('aria-disabled')).toBe('true');
+    expect(panel.button('Acoustic guitar')!.disabled).toBe(true);
+    expect(panel.button(en.separationRuntimeCpu)!.closest('fieldset')!.disabled).toBe(true);
+    await act(async () => {
+      medium().click();
+      panel.button('Acoustic guitar')!.click();
+      panel.button(en.separationRuntimeCpu)!.click();
+      overlap().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(saveDevice).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledExactlyOnceWith(edited);
+  };
+  try {
+    await open();
+    await commitZero();
+    await expectLocked();
+    await panel.open(undefined, false);
+    await open();
+    expect(overlap().value).toBe('2.0');
+    await expectLocked();
+
+    read.mockClear().mockReturnValueOnce(refresh);
+    if (outcome === 'saved') status.settings = edited;
+    await act(async () => finishPut(outcome === 'saved' ? Response.json(edited) : new Response(null, { status: 503 })));
+    expect(read).toHaveBeenCalledTimes(1);
+    await expectLocked();
+    if (outcome === 'rejected') {
+      expect(panel.host.querySelector('[role="alert"]')).not.toBeNull();
+      await act(async () => finishRefresh(new Response(null, { status: 503 })));
+      await expectLocked();
+      await panel.tick(1000);
+      expect(overlap().disabled).toBe(false);
+      await commitZero();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenLastCalledWith(edited);
+      expect(panel.host.querySelector('[role="alert"]')).toBeNull();
+    } else {
+      await act(async () => finishRefresh(Response.json(status)));
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+    expect(overlap().value).toBe('0.0');
+    expect(panel.button(en.separationRuntimeCpu)!.closest('fieldset')!.disabled).toBe(false);
+    await act(async () => medium().click());
+    expect(save).toHaveBeenLastCalledWith({ ...edited, engine: 'deformer_m' });
+  } finally {
+    await panel.close();
+  }
+});
+
 it('restores each Recognise entry’s last picked track and transcript with Back and Forward', async () => {
   const tracks = ['First recording', 'Second recording'].map((title, index): NativeLibrarySong => ({
     id: `recognise-history-${index}`,

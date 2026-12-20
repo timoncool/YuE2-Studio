@@ -10,7 +10,7 @@ import { soundComparisonWords } from '../i18n/soundComparison';
 import { poll } from '../services/poll';
 import { saveFile } from '../services/saveFile';
 import { tempoAndKey } from '../services/songDownload';
-import { ToolDevice, type ToolDeviceSavePhase } from './ToolDevice';
+import { ToolDevice } from './ToolDevice';
 import { ToolModelPicker } from './ToolModelPicker';
 import { NumberField } from './NumberField';
 import { transcribeWithNativeOpenRouter } from '../services/nativeOpenRouter';
@@ -102,20 +102,21 @@ const transcripts = new Map<string, string>();
 const transcriptSources = new Map<string, LyricsHeardFrom>();
 const recognitionRuns = new Map<string, number>();
 
-// ToolDevice can finish a save after the panel that started it has unmounted.
-let stemDevice = { saving: false, revision: 0 };
-const stemDeviceListeners = new Set<() => void>();
-function subscribeStemDevice(notify: () => void) {
-  stemDeviceListeners.add(notify);
-  return () => { stemDeviceListeners.delete(notify); };
+// Both PUTs change the same settings and can outlive the panel that started them.
+type StemWrite = 'device' | 'settings';
+let stemWrite: { pending: StemWrite | null; revision: number; failure: Failure | null } = {
+  pending: null, revision: 0, failure: null,
+};
+const stemWriteListeners = new Set<() => void>();
+function subscribeStemWrite(notify: () => void) {
+  stemWriteListeners.add(notify);
+  return () => { stemWriteListeners.delete(notify); };
 }
 
-function onStemDeviceSave(phase: ToolDeviceSavePhase) {
-  // Even a failed PUT can change the runtime included in every settings PUT.
-  stemDevice = phase === 'start'
-    ? { ...stemDevice, saving: true }
-    : { saving: false, revision: stemDevice.revision + 1 };
-  stemDeviceListeners.forEach(notify => notify());
+function setStemSaving(pending: StemWrite | null, failure: Failure | null = null) {
+  // Advancing the revision restarts polling even after a failed PUT that may have changed the service.
+  stemWrite = { pending, revision: pending ? stemWrite.revision : stemWrite.revision + 1, failure };
+  stemWriteListeners.forEach(notify => notify());
 }
 
 const rememberedTool = (): ToolId => {
@@ -143,14 +144,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [midiEditorOpen, setMidiEditorOpen] = useState(false);
   const [songId, setSongId] = useState(initialSongId ?? '');
   const [trackPick, setTrackPick] = useState<SoundPick | null>(null);
-  const { saving: deviceSaving, revision: deviceRevision } = useSyncExternalStore(subscribeStemDevice, () => stemDevice);
-  const [snapshot, setSnapshot] = useState<{ status: SeparationStatus; deviceRevision: number } | null>(null);
+  const { pending, revision: settingsRevision, failure: saveFailure } = useSyncExternalStore(subscribeStemWrite, () => stemWrite);
+  const [snapshot, setSnapshot] = useState<{ status: SeparationStatus; settingsRevision: number } | null>(null);
   const status = snapshot?.status ?? null;
-  const deviceSyncPending = deviceSaving || snapshot?.deviceRevision !== deviceRevision;
+  const settingsSyncPending = pending !== null || snapshot?.settingsRevision !== settingsRevision;
   const [nativeStems, setNativeStems] = useState<{ songId: string; stems: string[] } | null>(null);
   const stems = nativeStems?.songId === songId ? nativeStems.stems : [];
   const [busy, setBusy] = useState(false);
-  const settingsRevision = useRef(0);
+  const downloadRevision = useRef(0);
   const stemReadRevision = useRef(0);
   // separating again replaces the stems the song has: asked first
   const [replaceStemsFor, setReplaceStemsFor] = useState<string | null>(null);
@@ -249,17 +250,17 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 
   // The separation state, and which stems the chosen track already has.
   const refresh = useCallback(async () => {
-    const revision = settingsRevision.current;
+    const revision = downloadRevision.current;
     const stemRead = ++stemReadRevision.current;
     const separation = await readStatus<SeparationStatus>('/v1/separation/status');
-    if (revision !== settingsRevision.current || deviceRevision !== stemDevice.revision) return;
-    setSnapshot({ status: separation, deviceRevision });
+    if (revision !== downloadRevision.current || settingsRevision !== stemWrite.revision) return;
+    setSnapshot({ status: separation, settingsRevision });
     if (songId) {
       const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
-      if (revision !== settingsRevision.current || stemRead !== stemReadRevision.current) return;
+      if (revision !== downloadRevision.current || settingsRevision !== stemWrite.revision || stemRead !== stemReadRevision.current) return;
       setNativeStems({ songId, stems: body.stems });
     }
-  }, [songId, deviceRevision]);
+  }, [songId, settingsRevision]);
 
   // a read that fails is shown beside the tool, and the next one that works takes it away
   const readState = useCallback(async () => {
@@ -274,23 +275,21 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   useEffect(() => poll(readState, 1000), [readState]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
-    if (deviceSyncPending) return;
-    setBusy(true);
+    if (settingsDisabled || stemWrite.pending || snapshot?.settingsRevision !== stemWrite.revision) return;
+    setStemSaving('settings');
     setError(null);
+    let failure: Failure | null = null;
     try {
       await readOk(await fetch('/v1/separation/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(next),
       }));
-      settingsRevision.current += 1;
     } catch (problem) {
-      setError(statusFailure('componentSave', problem));
-      setBusy(false);
-      return;
+      failure = statusFailure('componentSave', problem);
+    } finally {
+      setStemSaving(null, failure);
     }
-    await readState();
-    setBusy(false);
   };
 
   const changeStemDownload = async (action: 'install' | 'cancel') => {
@@ -299,7 +298,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     try {
       const path = action === 'install' ? '/v1/separation/install' : '/v1/separation/runtime/cancel';
       await readOk(await fetch(path, { method: 'POST' }));
-      settingsRevision.current += 1;
+      downloadRevision.current += 1;
     } catch (problem) {
       setError(statusFailure(action === 'install' ? 'component' : 'componentCancel', problem));
       setBusy(false);
@@ -366,7 +365,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const replacing = stems.filter(stem => settings.stems.includes(stem));
   const run = status?.run?.song_id === songId ? status?.run : null;
   const running = Boolean(run && !run.done);
-  const settingsDisabled = busy || running || deviceSyncPending;
+  const settingsDisabled = busy || running || settingsSyncPending;
   const percent = run && run.progress > 0 ? Math.round(run.progress * 100) : null;
   const download = status?.download && !status.download.done ? status.download : null;
   const downloadEngine = download?.engine;
@@ -478,7 +477,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             </div>
           ) : status && !status.ready && !serverMissing ? (
             <ActionRow>
-              <PrimaryButton disabled={busy} onClick={() => void changeStemDownload('install')}>
+              <PrimaryButton disabled={busy || settingsSyncPending} onClick={() => void changeStemDownload('install')}>
                 <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
               </PrimaryButton>
             </ActionRow>
@@ -488,7 +487,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{t('changeProfileHint')}</button></ActionReason>
                 : stemsReason && !running && <ActionReason>{stemsReason}</ActionReason>}
               <PrimaryButton onClick={() => (replacing.length > 0 ? setReplaceStemsFor(songId) : void separate())}
-                disabled={!status?.ready || Boolean(stemsReason) || running || busy}>
+                disabled={!status?.ready || Boolean(stemsReason) || settingsDisabled}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {stems.length > 0 ? t('stemsAgain') : t('stemsStart')}
               </PrimaryButton>
@@ -511,9 +510,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               onEdit={stem => void openAudioEditor(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`))}
             />
           )}
-          error={(run?.error || error || statusError || installFailure) && <>
+          error={(run?.error || error || saveFailure || statusError || installFailure) && <>
             {(run?.error || installFailure) && <ErrorNote text={failureStrings[language].separate} detail={run?.error || installFailure?.error} />}
             {error && <FailureNote failure={error} />}
+            {saveFailure && <FailureNote failure={saveFailure} />}
             {statusError && <FailureNote compact failure={statusError} />}
             {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} />}
           </>}>
@@ -541,7 +541,11 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 return { ...model, installed: false, bytes: stemMissingBytes };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
-              onDeviceSavePhase={onStemDeviceSave} />
+              onDeviceSavePhase={phase => {
+                if (phase === 'start') setStemSaving('device');
+                // Retrying a device read-back can report failure without starting another PUT.
+                else if (stemWrite.pending === 'device') setStemSaving(null);
+              }} />
 {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
               <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
