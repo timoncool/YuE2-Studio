@@ -69,3 +69,66 @@ for (const [slug, step, sha256] of variants) {
     }]);
   });
 }
+
+const styles = [
+  {
+    id: "mm3-fiona-ck500",
+    repo: "terminusresearch/minimax-music3-lm-lora-fiona-crapple",
+    revision: "3e983f6746ad05fa50cc62fd2d7440383967631e",
+    path: "checkpoint-500/pytorch_lora_weights.safetensors",
+    bytes: 349243216,
+    sha256: "b605577c94b30949853b26a4841968d88d43197ac2780d99098cc4078c6471da",
+    settings: { trigger: "fiona crapple", scales: { lm: 0.5 } },
+    namePattern: /Fiona Crapple.*LM.*500/,
+    advice: [/fiona crapple/, /0[.,]5/],
+  },
+  {
+    id: "mm3-turbo-8step",
+    repo: "guillaume127/MiniMax-Music-3-Turbo-FP8",
+    revision: "609cdaa15520b9cef4e4ee9189792f17262b38d8",
+    path: "minimax_music3_turbo_lora_8step.safetensors",
+    bytes: 188810064,
+    sha256: "9722bb8da08da3912a2b6b8fdb173b9d7d4ce01a68818114a8218cfe25d8545a",
+    settings: { scales: { dit: 1 } },
+    namePattern: /Turbo.*(?:DiT.*8|8.*DiT)/,
+    advice: [/DiT/, /\b8\b/, /\b1\b/],
+  },
+];
+
+test("MiniMax Music 3 has exactly two non-slider cards", () => {
+  const cards = adapters.filter(adapter =>
+    adapter.engine === "minimaxmusic-cpp" && adapter.kind !== "slider"
+  );
+  assert.deepEqual(cards.map(card => card.id).sort(), styles.map(style => style.id).sort());
+});
+
+for (const { id, repo, revision, path, bytes, sha256, settings, namePattern, advice } of styles) {
+  test(`MiniMax Music 3: ${id}`, () => {
+    const { name, description, ...card } = byId.get(id);
+    const page = `https://huggingface.co/${repo}`;
+    assert.deepEqual(card, {
+      id,
+      engine: "minimaxmusic-cpp",
+      kind: "style",
+      author: repo.split("/")[0],
+      page,
+      ...settings,
+      files: [{
+        url: `${page}/resolve/${revision}/${path}`,
+        file: path.split("/").at(-1),
+        bytes,
+        sha256,
+      }],
+    });
+    const copies = adapters.flatMap(adapter => adapter.files).filter(file => file.sha256 === sha256);
+    assert.equal(copies.length, 1, sha256);
+    assert.deepEqual(Object.keys(name).sort(), locales);
+    assert.deepEqual(Object.keys(description).sort(), locales);
+    for (const locale of locales) {
+      assert.match(name[locale], namePattern, `name.${locale}`);
+      for (const pattern of advice) {
+        assert.match(description[locale], pattern, `description.${locale}`);
+      }
+    }
+  });
+}

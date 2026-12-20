@@ -2749,6 +2749,87 @@
           "sha256": "1b55bf94345cc1af2037b006ce198d2cee3df182453706c64e0069893fb8fc75"
         }
       ]
+    },
+    {
+      "id": "mm3-fiona-ck500",
+      "engine": "minimaxmusic-cpp",
+      "kind": "style",
+      "author": "terminusresearch",
+      "page": "https://huggingface.co/terminusresearch/minimax-music3-lm-lora-fiona-crapple",
+      "name": {
+        "en": "Fiona Crapple (LM, checkpoint 500)",
+        "ru": "Fiona Crapple (LM, контрольная точка 500)",
+        "zh": "Fiona Crapple（LM，检查点 500）",
+        "ja": "Fiona Crapple（LM、チェックポイント 500）",
+        "ko": "Fiona Crapple (LM, 체크포인트 500)",
+        "pt": "Fiona Crapple (LM, checkpoint 500)",
+        "hu": "Fiona Crapple (LM, 500. ellenőrzőpont)",
+        "de": "Fiona Crapple (LM, Checkpoint 500)",
+        "sl": "Fiona Crapple (LM, kontrolna točka 500)"
+      },
+      "description": {
+        "en": "Add “fiona crapple” to the music description and start with an LM strength of 0.5.",
+        "ru": "Добавьте «fiona crapple» в описание музыки и начните с силы адаптера LM 0,5.",
+        "zh": "在音乐描述中加入“fiona crapple”，LM 强度从 0.5 开始。",
+        "ja": "音楽の説明に「fiona crapple」を追加し、LM の強度は 0.5 から始めてください。",
+        "ko": "음악 설명에 “fiona crapple”을 추가하고 LM 강도는 0.5부터 시작하세요.",
+        "pt": "Adicione “fiona crapple” à descrição da música e comece com a intensidade do LM em 0,5.",
+        "hu": "Írd be a zene leírásába a „fiona crapple” kifejezést, és kezdd 0,5-ös LM-erősséggel.",
+        "de": "Füge „fiona crapple“ zur Musikbeschreibung hinzu und beginne mit einer LM-Stärke von 0,5.",
+        "sl": "V opis glasbe dodajte »fiona crapple« in za začetek nastavite jakost LM na 0,5."
+      },
+      "trigger": "fiona crapple",
+      "scales": {
+        "lm": 0.5
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/terminusresearch/minimax-music3-lm-lora-fiona-crapple/resolve/3e983f6746ad05fa50cc62fd2d7440383967631e/checkpoint-500/pytorch_lora_weights.safetensors",
+          "file": "pytorch_lora_weights.safetensors",
+          "bytes": 349243216,
+          "sha256": "b605577c94b30949853b26a4841968d88d43197ac2780d99098cc4078c6471da"
+        }
+      ]
+    },
+    {
+      "id": "mm3-turbo-8step",
+      "engine": "minimaxmusic-cpp",
+      "kind": "style",
+      "author": "guillaume127",
+      "page": "https://huggingface.co/guillaume127/MiniMax-Music-3-Turbo-FP8",
+      "name": {
+        "en": "Turbo (8-step DiT)",
+        "ru": "Turbo (DiT, 8 шагов)",
+        "zh": "Turbo（8 步 DiT）",
+        "ja": "Turbo（8 ステップ DiT）",
+        "ko": "Turbo (8단계 DiT)",
+        "pt": "Turbo (DiT em 8 passos)",
+        "hu": "Turbo (8 lépéses DiT)",
+        "de": "Turbo (DiT mit 8 Schritten)",
+        "sl": "Turbo (DiT, 8 korakov)"
+      },
+      "description": {
+        "en": "Manually set DiT to 8 steps with an adapter strength of 1.",
+        "ru": "Вручную задайте 8 шагов DiT и силу адаптера 1.",
+        "zh": "请手动将 DiT 步数设为 8，适配器强度设为 1。",
+        "ja": "DiT を 8 ステップ、アダプターの強度を 1 に手動で設定してください。",
+        "ko": "DiT를 8단계로, 어댑터 강도를 1로 직접 설정하세요.",
+        "pt": "Defina manualmente 8 passos de DiT e a intensidade do adaptador em 1.",
+        "hu": "Állítsd be kézzel a DiT lépésszámát 8-ra, az adapter erősségét pedig 1-re.",
+        "de": "Stelle manuell 8 DiT-Schritte und eine Adapterstärke von 1 ein.",
+        "sl": "Ročno nastavite 8 korakov DiT in jakost adapterja na 1."
+      },
+      "scales": {
+        "dit": 1
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/guillaume127/MiniMax-Music-3-Turbo-FP8/resolve/609cdaa15520b9cef4e4ee9189792f17262b38d8/minimax_music3_turbo_lora_8step.safetensors",
+          "file": "minimax_music3_turbo_lora_8step.safetensors",
+          "bytes": 188810064,
+          "sha256": "9722bb8da08da3912a2b6b8fdb173b9d7d4ce01a68818114a8218cfe25d8545a"
+        }
+      ]
     }
   ]
 }
