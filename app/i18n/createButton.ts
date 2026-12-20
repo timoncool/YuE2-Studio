@@ -29,8 +29,36 @@ const en = {
   shortcut: (mac: boolean) => (mac ? '⌘+Enter' : 'Ctrl+Enter'),
 };
 
-export const createButtonStrings: Record<Language, typeof en> = {
+export const createButtonStrings: Record<Language | 'sl', typeof en> = {
   en,
+  sl: {
+    checkingModels: 'Preverjam modele …',
+    yueSetMissing: 'Nabor modelov YuE2 še ni prenesen.',
+    serviceDown: 'Storitev studia se ne odziva.',
+    mmPartsMissing: 'Nekatere komponente MiniMax še manjkajo.',
+    modelMissing: 'Model še ni prenesen.',
+    download: 'Prenesi',
+    toModel: 'K modelu',
+    retry: 'Poskusi znova',
+    loraLoading: 'LoRA se še nalaga …',
+    loraNotReady: name => `LoRA „${name}“ še ni pripravljena.`,
+    openLora: 'Odpri LoRA',
+    disable: 'Izklopi',
+    pickCloudModel: 'Izberite model OpenRouter.',
+    checkFields: fields => `Preverite: ${fields}.`,
+    pickAceTask: 'Izberite nalogo ACE.',
+    describeScene: 'Opišite prizor.',
+    magentaNeeds: 'Opišite slog ali izberite posnetek.',
+    pickCoverSong: 'Izberite pesem za priredbo.',
+    addCoverScore: 'Dodajte notni zapis priredbe.',
+    planning: 'Načrtujem pesem …',
+    noPlaylist: 'Ne dodaj',
+    staysInLibrary: 'Ostane v knjižnici',
+    intoPlaylist: 'Na seznam predvajanja',
+    moreOptions: 'Več: ustvarjaj brez ustavljanja',
+    inQueue: n => `V čakalni vrsti: ${n}`,
+    shortcut: mac => (mac ? '⌘+Enter' : 'Ctrl+Enter'),
+  },
   de: {
     checkingModels: 'Modelle werden geprüft …',
     yueSetMissing: 'Der YuE2-Modellsatz ist noch nicht heruntergeladen.',

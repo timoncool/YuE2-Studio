@@ -3,7 +3,7 @@ import type { Language } from './translations';
 type Hints = Record<string, string>;
 
 // What each generation setting gives the listener and when to change it (design-audit rules R15-R16).
-const EN: Hints = {
+const EN = {
   cfg_lyrics: 'How closely the vocals follow the lyrics. Leave blank to use the style CFG.',
   duration_seconds: 'How long the song is. Leave it empty for the model\'s usual length.',
   steps: 'More steps take longer and polish the sound; fewer are faster and rougher.',
@@ -115,12 +115,27 @@ const DE: Hints = {
   fade_out: 'Ausblendung am Ende des Songs, in Sekunden.',
 };
 
-const BY_LANGUAGE: Record<Language, Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
+const SL: typeof EN = {
+  cfg_lyrics: 'Kako natančno vokal sledi besedilu. Pustite prazno, da se uporabi CFG sloga.',
+  duration_seconds: 'Kako dolga je pesem. Pustite prazno za običajno dolžino modela.',
+  steps: 'Več korakov traja dlje in izbrusi zvok; manj jih je hitrejših in bolj grobih.',
+  seed: 'Isto število z istimi nastavitvami ponovi pesem. Za novo različico ga spremenite.',
+  guidance_scale: 'Kako natančno glasba sledi opisu: višje se ga drži tesneje, nižje modelu dovoli improvizacijo.',
+  lm_seed: 'Ponovi načrt pesmi, njeno zgradbo in melodijo, ko število ostane enako.',
+  lm_cfg: 'Kako natančno načrt pesmi sledi opisu: višje se ga drži tesneje, nižje je svobodnejše.',
+  lm_top_k: 'Med koliko verjetnimi nadaljevanji načrt izbira: manj je varneje, več je raznoliko.',
+  dit_cfg: 'Kako natančno zvok sledi načrtu: višje se ga drži tesneje, nižje mu dovoli odstopanje.',
+  fade_in: 'Sekunde postopnega vklopa na začetku pesmi.',
+  fade_out: 'Sekunde postopnega izklopa na koncu pesmi.',
+};
 
-export function generationHint(key: string, language: Language): string | undefined {
-  return BY_LANGUAGE[language]?.[key] ?? EN[key];
+const BY_LANGUAGE: Record<Language | 'sl', Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE, sl: SL };
+
+export function generationHint(key: string, language: Language | 'sl'): string | undefined {
+  return BY_LANGUAGE[language]?.[key] ?? BY_LANGUAGE.en[key];
 }
 
-export const randomSeedPlaceholder: Record<Language, string> = {
+export const randomSeedPlaceholder: Record<Language | 'sl', string> = {
   en: 'Random', ru: 'Случайно', zh: '随机', ja: 'ランダム', ko: '무작위', pt: 'Aleatório', hu: 'Véletlenszerű', de: 'Zufällig',
+  sl: 'Naključno',
 };

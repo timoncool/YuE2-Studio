@@ -20,8 +20,27 @@ const en = {
   offToast: 'Without stopping is off: {reason}.',
 };
 
-export const generationPauseStrings: Record<Language, typeof en> = {
+export const generationPauseStrings: Record<Language | 'sl', typeof en> = {
   en,
+  sl: {
+    forever: 'Ustvarjaj brez prekinitve',
+    foreverShort: 'Brez prekinitve',
+    foreverHint: 'Vsakič nova različica. Spremembe v obrazcu veljajo od naslednjega klika na „Ustvari“.',
+    label: 'Premor',
+    none: 'Brez premora',
+    fixed: 'Stalen',
+    random: 'Naključen',
+    minutes: 'Premor',
+    from: 'od',
+    to: 'do',
+    minimum: 'Premor od',
+    maximum: 'Premor do',
+    unit: 'min',
+    countdown: 'naslednje ustvarjanje čez {time}',
+    stop: 'Ustavi',
+    off: { failed: 'pesem ni uspela', cancelled: 'vse je bilo preklicano', changed: 'model je bil zamenjan' },
+    offToast: 'Neprekinjeno ustvarjanje se je končalo: {reason}.',
+  },
   ru: {
     forever: 'Создавать без остановки',
     foreverShort: 'Без остановки',
