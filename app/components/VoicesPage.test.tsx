@@ -111,9 +111,9 @@ it('retries a failed voices request and sends people without voices to the catal
   expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe('Catalogue');
 });
 
-it('installs a catalogue voice into my voices and sings with it', async () => {
+it.each([null, 'CC BY-NC 4.0'])('installs a catalogue voice into my voices and sings with it (license: %s)', async license => {
   const entry = { id: 'curated-one', name: 'Example Voice', source_repo: 'owner/voices',
-    source_url: 'https://huggingface.co/owner/voices', license: null, weights: { size: 15_000_000 }, index: null, installed_id: null };
+    source_url: 'https://huggingface.co/owner/voices', license, weights: { size: 15_000_000 }, index: null, installed_id: null };
   const voice = { id: 'installed-id', model_name: 'voice.pth', index_name: null, version: 2, origin: { name: entry.name } };
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url.endsWith('/catalog/install')) return Response.json(voice);
@@ -127,6 +127,10 @@ it('installs a catalogue voice into my voices and sings with it', async () => {
   await flush();
   const row = host.querySelector('li')!;
   expect(row.textContent).not.toContain('License');
+  if (license) {
+    expect(row.textContent).not.toContain(license);
+    expect(row.querySelector(`[title*="${license}"]`)).toBeNull();
+  }
   expect(row.querySelector('button[aria-label="owner/voices"]')).not.toBeNull();
   click(host.querySelector<HTMLButtonElement>('button[aria-label="Install Example Voice"]')!);
   await flush();
@@ -218,6 +222,9 @@ it('keeps the voice on a failed delete and offers it again in the catalogue afte
   expect(localStorage.getItem('studio.rvc.voiceId')).toBeNull();
   openSegment('Catalogue');
   await flush();
+  const row = host.querySelector('li')!;
+  expect(row.textContent).not.toContain(entry.license);
+  expect(row.querySelector(`[title*="${entry.license}"]`)).toBeNull();
   click(host.querySelector<HTMLButtonElement>('button[aria-label="Install Singer"]')!);
   await flush();
   openSegment('Mine');

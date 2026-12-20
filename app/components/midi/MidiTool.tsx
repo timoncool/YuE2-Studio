@@ -374,16 +374,12 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               bytes: installed === false ? entry.missing_bytes : undefined,
             };
           }) : []}
-          note={<>
-            {!sung && <Notice tone="warn" variant="plain" role={null}
-              text={page.nonCommercial.charAt(0).toLocaleUpperCase(language) + page.nonCommercial.slice(1)} />}
-            {recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
-              <p className="flex flex-wrap items-center gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
-                {tt('midiPickVocal')}
-                <SecondaryButton disabled={running} onClick={() => setSize('vocal')}>{tt('midiPickVocalAction')}</SecondaryButton>
-              </p>
-            )}
-          </>} />
+          note={recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
+            <p className="flex flex-wrap items-center gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
+              {tt('midiPickVocal')}
+              <SecondaryButton disabled={running} onClick={() => setSize('vocal')}>{tt('midiPickVocalAction')}</SecondaryButton>
+            </p>
+          )} />
       </ToolCard>
       {deleteSongId !== null && deleteSongId === songMidi?.songId && (
         <ConfirmDialog isOpen title={page.midiDeleteTitle} message={page.midiDeleteMessage} confirmLabel={page.midiDelete}

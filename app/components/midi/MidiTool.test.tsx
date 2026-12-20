@@ -67,7 +67,11 @@ it('names the initiating MIDI size through weights, shared runtime, and a change
     download = null;
     await nextStatus();
     await act(async () => model(en.midiSize_small)!.click());
-    await act(async () => button(page.download('MuScriptor (fast)', formatSize(5000, 'en')))!.click());
+    const downloadSmall = button(page.download('MuScriptor (fast)', formatSize(5000, 'en')));
+    expect(downloadSmall?.disabled).toBe(false);
+    expect(host.textContent?.toLowerCase()).not.toContain(page.nonCommercial.toLowerCase());
+    expect(host.textContent).not.toContain('CC BY-NC 4.0');
+    await act(async () => downloadSmall!.click());
     expect(install).toHaveBeenLastCalledWith('small');
     await nextStatus();
     expectProgress('MuScriptor (fast)', weights);
