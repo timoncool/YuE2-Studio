@@ -174,9 +174,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
         className="flex h-[calc(var(--vh)*85)] w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900"
         onClick={(event) => event.stopPropagation()}
       >
-        <nav className="hidden w-60 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 p-3 dark:border-white/5 dark:bg-black/20 sm:flex">
-          <h2 className="px-2 pb-3 pt-2 text-lg font-bold text-zinc-900 dark:text-white">{t('settings')}</h2>
-          <div className="space-y-1">
+        <nav className="hidden min-h-0 w-60 shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-zinc-50 p-3 dark:border-white/5 dark:bg-black/20 sm:flex">
+          <h2 id="settings-nav-title" className="shrink-0 px-2 pb-3 pt-2 text-lg font-bold text-zinc-900 dark:text-white">{t('settings')}</h2>
+          <div role="group" aria-labelledby="settings-nav-title" tabIndex={0} className="min-h-0 flex-1 space-y-1 overflow-y-auto">
             {sections.map((entry) => (
               <button
                 key={entry.id}

@@ -585,6 +585,25 @@ describe('saving a model set from Settings', () => {
       .find(option => option.textContent?.startsWith('Q6_K'))!.click());
   }
 
+  it('keeps the last settings section in a keyboard-focusable scroll area below the sidebar title', async () => {
+    await mountSettings({ initialTarget: 'account' });
+    const nav = host.querySelector('nav')!;
+    const list = nav.querySelector<HTMLElement>('[role="group"]')!;
+    expect(list.classList.contains('min-h-0')).toBe(true);
+    expect(list.classList.contains('overflow-y-auto')).toBe(true);
+    expect(list.previousElementSibling?.textContent).toBe('settings');
+    expect(list.tabIndex).toBe(0);
+    list.focus();
+    expect(document.activeElement).toBe(list);
+
+    const last = list.querySelector<HTMLButtonElement>('button:last-child')!;
+    expect(last.textContent).toContain('aboutSectionHint');
+    last.focus();
+    expect(document.activeElement).toBe(last);
+    await act(async () => last.click());
+    expect(host.querySelector('#settings-page-title')?.textContent).toBe('about');
+  });
+
   it.each([['none', 'CrisperWhisper 2.0 Turbo'], ['parakeet', 'Parakeet']])('selects the karaoke engine for %s without replacing a saved choice', async (provider, label) => {
     await mountSettings({ initialTarget: 'models:karaoke', karaoke: { provider, openrouter_model: null } });
     const active = [...host.querySelectorAll('button[aria-pressed="true"]')];
