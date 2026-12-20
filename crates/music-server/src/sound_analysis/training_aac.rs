@@ -2,7 +2,9 @@ use super::{command, package, resolve_tools, run_child, MIB};
 use crate::downloads::Downloader;
 use anyhow::{ensure, Context, Result};
 use std::{
-    io::{BufReader, Seek},
+    fs::File,
+    io::{BufReader, Read, Seek, SeekFrom},
+    ops::Range,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -28,12 +30,67 @@ impl TrainingWav {
     }
 }
 
-// FFmpeg maps 0:a:0, whereas Symphonia can skip an unknown codec or prefer
-// a later default track. An unclassified preceding track could also be audio.
-fn maps_to_first_audio(tracks: &[Track], selected: &Track) -> bool {
-    tracks.iter()
-        .find(|track| !matches!(track.track_type(), Some(TrackType::Video | TrackType::Subtitle)))
-        .is_some_and(|first| std::ptr::eq(first, selected))
+fn mp4_atom(file: &mut File, mut parent: Range<u64>, kind: &[u8; 4]) -> Option<Range<u64>> {
+    while parent.end - parent.start >= 8 {
+        file.seek(SeekFrom::Start(parent.start)).ok()?;
+        let mut header = [0; 8];
+        file.read_exact(&mut header).ok()?;
+        let (size, header_size) = match u32::from_be_bytes(header[..4].try_into().ok()?) {
+            0 => (parent.end - parent.start, 8),
+            1 if parent.end - parent.start >= 16 => {
+                let mut extended = [0; 8];
+                file.read_exact(&mut extended).ok()?;
+                (u64::from_be_bytes(extended), 16)
+            }
+            size => (u64::from(size), 8),
+        };
+        if size < header_size || size > parent.end - parent.start {
+            return None;
+        }
+        if &header[4..] == kind {
+            return Some(parent.start + header_size..parent.start + size);
+        }
+        parent.start += size;
+    }
+    None
+}
+
+// Symphonia preserves trak order but can leave the sample entry (e.g. avc3)
+// unclassified. The media handler identifies the stream independently of it.
+fn non_audio_handlers(input: &Path, preceding: &[Track]) -> Option<()> {
+    let mut file = File::open(input).ok()?;
+    let size = file.metadata().ok()?.len();
+    let mut movie = mp4_atom(&mut file, 0..size, b"moov")?;
+    for track in preceding {
+        let trak = mp4_atom(&mut file, movie.clone(), b"trak")?;
+        movie.start = trak.end;
+        if track.track_type().is_some() {
+            continue;
+        }
+        let media = mp4_atom(&mut file, trak, b"mdia")?;
+        let handler = mp4_atom(&mut file, media, b"hdlr")?;
+        if handler.end - handler.start < 12 {
+            return None;
+        }
+        file.seek(SeekFrom::Start(handler.start + 8)).ok()?;
+        let mut kind = [0; 4];
+        file.read_exact(&mut kind).ok()?;
+        if !matches!(&kind, b"vide" | b"pict" | b"subt" | b"sbtl" | b"text" | b"clcp" | b"meta" | b"tmcd" | b"hint") {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// FFmpeg maps 0:a:0, whereas Symphonia can skip an unknown audio codec
+// or prefer a later default track.
+fn maps_to_first_audio(input: &Path, tracks: &[Track], selected: &Track) -> bool {
+    let Some(index) = tracks.iter().position(|track| std::ptr::eq(track, selected)) else { return false };
+    let preceding = &tracks[..index];
+    if preceding.iter().any(|track| track.track_type() == Some(TrackType::Audio)) {
+        return false;
+    }
+    preceding.iter().all(|track| track.track_type().is_some()) || non_audio_handlers(input, preceding).is_some()
 }
 
 // Only decoder initialization can opt an upload into conversion. All other
@@ -42,12 +99,13 @@ fn decoder_error(input: &Path) -> Option<Error> {
     let format = crate::audio_pcm::open_format(input).ok()?;
     let track = format.default_track(TrackType::Audio)?;
     let CodecParameters::Audio(params) = track.codec_params.as_ref()? else { return None };
-    if params.codec != CODEC_ID_AAC || !maps_to_first_audio(format.tracks(), track) {
+    if params.codec != CODEC_ID_AAC {
         return None;
     }
     symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .err()
+        .filter(|_| maps_to_first_audio(input, format.tracks(), track))
 }
 
 fn rejection(input: &Path, probe: impl FnOnce(&Path) -> Option<Error>) -> Option<Error> {
@@ -128,14 +186,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mapping_must_not_skip_unknown_or_earlier_audio_tracks() {
+    fn mapping_must_not_skip_unknown_or_earlier_audio_tracks() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let input = tmp.path().join("tracks.mp4");
         let mut tracks = [Track::new(1), Track::new(2), Track::new(3)];
         tracks[0].with_codec_params(CodecParameters::Video(Default::default()));
         tracks[2].with_codec_params(CodecParameters::Audio(Default::default()));
-        assert!(!maps_to_first_audio(&tracks, &tracks[2]), "unclassified stream before AAC");
+        assert!(!maps_to_first_audio(&input, &tracks, &tracks[2]), "unclassified stream without a handler");
         tracks[1].with_codec_params(CodecParameters::Audio(Default::default()));
-        assert!(!maps_to_first_audio(&tracks, &tracks[2]), "unknown audio codec before AAC");
-        assert!(maps_to_first_audio(&tracks, &tracks[1]), "video before the first audio stream");
+        assert!(!maps_to_first_audio(&input, &tracks, &tracks[2]), "unknown audio codec before AAC");
+        assert!(maps_to_first_audio(&input, &tracks, &tracks[1]), "video before the first audio stream");
+        Ok(())
+    }
+
+    #[test]
+    fn unclassified_mp4_streams_use_their_media_handlers_before_mapping_aac() -> Result<()> {
+        fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let size = (body.len() as u32 + 8).to_be_bytes();
+            [size.as_slice(), kind, body].concat()
+        }
+        fn track(handler: &[u8]) -> Vec<u8> {
+            let payload = [&[0; 8][..], handler].concat();
+            atom(b"trak", &atom(b"mdia", &atom(b"hdlr", &payload)))
+        }
+
+        let tmp = tempfile::tempdir()?;
+        let input = tmp.path().join("video and audio.mp4");
+        let mut tracks = [Track::new(1), Track::new(2), Track::new(3)];
+        tracks[2].with_codec_params(CodecParameters::Audio(Default::default()));
+        let cases: &[(&[u8], bool)] = &[
+            (b"vide", true), (b"meta", true), (b"soun", false), (b"????", false), (b"vid", false),
+        ];
+        for &(handler, accepted) in cases {
+            let movie = atom(b"moov", &[track(b"vide"), track(handler), track(b"soun")].concat());
+            std::fs::write(&input, [atom(b"mdat", b"hdlr vide"), movie].concat())?;
+            assert_eq!(maps_to_first_audio(&input, &tracks, &tracks[2]), accepted, "{handler:?}");
+        }
+        Ok(())
     }
 
     #[test]
