@@ -220,6 +220,55 @@ const renderSave = async (onSaveMix: NonNullable<React.ComponentProps<typeof Ste
 const saveButton = () => Array.from(host.querySelectorAll('button')).find(button =>
   button.textContent === 'Save mix as a new track' || button.textContent === 'Saving mix…');
 
+it('keeps visible and accessible slider values in sync through edits and double-click resets', async () => {
+  const row = host.querySelector('[data-testid="stem-row-vocals"]')!;
+  const volume = row.querySelector<HTMLInputElement>('[aria-label="stemMixVolume: vocals"]')!;
+  const pan = row.querySelector<HTMLInputElement>('[aria-label="stemMixPan: vocals"]')!;
+  const expectReadout = (slider: HTMLInputElement, text: string) => {
+    expect(slider.getAttribute('aria-valuetext')).toBe(text);
+    expect(slider.parentElement!.textContent).toBe(text);
+  };
+  expectReadout(volume, '+0.0 dB');
+  expectReadout(pan, 'C');
+  await setSlider('stemMixVolume: vocals', 0.01);
+  expectReadout(volume, '-40.0 dB');
+  await setSlider('stemMixVolume: vocals', 0);
+  await setSlider('stemMixPan: vocals', -0.42);
+  expectReadout(volume, '-∞ dB');
+  expectReadout(pan, 'L42');
+  await setSlider('stemMixPan: vocals', 1);
+  expectReadout(pan, 'R100');
+  act(() => { volume.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(volume.value).toBe('1');
+  expectReadout(volume, '+0.0 dB');
+  expectReadout(pan, 'R100');
+  act(() => { pan.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(pan.value).toBe('0');
+  expectReadout(pan, 'C');
+});
+
+it('labels each control with the full stem name and sends its ID to edit and download', async () => {
+  const name = 'Основной вокал — длинное название дорожки';
+  const onEdit = vi.fn();
+  const onDownload = vi.fn();
+  await act(async () => {
+    root.render(React.cloneElement(mixer(), {
+      label: (stem: string) => stem === 'vocals' ? name : stem, onEdit, onDownload,
+    }));
+  });
+  const row = host.querySelector('[data-testid="stem-row-vocals"]')!;
+  expect(row.textContent).toContain(name);
+  for (const key of ['stemMixMute', 'stemMixSolo', 'stemMixVolume', 'stemMixPan', 'audioEditor', 'stemMixSave']) {
+    expect(row.querySelectorAll(`[aria-label="${key}: ${name}"]`)).toHaveLength(1);
+  }
+  await click(`[aria-label="audioEditor: ${name}"]`);
+  expect(onEdit.mock.calls).toEqual([['vocals']]);
+  expect(onDownload).not.toHaveBeenCalled();
+  await click(`[aria-label="stemMixSave: ${name}"]`);
+  expect(onDownload.mock.calls).toEqual([['vocals']]);
+  expect(onEdit).toHaveBeenCalledOnce();
+});
+
 it('omits saving without a callback and disables empty, silent and externally blocked mixes', async () => {
   expect(saveButton()).toBeUndefined();
   expect(host.textContent).toContain('stemMixNote');
