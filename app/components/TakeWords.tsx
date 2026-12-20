@@ -13,6 +13,7 @@ const copy = {
   pt: ['Comparar palavras cantadas', 'O reconhecedor de karaokê processa as duas gravações. Se for usado um serviço na nuvem, ambas serão enviadas ao provedor. A referência é a letra da versão A.', 'Reconhecendo versão', 'Correspondência com a letra', 'Sem pontuação', 'Marcar a versão {side} como preferida'],
   hu: ['Énekelt szavak összehasonlítása', 'A karaokefelismerő mindkét felvételt feldolgozza. Felhős szolgáltatás esetén mindkettőt elküldi a szolgáltatónak. A viszonyítási alap az A felvétel dalszövege.', 'Felvétel felismerése', 'Egyezés a dalszöveggel', 'Nincs pontszám', '{side} megjelölése elsődleges felvételként'],
   de: ['Gesungene Wörter vergleichen', 'Nutzt die Karaoke-Erkennung für beide Aufnahmen. Eine Cloud-Erkennung sendet beide Aufnahmen an den Anbieter. Referenz ist der Songtext von Aufnahme A.', 'Aufnahme wird erkannt', 'Wortübereinstimmung', 'Keine Bewertung', 'Aufnahme {side} als bevorzugt markieren'],
+  sl: ['Primerjaj zapete besede', 'Za oba posnetka uporabi razpoznavanje za karaoke. Razpoznavanje v oblaku pošlje oba posnetka ponudniku. Referenca je besedilo posnetka A.', 'Razpoznavam posnetek', 'Ujemanje besed', 'Brez ocene', 'Označi posnetek {side} kot prednosten'],
 };
 
 export function TakeWords({ left, right, preferredSongId, saving, onChoose }: {

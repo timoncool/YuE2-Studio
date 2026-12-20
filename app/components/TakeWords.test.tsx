@@ -5,10 +5,28 @@ import { TakeWords } from './TakeWords';
 import type { Song } from '../types';
 import { recogniseLyrics } from '../services/karaoke';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+const locale = vi.hoisted(() => ({ language: 'en', t: (key: string) => key }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => locale }));
 vi.mock('../services/karaoke', async importOriginal => ({
   ...await importOriginal<typeof import('../services/karaoke')>(), recogniseLyrics: vi.fn(),
 }));
+
+it('discloses both cloud uploads in Slovenian before comparison starts', async () => {
+  const a = { id: 'one', lyrics: 'Pridi domov', audioUrl: '/a' } as Song;
+  const b = { ...a, id: 'two', audioUrl: '/b' };
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  locale.language = 'sl';
+  try {
+    await act(async () => root.render(<TakeWords left={a} right={b} />));
+    expect(host.textContent).toContain('Razpoznavanje v oblaku pošlje oba posnetka ponudniku.');
+    expect(host.querySelector('button')?.textContent).toBe('Primerjaj zapete besede');
+    expect(recogniseLyrics).not.toHaveBeenCalled();
+  } finally {
+    locale.language = 'en';
+    await act(async () => root.unmount());
+  }
+});
 
 it('compares independent transcripts on demand and drops an obsolete pair before sending B', async () => {
   const a = { id: 'one', lyrics: '[Chorus]\nCome back home', audioUrl: '/a' } as Song;

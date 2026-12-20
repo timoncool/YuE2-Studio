@@ -12,6 +12,7 @@ const labels = {
   zh: ['测量伴奏速度', '使用 {bpm} BPM', '请对照录音确认速度。用相匹配的乐谱指定和声及段落。'],
   ja: ['伴奏のテンポを測定', '{bpm} BPM を使う', '録音で推定値を確認してください。和声と構成には対応する楽譜を使います。'],
   ko: ['반주 템포 측정', '{bpm} BPM 사용', '녹음과 추정치를 비교하세요. 화성과 구간은 일치하는 악보로 지정합니다.'],
+  sl: ['Izmeri tempo spremljave', 'Uporabi {bpm} BPM', 'Oceno preverite ob posnetku. Za harmonijo in dele uporabite ustrezen notni zapis.'],
 };
 
 export function BackingTempo({ songId, onApply }: { songId: string; onApply: (bpm: number) => void }) {
