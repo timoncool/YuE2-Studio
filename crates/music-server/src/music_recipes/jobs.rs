@@ -15,6 +15,7 @@ pub(super) struct Payload {
     pub(super) body: Value,
     pub(super) session: serde_json::Map<String, Value>,
     pub(super) stream: bool,
+    pub(super) hissy_strength: f64,
 }
 
 impl Recipe {
@@ -241,6 +242,7 @@ impl Profile {
             false
         };
         let mut session = serde_json::Map::new();
+        let mut hissy_strength = 0.0;
         for field in &recipe.fields {
             if !recipe.field_enabled(field, &request.parameters) {
                 ensure!(!request.parameters.contains_key(&field.key),
@@ -262,6 +264,12 @@ impl Profile {
                 *value = json!(if old { "on" } else { "off" });
             }
             ensure!(field.accepts(value), "Invalid value for {}", field.key);
+            if field.key == "hissy_strength" {
+                hissy_strength = value.as_f64().context("Invalid Hissyfilter strength")?;
+                ensure!(!offline_adapter || hissy_strength == 0.0,
+                    "Hissyfilter is unavailable with offline Flash adapters.");
+                continue;
+            }
             if matches!(field.key.as_str(), "auto_duration" | "duration_mode") {
                 continue;
             }
@@ -350,7 +358,7 @@ impl Profile {
             .get("steps")
             .and_then(Value::as_u64)
             .and_then(|n| n.try_into().ok());
-        Ok(Payload { body, session, stream })
+        Ok(Payload { body, session, stream, hissy_strength })
     }
 }
 
@@ -670,7 +678,7 @@ async fn render(
             acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body, preview.as_ref(), stop).await
         } else {
             hotstep(&exe, &plan.model_dir, &profile.recipe,
-                payload.body, preview.as_ref(), stop).await
+                payload.body, payload.hissy_strength, preview.as_ref(), stop).await
         }
     };
     let (bytes, details, backend) = tokio::select! {
@@ -734,11 +742,46 @@ pub(super) fn validate_hotstep_props(recipe: &Recipe, body: &Value, props: &Valu
     Ok(())
 }
 
+pub(super) fn hissyfilter_status(status: u16) -> anyhow::Result<()> {
+    match status {
+        200..=299 => Ok(()),
+        501 => anyhow::bail!("Install the Hissyfilter model before filtering HOT-Step Flash songs."),
+        404 => anyhow::bail!("Update HOT-Step to a runtime with Hissyfilter support."),
+        _ => anyhow::bail!("Hissyfilter failed (HTTP {status})."),
+    }
+}
+
+pub(super) fn hissyfilter_wav(bytes: &[u8], filtered: bool) -> anyhow::Result<(u32, u16, u32)> {
+    let size = bytes.get(4..8).context("Missing WAV header")?;
+    ensure!(u64::from(u32::from_le_bytes(size.try_into()?)) + 8 == bytes.len() as u64,
+        "Invalid Hissyfilter WAV length");
+    let mut data = bytes;
+    let (spec, frames, samples) = {
+        let reader = hound::WavReader::new(&mut data).context("Invalid Hissyfilter WAV")?;
+        (reader.spec(), reader.duration(), reader.len())
+    };
+    ensure!(spec.sample_rate > 0 && frames > 0 && samples == frames * u32::from(spec.channels)
+        && u64::from(samples) * u64::from(spec.bits_per_sample.div_ceil(8)) <= data.len() as u64,
+        "Empty or truncated Hissyfilter WAV");
+    if filtered {
+        ensure!(spec.sample_format == hound::SampleFormat::Float && spec.bits_per_sample == 32,
+            "Expected float32 WAV from Hissyfilter");
+    }
+    Ok((spec.sample_rate, spec.channels, frames))
+}
+
+pub(super) fn check_filtered_wav(bytes: &[u8], original: (u32, u16, u32)) -> anyhow::Result<()> {
+    ensure!(hissyfilter_wav(bytes, true)? == original,
+        "Hissyfilter changed the sample rate, channel count or frame count.");
+    Ok(())
+}
+
 async fn hotstep(
     exe: &FsPath,
     models: &FsPath,
     recipe: &Recipe,
     body: Value,
+    hissy_strength: f64,
     preview: Option<&Preview>,
     stop: &AtomicBool,
 ) -> anyhow::Result<(Vec<u8>, Value, Option<&'static str>)> {
@@ -785,5 +828,19 @@ async fn hotstep(
         .send()
         .await?
         .error_for_status()?;
-    Ok((reply.bytes().await?.to_vec(), details, child.dit_backend()))
+    let mut wav = reply.bytes().await?;
+    if hissy_strength > 0.0 {
+        ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+        let original = hissyfilter_wav(&wav, false)?;
+        let response = http.post(format!("{url}/hissyfilter"))
+            .query(&[("strength", hissy_strength.to_string()), ("out_fmt", "f32".into())])
+            .header("Content-Type", "audio/wav")
+            .timeout(Duration::from_secs(3600))
+            .body(wav)
+            .send().await?;
+        hissyfilter_status(response.status().as_u16())?;
+        wav = response.bytes().await?;
+        check_filtered_wav(&wav, original)?;
+    }
+    Ok((wav.to_vec(), details, child.dit_backend()))
 }

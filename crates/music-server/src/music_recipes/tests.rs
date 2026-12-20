@@ -1065,6 +1065,124 @@ fn flash_lora_is_offline_and_never_passes_paths_to_the_server() {
 }
 
 #[test]
+fn hissyfilter_requires_a_matching_flash_control() {
+    let engine = hotstep_cover::ENGINE;
+    let sets = components::ModelSets::fixture(engine, table());
+    let mut p = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    p.recipe.needs.push("hissyfilter-v1".into());
+    assert!(p.recipe.validate(engine, &p.set).is_err());
+    p.recipe.fields.push(hissy_control());
+    p.recipe.validate(engine, &p.set).unwrap();
+    for other in [ACEMUSIC, audio_cpp_music::ENGINE, BRIDGE] {
+        assert!(p.recipe.validate(other, &p.set).is_err());
+    }
+    let mut wrong_route = p.recipe.clone();
+    wrong_route.route = "other".into();
+    wrong_route.adapter_runtime = None;
+    wrong_route.dit_adapter_format = None;
+    wrong_route.adapter_kinds.clear();
+    assert!(wrong_route.validate(engine, &p.set).is_err());
+    for (key, value) in [
+        ("type", json!("integer")), ("control", Value::Null), ("default", json!(0.1)),
+        ("min", json!(-1)), ("max", json!(2)), ("step", json!(0.1)),
+        ("wire", json!("other")), ("session", json!(true)),
+        ("default_when", json!({"key":"stream","equals":true,"value":1})),
+    ] {
+        let mut invalid = p.recipe.clone();
+        let field = invalid.fields.last_mut().unwrap();
+        let mut raw = json!(field);
+        raw[key] = value;
+        *field = serde_json::from_value(raw).unwrap();
+        assert!(invalid.validate(engine, &p.set).is_err(), "{key}");
+    }
+    let mut duplicate = p.recipe.clone();
+    duplicate.fields.push(hissy_control());
+    assert!(duplicate.validate(engine, &p.set).is_err());
+    p.recipe.needs.pop();
+    assert!(p.recipe.validate(engine, &p.set).is_err());
+    let alias = p.recipe.fields.last_mut().unwrap();
+    alias.key = "alias".into();
+    alias.wire = Some("hissy_strength".into());
+    assert!(p.recipe.validate(engine, &p.set).is_err());
+}
+
+fn hissy_control() -> Field {
+    serde_json::from_value(json!({
+        "key":"hissy_strength","type":"number","control":"slider","label":{"en":"Hissyfilter"},
+        "default":0,"min":0,"max":1.5,"step":0.05
+    })).unwrap()
+}
+
+#[test]
+fn hissyfilter_is_saved_and_replayed_outside_synth() {
+    let mut p = mode_profile(hotstep_cover::ENGINE);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut legacy = song();
+    let plain = p.payload(&mut legacy, &plan).unwrap();
+    assert_eq!(plain.hissy_strength, 0.0);
+    assert!(!legacy.parameters.contains_key("hissy_strength"));
+    legacy.parameters.insert("hissy_strength".into(), json!(1));
+    assert!(p.payload(&mut legacy, &plan).is_err());
+
+    p.recipe.needs.push("hissyfilter-v1".into());
+    p.recipe.fields.push(hissy_control());
+    p.recipe.validate(p.engine, &p.set).unwrap();
+    assert_eq!(p.payload(&mut song(), &plan).unwrap().hissy_strength, 0.0);
+    for strength in [0.0, 0.55, 1.5] {
+        let mut request = song();
+        request.parameters.insert("hissy_strength".into(), json!(strength));
+        let payload = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(payload.hissy_strength, strength);
+        assert_eq!(payload.body, plain.body);
+        assert_eq!(payload.stream, plain.stream);
+        assert!(!payload.session.contains_key("hissy_strength"));
+        let saved = jobs::stored_request(&request, None);
+        assert_eq!(saved["parameters"]["hissy_strength"], strength);
+        let mut replay = serde_json::from_value(saved.clone()).unwrap();
+        let repeated = p.replay_payload(&mut replay, &plan, &saved, None).unwrap();
+        assert_eq!(repeated.hissy_strength, strength);
+        assert_eq!(repeated.body, plain.body);
+    }
+    for value in [json!(-0.01), json!(1.51), json!("1")] {
+        let mut request = song();
+        request.parameters.insert("hissy_strength".into(), value);
+        assert!(p.payload(&mut request, &plan).is_err());
+    }
+}
+
+#[test]
+fn hissyfilter_checks_http_status_and_complete_wav_frames() {
+    jobs::hissyfilter_status(200).unwrap();
+    for (status, hint) in [(501, "Install"), (404, "Update HOT-Step"), (500, "500"), (302, "302")] {
+        assert!(jobs::hissyfilter_status(status).unwrap_err().to_string().contains(hint));
+    }
+    let wav = |sample_rate: u32, channels: u16, frames: usize| {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut cursor, hound::WavSpec {
+            channels, sample_rate, bits_per_sample: 32, sample_format: hound::SampleFormat::Float,
+        }).unwrap();
+        for _ in 0..frames * usize::from(channels) {
+            writer.write_sample(0.25_f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        cursor.into_inner()
+    };
+    let mut audio = wav(48000, 2, 16);
+    let original = jobs::hissyfilter_wav(&audio, false).unwrap();
+    assert_eq!(original, (48000, 2, 16));
+    jobs::check_filtered_wav(&audio, original).unwrap();
+    for bad in [wav(44100, 2, 16), wav(48000, 1, 16), wav(48000, 2, 15), b"invalid".to_vec()] {
+        assert!(jobs::check_filtered_wav(&bad, original).is_err());
+    }
+    audio.pop();
+    assert!(jobs::check_filtered_wav(&audio, original).is_err());
+    let size = (audio.len() as u32 - 8).to_le_bytes();
+    audio[4..8].copy_from_slice(&size);
+    assert!(jobs::check_filtered_wav(&audio, original).is_err());
+}
+
+#[test]
 fn future_model_can_add_assets_and_controls_but_cannot_accept_arbitrary_options() {
     let mut data = table();
     let engine = hotstep_cover::ENGINE;

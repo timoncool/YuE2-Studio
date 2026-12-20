@@ -232,7 +232,7 @@ impl Recipe {
 
     fn validate(&self, engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
         for feature in &self.needs {
-            ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets" | "recipe-v1"),
+            ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets" | "recipe-v1" | "hissyfilter-v1"),
                 "Unsupported recipe capability: {feature}");
         }
         ensure!(self.compact_tile.is_none_or(|n| matches!(n, 64 | 80 | 96))
@@ -259,6 +259,18 @@ impl Recipe {
             "Invalid file roles"
         );
         let hot_flash = engine == hotstep_cover::ENGINE && self.route == "flash";
+        let hissyfilter = self.needs.iter().any(|feature| feature == "hissyfilter-v1");
+        let strength = self.fields.iter().find(|field| field.key == "hissy_strength");
+        ensure!(hissyfilter == strength.is_some() && !set.roles.contains_key("hissy_strength")
+            && !self.fields.iter().any(|field| field.wire.as_deref() == Some("hissy_strength")),
+            "hissy_strength is reserved for hissyfilter-v1");
+        if let Some(field) = strength {
+            ensure!(hot_flash && field.kind == "number" && field.control.as_deref() == Some("slider")
+                && field.default.as_f64() == Some(0.0) && field.min == Some(0.0)
+                && field.max == Some(1.5) && field.step == Some(0.05)
+                && field.wire.is_none() && !field.session && field.default_when.is_none(),
+                "Invalid HOT-Step Flash hissy_strength control");
+        }
         if self.hot_flash_score_v1 {
             ensure!(hot_flash && self.family == "ace_music" && self.engine_key.is_none()
                 && ["lm", "dit", "decoder"].iter().all(|role| set.roles.contains_key(*role)),
