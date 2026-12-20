@@ -1,4 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiUrl } from '../services/apiBase';
+import { referenceRange } from '../i18n/referenceRange';
+import { RefTrim } from './kit/RefTrim';
 import { useI18n } from '../context/I18nContext';
 import { studioAdditions } from '../i18n/studioAdditions';
 import { SecondaryButton } from './kit/Buttons';
@@ -32,8 +35,11 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
   const { songs, loaded, error } = useFinishedSongs();
   const { language, t } = useI18n();
   const text = studioAdditions[language];
+  const rangeText = referenceRange[language];
+  const [editing, setEditing] = useState(false);
   const [chosenId, setChosenId] = useState<string>();
   const choose = (profile?: Profile) => {
+    setEditing(false);
     setChosenId(profile?.id);
     onChange(profile ? {
       song_id: profile.song_id, start_seconds: profile.start_seconds, length_seconds: profile.length_seconds,
@@ -49,6 +55,9 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
   const matches = profiles.filter(p => p.song_id === value?.song_id && p.start_seconds === value.start_seconds && p.length_seconds === value.length_seconds);
   const selected = matches.find(p => p.id === chosenId) ?? matches[0];
   const source = sources.find(song => song.id === songId);
+  useEffect(() => {
+    if (!source) setEditing(false);
+  }, [source]);
   const sectionValid = start.trim() !== '' && length.trim() !== '' && Number.isInteger(Number(start)) && Number.isInteger(Number(length))
     && Number(start) >= 0 && Number(start) <= 360 && Number(length) >= 5 && Number(length) <= 30
     && (!source?.durationSeconds || Number(start) + Number(length) <= source.durationSeconds);
@@ -62,9 +71,10 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
     const profile = { id: globalThis.crypto?.randomUUID?.() ?? String(Date.now()), name: name.trim(), song_id: source.id, start_seconds: Number(start), length_seconds: Number(length) };
     if (save([...profiles, profile])) { choose(profile); setName(''); }
   };
-  return <details className="mb-2 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs dark:border-white/10" open={value ? true : undefined}>
+  return <details className="mb-2 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs dark:border-white/10" open={value ? true : undefined}
+    onToggle={event => { if (!event.currentTarget.open) setEditing(false); }}>
     <summary className="cursor-pointer font-semibold">{text.artist}{selected ? ' · ' + selected.name : ''}</summary>
-    <div className="mt-2 space-y-2">
+    <div className="mt-2 max-h-[32vh] space-y-2 overflow-y-auto custom-scrollbar">
       <p className="text-zinc-500">{text.artistHint}</p>
       {profiles.length > 0 && <Select<string> label={text.saved} inputClassName={controlClassName} value={selected?.id ?? ''}
         onChange={id => choose(profiles.find(profile => profile.id === id))}
@@ -87,11 +97,26 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
           <input className={controlClassName} maxLength={100} value={name} onChange={e => setName(e.target.value)} />
         </label>
         <Combobox label={text.referenceSource} placeholder={text.referenceSource} inputClassName={controlClassName} value={songId}
-          options={sources.map(song => ({ value: song.id, label: song.title, cover: song.coverUrl || null }))} onChange={setSongId} />
-        <div className="grid grid-cols-2 gap-2">
+          options={sources.map(song => ({ value: song.id, label: song.title, cover: song.coverUrl || null }))}
+          onChange={id => { if (id !== songId) setEditing(false); setSongId(id); }} />
+        <div className="grid grid-cols-2 gap-2" onChange={() => setEditing(false)}>
           <label>{text.start}<input type="number" className={controlClassName} min={0} max={360} step={1} value={start} onChange={e => setStart(e.target.value)} /></label>
           <label>{text.length}<input type="number" className={controlClassName} min={5} max={30} step={1} value={length} onChange={e => setLength(e.target.value)} /></label>
         </div>
+        {source && <div className="min-w-0 space-y-1.5">
+          <SecondaryButton aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            {editing ? t('close') : rangeText.choose}
+          </SecondaryButton>
+          <p className="text-zinc-600 dark:text-zinc-400">{rangeText.hint}</p>
+          {editing && <RefTrim url={apiUrl('/v1/library/media/' + encodeURIComponent(source.id))}
+            wholeSeconds maxStart={360} maxEnd={source.durationSeconds || undefined} min={5} limit={30} busy={false}
+            initial={sectionValid ? [Number(start), Number(start) + Number(length)] : null}
+            onApply={(from, to) => {
+              setStart(String(from));
+              setLength(String(to - from));
+              setEditing(false);
+            }} />}
+        </div>}
         <SecondaryButton disabled={!name.trim() || !source || !sectionValid} onClick={add}>{t('save')}</SecondaryButton>
       </> : <p className="text-zinc-500">{text.referenceSource}</p>}
       {issue && <p role="alert" className="text-red-400">{issue}</p>}

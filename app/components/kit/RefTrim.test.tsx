@@ -45,14 +45,15 @@ function mockAudio(duration: number) {
   return { players, gains, buffers, resume };
 }
 
-async function mountTrim(initial: [number, number], duration = 8, min = 0.5, limit = 8) {
+async function mountTrim(initial: [number, number], duration = 8, min = 0.5, limit = 8, wholeSeconds = false) {
   const host = document.createElement('div');
   const root = createRoot(host);
   const onApply = vi.fn();
   const { players } = mockAudio(duration);
   vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1])));
   const render = (url: string, busy = false, bounds = initial) => act(async () => root.render(
-    <RefTrim url={url} initial={bounds} busy={busy} min={min} limit={limit} onApply={onApply} />
+    <RefTrim url={url} initial={bounds} busy={busy} min={min} limit={limit} onApply={onApply}
+      wholeSeconds={wholeSeconds} maxStart={wholeSeconds ? 360 : undefined} />
   ));
   await render('/a');
   const wave = host.querySelector('svg[viewBox="0 0 480 40"]') as SVGSVGElement;
@@ -71,6 +72,58 @@ async function mountTrim(initial: [number, number], duration = 8, min = 0.5, lim
   });
   return { render, wave, bounds, pointer, sliders, values, apply, onApply, players, listen, unmount: () => act(() => root.unmount()) };
 }
+
+it('previews and applies the same whole seconds after reverse drag and keyboard input', async () => {
+  const trim = await mountTrim([0, 5], 400.2, 5, 30, true);
+  try {
+    trim.pointer('pointerdown', 461);
+    trim.pointer('pointerup', 491);
+    expect(trim.values()).toEqual([361, 391]);
+    trim.listen();
+    expect(trim.players).toHaveLength(0);
+    expect(trim.apply().disabled).toBe(true);
+    trim.pointer('pointerdown', 490);
+    trim.pointer('pointerup', 459);
+    expect(trim.values()).toEqual([359, 390]);
+    expect(trim.apply().disabled).toBe(true);
+    const [start] = trim.sliders();
+    expect(start.step).toBe('1');
+    expect(start.max).toBe('400');
+    expect(start.disabled).toBe(false);
+    expect(start.tabIndex).toBe(0);
+    act(() => {
+      const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      expect(start.dispatchEvent(arrow)).toBe(true);
+      // Simulate the browser's default range action without updating React's value tracker.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(start, String(start.valueAsNumber + Number(start.step)));
+      start.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(trim.values()).toEqual([360, 390]);
+    trim.listen();
+    expect(trim.players[0].start).toHaveBeenCalledExactlyOnceWith(0, 360, 30);
+    act(() => trim.apply().click());
+    expect(trim.onApply).toHaveBeenCalledExactlyOnceWith(360, 390);
+    expect(trim.players[0].stop).toHaveBeenCalledOnce();
+  } finally { trim.unmount(); }
+});
+
+it('uses only complete seconds on short recordings and never applies a partial fifth second', async () => {
+  const trim = await mountTrim([0, 10], 5.9, 5, 30, true);
+  try {
+    expect(trim.values()).toEqual([0, 5]);
+    trim.listen();
+    expect(trim.players[0].start).toHaveBeenCalledExactlyOnceWith(0, 0, 5);
+    act(() => trim.apply().click());
+    expect(trim.onApply).toHaveBeenCalledExactlyOnceWith(0, 5);
+    const short = mockAudio(4.99);
+    await trim.render('/short');
+    expect(trim.values()).toEqual([0, 4]);
+    expect(trim.apply().disabled).toBe(true);
+    trim.listen();
+    expect(short.players).toHaveLength(0);
+  } finally { trim.unmount(); }
+});
 
 it('shows a live selection, captures outside the wave and applies only a valid reverse drag', async () => {
   const trim = await mountTrim([1, 3], 8, 1, 4);
