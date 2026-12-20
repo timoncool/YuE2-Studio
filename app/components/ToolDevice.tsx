@@ -68,12 +68,14 @@ export const ToolDevice: React.FC<{
   const sharedView = useSyncExternalStore(subscribeToDeviceViews, readView);
   const { state, error, readBackError, saving } = tracked ? sharedView ?? initialView : localView;
   const latest = useRef(0);
+  const localSaving = useRef(false);
 
   const updateView = useCallback((update: Partial<DeviceView>) => {
     if (tracked) {
       deviceViews.set(tool, { ...initialView, ...readView(), ...update });
       deviceListeners.forEach(notify => notify());
     } else {
+      if (update.saving !== undefined) localSaving.current = update.saving;
       setLocalView(current => ({ ...current, ...update }));
     }
   }, [readView, tool, tracked]);
@@ -94,9 +96,10 @@ export const ToolDevice: React.FC<{
   }, [readView, tool, tracked, updateView]);
 
   useEffect(() => {
+    if (!tracked) updateView(initialView);
     void load();
     return () => { latest.current += 1; };
-  }, [load]);
+  }, [load, tracked, updateView]);
 
   const readBackDevice = async () => {
     const request = ++latest.current;
@@ -116,12 +119,10 @@ export const ToolDevice: React.FC<{
   };
 
   const choose = async (device: Device) => {
-    if (readView()?.saving) return;
+    if (disabled || saving || !state || (tracked ? readView()?.saving : localSaving.current)) return;
     const request = ++latest.current;
-    if (onSavePhase) {
-      updateView({ saving: true });
-      onSavePhase('start');
-    }
+    updateView({ saving: true });
+    onSavePhase?.('start');
     try {
       const next = await readDevice(`/v1/tools/devices/${tool}`, tool, tracked, {
         method: 'PUT',
