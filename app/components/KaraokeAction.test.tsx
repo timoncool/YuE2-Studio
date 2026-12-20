@@ -133,6 +133,61 @@ describe('the karaoke action by the state of the recogniser', () => {
 });
 
 describe('the karaoke action for the song', () => {
+  it.each([
+    { choice: null, code: 'zh' },
+    { choice: 'Japanese', code: 'ja' },
+    { choice: 'Detect automatically', code: '' },
+  ])('recognises with the saved vocal language or the explicit choice: $choice', async ({ choice, code }) => {
+    const track = { ...song, lyrics: '  ', generationParams: { vocal_language: ' ZH ' } };
+    let finish!: (response: Response) => void;
+    answers['POST /v1/lyrics/recognise'] = () => new Promise(resolve => { finish = resolve; });
+    answers['PUT /v1/library/songs/s1/lyrics'] = () => Response.json({});
+    await show(track);
+    const field = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="Language"]')!;
+    expect(field.value).toBe('Chinese');
+    if (choice) {
+      await act(async () => field.click());
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === choice);
+      await act(async () => option!.click());
+      expect(field.value).toBe(choice);
+      await show({ ...track, id: 's2', generationParams: { vocal_language: 'ko' } });
+      expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe('Korean');
+      await show(track);
+      expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe(choice);
+    }
+    expect(sent('/v1/lyrics/recognise')).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLInputElement>('[role="combobox"]')!.focus());
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    await act(async () => host.querySelector('button')!.focus());
+    await press('Recognise the words');
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.disabled).toBe(true);
+    expect(sent('/v1/lyrics/recognise').map(call => call.body)).toEqual([
+      code ? { song_id: 's1', language: code } : { song_id: 's1' },
+    ]);
+    await act(async () => finish(Response.json({ text: '海', source: 'vocals' })));
+    expect(sent('/v1/library/songs/s1/lyrics', 'PUT')[0].body).toEqual({ lyrics: '海', expected_lyrics: '  ' });
+    expect(host.querySelector('[role="combobox"]')).toBeNull();
+  });
+
+  it.each(['zh-CN', 'xx', 42, null, { code: 'ja' }])('uses automatic detection for invalid vocal_language %j', async hint => {
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: '', source: 'mix' });
+    await show({ ...song, lyrics: '', generationParams: { vocal_language: hint } });
+    expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe('Detect automatically');
+    await press('Recognise the words');
+    expect(sent('/v1/lyrics/recognise')[0].body).toEqual({ song_id: 's1' });
+    expect(host.querySelector('[role="combobox"]')).toBeNull();
+  });
+
+  it('leaves existing lyrics alone even with a vocal language hint', async () => {
+    answers['POST /v1/library/songs/s1/karaoke'] = () => Response.json({ lrc: '[00:01.00]La' });
+    await show({ ...song, generationParams: { vocal_language: 'zh' } });
+    expect(host.querySelector('[role="combobox"]')).toBeNull();
+    await press('Make karaoke');
+    expect(sent('/v1/lyrics/recognise')).toHaveLength(0);
+    expect(sent('/v1/library/songs/s1/lyrics', 'PUT')).toHaveLength(0);
+  });
+
   it('shows nothing for a song with no audio', async () => {
     await show({ ...song, audioUrl: undefined });
     expect(host.textContent).toBe('');
