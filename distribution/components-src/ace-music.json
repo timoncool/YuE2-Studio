@@ -1697,6 +1697,69 @@
               "default": true
             },
             {
+              "key": "stream_chunk_policy",
+              "label": {
+                "en": "Stream window",
+                "ru": "Окно стриминга",
+                "zh": "流式窗口",
+                "ja": "ストリームの窓幅",
+                "ko": "스트리밍 창",
+                "pt": "Janela de transmissão",
+                "hu": "Streamablak",
+                "de": "Streaming-Fenster"
+              },
+              "hint": {
+                "en": "fixed keeps the window constant; grow starts small for earlier playback.",
+                "ru": "fixed сохраняет размер окна, grow начинает с малого окна для раннего старта.",
+                "zh": "fixed 保持窗口大小，grow 从小窗口开始以便更早播放。",
+                "ja": "fixed は一定の幅、grow は小さく始めて再生開始を早めます。",
+                "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
+                "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
+                "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+              },
+              "type": "select",
+              "default": "fixed",
+              "options": [
+                "fixed",
+                "grow"
+              ],
+              "when": {
+                "stream": true
+              }
+            },
+            {
+              "key": "stream_frames_per_event",
+              "label": {
+                "en": "Frames per stream event",
+                "ru": "Кадров на событие потока",
+                "zh": "每次流式事件的帧数",
+                "ja": "配信イベントあたりのフレーム数",
+                "ko": "스트리밍 이벤트당 프레임",
+                "pt": "Quadros por evento de transmissão",
+                "hu": "Képkockák száma eseményenként",
+                "de": "Frames pro Streaming-Ereignis"
+              },
+              "hint": {
+                "en": "Each frame is 40 ms of audio.",
+                "ru": "Один кадр — 40 мс звука.",
+                "zh": "每帧为 40 毫秒音频。",
+                "ja": "1 フレームは音声 40 ミリ秒分です。",
+                "ko": "한 프레임은 오디오 40ms입니다.",
+                "pt": "Cada quadro corresponde a 40 ms de áudio.",
+                "hu": "Egy képkocka 40 ms hangot jelent.",
+                "de": "Ein Frame entspricht 40 ms Audio."
+              },
+              "type": "integer",
+              "default": 768,
+              "min": 32,
+              "max": 768,
+              "step": 1,
+              "when": {
+                "stream": true
+              }
+            },
+            {
               "key": "depth",
               "label": {
                 "en": "Loop depth",
@@ -1815,6 +1878,94 @@
                 "ab3",
                 "euler"
               ]
+            },
+            {
+              "key": "perf_mode",
+              "label": {
+                "en": "Performance mode",
+                "ru": "Режим производительности",
+                "zh": "性能模式",
+                "ja": "パフォーマンスモード",
+                "ko": "성능 모드",
+                "pt": "Modo de desempenho",
+                "hu": "Teljesítményüzemmód",
+                "de": "Leistungsmodus"
+              },
+              "hint": {
+                "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
+                "ru": "cuda_perf работает и без CUDA. Упаковывает проекции и совмещает вычисления только без стриминга и без выгрузки LM.",
+                "zh": "cuda_perf 不限于 CUDA。仅在离线且关闭 stage_release 时打包投影并重叠计算。",
+                "ja": "cuda_perf は CUDA 以外でも利用可能。オフラインで stage_release が無効のときのみ射影をパックし、計算を並行化します。",
+                "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
+                "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
+                "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+              },
+              "type": "select",
+              "default": "off",
+              "options": [
+                "off",
+                "cuda_perf"
+              ],
+              "session": true,
+              "omit_session_value": "off"
+            },
+            {
+              "key": "stage_release",
+              "label": {
+                "en": "Unload LM before rendering",
+                "ru": "Выгрузить LM перед рендером",
+                "zh": "渲染前卸载语言模型",
+                "ja": "レンダリング前に LM を解放",
+                "ko": "렌더링 전 LM 해제",
+                "pt": "Descarregar LM antes da renderização",
+                "hu": "LM kiürítése renderelés előtt",
+                "de": "LM vor dem Rendern entladen"
+              },
+              "hint": {
+                "en": "Frees model memory and prevents stage overlap.",
+                "ru": "Освобождает память модели и отключает перекрытие этапов.",
+                "zh": "释放模型内存，禁止阶段重叠。",
+                "ja": "モデルのメモリを解放し、ステージの並行実行を止めます。",
+                "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
+                "pt": "Libera a memória do modelo e evita sobrepor etapas.",
+                "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+              },
+              "type": "boolean",
+              "default": false,
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": false
+            },
+            {
+              "key": "packed_projections",
+              "label": {
+                "en": "Force packed projections",
+                "ru": "Принудительно упаковать проекции",
+                "zh": "强制打包投影",
+                "ja": "射影のパックを強制",
+                "ko": "투영 패킹 강제",
+                "pt": "Forçar projeções agrupadas",
+                "hu": "Vetítések csomagolásának kényszerítése",
+                "de": "Gepackte Projektionen erzwingen"
+              },
+              "hint": {
+                "en": "May use more memory. perf_mode takes priority.",
+                "ru": "Может потребоваться больше памяти. У perf_mode приоритет.",
+                "zh": "可能占用更多内存。perf_mode 优先。",
+                "ja": "メモリ使用量が増える場合があります。perf_mode が優先されます。",
+                "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
+                "pt": "Pode usar mais memória. perf_mode tem prioridade.",
+                "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+              },
+              "type": "boolean",
+              "default": false,
+              "session": true,
+              "omit_session_value": false
             },
             {
               "key": "mem_saver",
@@ -2011,6 +2162,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
@@ -2032,6 +2188,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
                 "steps": 15,
@@ -2053,12 +2214,69 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64
+              }
+            },
+            {
+              "label": {
+                "en": "Early playback · growing window",
+                "ru": "Ранний старт · растущее окно",
+                "zh": "提前播放 · 递增窗口",
+                "ja": "早期再生 · 拡大ウィンドウ",
+                "ko": "빠른 재생 · 확장 창",
+                "pt": "Início antecipado · janela crescente",
+                "hu": "Korai lejátszás · növekvő ablak",
+                "de": "Früher Start · wachsendes Fenster"
+              },
+              "parameters": {
+                "stream": true,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": false,
+                "decoder_tile_frames": 128,
+                "stream_chunk_policy": "grow",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false
+              }
+            },
+            {
+              "label": {
+                "en": "Offline · save memory",
+                "ru": "Без стриминга · экономия памяти",
+                "zh": "离线 · 节省内存",
+                "ja": "オフライン · メモリ節約",
+                "ko": "오프라인 · 메모리 절약",
+                "pt": "Offline · poupar memória",
+                "hu": "Offline · memóriatakarékos",
+                "de": "Offline · Speicher sparen"
+              },
+              "parameters": {
+                "stream": false,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": true,
+                "decoder_tile_frames": 64,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": true,
+                "packed_projections": false
               }
             }
           ],
@@ -2225,6 +2443,69 @@
               "default": true
             },
             {
+              "key": "stream_chunk_policy",
+              "label": {
+                "en": "Stream window",
+                "ru": "Окно стриминга",
+                "zh": "流式窗口",
+                "ja": "ストリームの窓幅",
+                "ko": "스트리밍 창",
+                "pt": "Janela de transmissão",
+                "hu": "Streamablak",
+                "de": "Streaming-Fenster"
+              },
+              "hint": {
+                "en": "fixed keeps the window constant; grow starts small for earlier playback.",
+                "ru": "fixed сохраняет размер окна, grow начинает с малого окна для раннего старта.",
+                "zh": "fixed 保持窗口大小，grow 从小窗口开始以便更早播放。",
+                "ja": "fixed は一定の幅、grow は小さく始めて再生開始を早めます。",
+                "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
+                "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
+                "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+              },
+              "type": "select",
+              "default": "fixed",
+              "options": [
+                "fixed",
+                "grow"
+              ],
+              "when": {
+                "stream": true
+              }
+            },
+            {
+              "key": "stream_frames_per_event",
+              "label": {
+                "en": "Frames per stream event",
+                "ru": "Кадров на событие потока",
+                "zh": "每次流式事件的帧数",
+                "ja": "配信イベントあたりのフレーム数",
+                "ko": "스트리밍 이벤트당 프레임",
+                "pt": "Quadros por evento de transmissão",
+                "hu": "Képkockák száma eseményenként",
+                "de": "Frames pro Streaming-Ereignis"
+              },
+              "hint": {
+                "en": "Each frame is 40 ms of audio.",
+                "ru": "Один кадр — 40 мс звука.",
+                "zh": "每帧为 40 毫秒音频。",
+                "ja": "1 フレームは音声 40 ミリ秒分です。",
+                "ko": "한 프레임은 오디오 40ms입니다.",
+                "pt": "Cada quadro corresponde a 40 ms de áudio.",
+                "hu": "Egy képkocka 40 ms hangot jelent.",
+                "de": "Ein Frame entspricht 40 ms Audio."
+              },
+              "type": "integer",
+              "default": 768,
+              "min": 32,
+              "max": 768,
+              "step": 1,
+              "when": {
+                "stream": true
+              }
+            },
+            {
               "key": "depth",
               "label": {
                 "en": "Loop depth",
@@ -2343,6 +2624,94 @@
                 "ab3",
                 "euler"
               ]
+            },
+            {
+              "key": "perf_mode",
+              "label": {
+                "en": "Performance mode",
+                "ru": "Режим производительности",
+                "zh": "性能模式",
+                "ja": "パフォーマンスモード",
+                "ko": "성능 모드",
+                "pt": "Modo de desempenho",
+                "hu": "Teljesítményüzemmód",
+                "de": "Leistungsmodus"
+              },
+              "hint": {
+                "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
+                "ru": "cuda_perf работает и без CUDA. Упаковывает проекции и совмещает вычисления только без стриминга и без выгрузки LM.",
+                "zh": "cuda_perf 不限于 CUDA。仅在离线且关闭 stage_release 时打包投影并重叠计算。",
+                "ja": "cuda_perf は CUDA 以外でも利用可能。オフラインで stage_release が無効のときのみ射影をパックし、計算を並行化します。",
+                "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
+                "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
+                "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+              },
+              "type": "select",
+              "default": "off",
+              "options": [
+                "off",
+                "cuda_perf"
+              ],
+              "session": true,
+              "omit_session_value": "off"
+            },
+            {
+              "key": "stage_release",
+              "label": {
+                "en": "Unload LM before rendering",
+                "ru": "Выгрузить LM перед рендером",
+                "zh": "渲染前卸载语言模型",
+                "ja": "レンダリング前に LM を解放",
+                "ko": "렌더링 전 LM 해제",
+                "pt": "Descarregar LM antes da renderização",
+                "hu": "LM kiürítése renderelés előtt",
+                "de": "LM vor dem Rendern entladen"
+              },
+              "hint": {
+                "en": "Frees model memory and prevents stage overlap.",
+                "ru": "Освобождает память модели и отключает перекрытие этапов.",
+                "zh": "释放模型内存，禁止阶段重叠。",
+                "ja": "モデルのメモリを解放し、ステージの並行実行を止めます。",
+                "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
+                "pt": "Libera a memória do modelo e evita sobrepor etapas.",
+                "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+              },
+              "type": "boolean",
+              "default": false,
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": false
+            },
+            {
+              "key": "packed_projections",
+              "label": {
+                "en": "Force packed projections",
+                "ru": "Принудительно упаковать проекции",
+                "zh": "强制打包投影",
+                "ja": "射影のパックを強制",
+                "ko": "투영 패킹 강제",
+                "pt": "Forçar projeções agrupadas",
+                "hu": "Vetítések csomagolásának kényszerítése",
+                "de": "Gepackte Projektionen erzwingen"
+              },
+              "hint": {
+                "en": "May use more memory. perf_mode takes priority.",
+                "ru": "Может потребоваться больше памяти. У perf_mode приоритет.",
+                "zh": "可能占用更多内存。perf_mode 优先。",
+                "ja": "メモリ使用量が増える場合があります。perf_mode が優先されます。",
+                "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
+                "pt": "Pode usar mais memória. perf_mode tem prioridade.",
+                "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+              },
+              "type": "boolean",
+              "default": false,
+              "session": true,
+              "omit_session_value": false
             },
             {
               "key": "mem_saver",
@@ -2539,6 +2908,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
@@ -2560,6 +2934,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
                 "steps": 15,
@@ -2581,12 +2960,69 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64
+              }
+            },
+            {
+              "label": {
+                "en": "Early playback · growing window",
+                "ru": "Ранний старт · растущее окно",
+                "zh": "提前播放 · 递增窗口",
+                "ja": "早期再生 · 拡大ウィンドウ",
+                "ko": "빠른 재생 · 확장 창",
+                "pt": "Início antecipado · janela crescente",
+                "hu": "Korai lejátszás · növekvő ablak",
+                "de": "Früher Start · wachsendes Fenster"
+              },
+              "parameters": {
+                "stream": true,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": false,
+                "decoder_tile_frames": 128,
+                "stream_chunk_policy": "grow",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false
+              }
+            },
+            {
+              "label": {
+                "en": "Offline · save memory",
+                "ru": "Без стриминга · экономия памяти",
+                "zh": "离线 · 节省内存",
+                "ja": "オフライン · メモリ節約",
+                "ko": "오프라인 · 메모리 절약",
+                "pt": "Offline · poupar memória",
+                "hu": "Offline · memóriatakarékos",
+                "de": "Offline · Speicher sparen"
+              },
+              "parameters": {
+                "stream": false,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": true,
+                "decoder_tile_frames": 64,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": true,
+                "packed_projections": false
               }
             }
           ],
@@ -2753,6 +3189,69 @@
               "default": true
             },
             {
+              "key": "stream_chunk_policy",
+              "label": {
+                "en": "Stream window",
+                "ru": "Окно стриминга",
+                "zh": "流式窗口",
+                "ja": "ストリームの窓幅",
+                "ko": "스트리밍 창",
+                "pt": "Janela de transmissão",
+                "hu": "Streamablak",
+                "de": "Streaming-Fenster"
+              },
+              "hint": {
+                "en": "fixed keeps the window constant; grow starts small for earlier playback.",
+                "ru": "fixed сохраняет размер окна, grow начинает с малого окна для раннего старта.",
+                "zh": "fixed 保持窗口大小，grow 从小窗口开始以便更早播放。",
+                "ja": "fixed は一定の幅、grow は小さく始めて再生開始を早めます。",
+                "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
+                "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
+                "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+              },
+              "type": "select",
+              "default": "fixed",
+              "options": [
+                "fixed",
+                "grow"
+              ],
+              "when": {
+                "stream": true
+              }
+            },
+            {
+              "key": "stream_frames_per_event",
+              "label": {
+                "en": "Frames per stream event",
+                "ru": "Кадров на событие потока",
+                "zh": "每次流式事件的帧数",
+                "ja": "配信イベントあたりのフレーム数",
+                "ko": "스트리밍 이벤트당 프레임",
+                "pt": "Quadros por evento de transmissão",
+                "hu": "Képkockák száma eseményenként",
+                "de": "Frames pro Streaming-Ereignis"
+              },
+              "hint": {
+                "en": "Each frame is 40 ms of audio.",
+                "ru": "Один кадр — 40 мс звука.",
+                "zh": "每帧为 40 毫秒音频。",
+                "ja": "1 フレームは音声 40 ミリ秒分です。",
+                "ko": "한 프레임은 오디오 40ms입니다.",
+                "pt": "Cada quadro corresponde a 40 ms de áudio.",
+                "hu": "Egy képkocka 40 ms hangot jelent.",
+                "de": "Ein Frame entspricht 40 ms Audio."
+              },
+              "type": "integer",
+              "default": 768,
+              "min": 32,
+              "max": 768,
+              "step": 1,
+              "when": {
+                "stream": true
+              }
+            },
+            {
               "key": "depth",
               "label": {
                 "en": "Loop depth",
@@ -2871,6 +3370,94 @@
                 "ab3",
                 "euler"
               ]
+            },
+            {
+              "key": "perf_mode",
+              "label": {
+                "en": "Performance mode",
+                "ru": "Режим производительности",
+                "zh": "性能模式",
+                "ja": "パフォーマンスモード",
+                "ko": "성능 모드",
+                "pt": "Modo de desempenho",
+                "hu": "Teljesítményüzemmód",
+                "de": "Leistungsmodus"
+              },
+              "hint": {
+                "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
+                "ru": "cuda_perf работает и без CUDA. Упаковывает проекции и совмещает вычисления только без стриминга и без выгрузки LM.",
+                "zh": "cuda_perf 不限于 CUDA。仅在离线且关闭 stage_release 时打包投影并重叠计算。",
+                "ja": "cuda_perf は CUDA 以外でも利用可能。オフラインで stage_release が無効のときのみ射影をパックし、計算を並行化します。",
+                "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
+                "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
+                "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+              },
+              "type": "select",
+              "default": "off",
+              "options": [
+                "off",
+                "cuda_perf"
+              ],
+              "session": true,
+              "omit_session_value": "off"
+            },
+            {
+              "key": "stage_release",
+              "label": {
+                "en": "Unload LM before rendering",
+                "ru": "Выгрузить LM перед рендером",
+                "zh": "渲染前卸载语言模型",
+                "ja": "レンダリング前に LM を解放",
+                "ko": "렌더링 전 LM 해제",
+                "pt": "Descarregar LM antes da renderização",
+                "hu": "LM kiürítése renderelés előtt",
+                "de": "LM vor dem Rendern entladen"
+              },
+              "hint": {
+                "en": "Frees model memory and prevents stage overlap.",
+                "ru": "Освобождает память модели и отключает перекрытие этапов.",
+                "zh": "释放模型内存，禁止阶段重叠。",
+                "ja": "モデルのメモリを解放し、ステージの並行実行を止めます。",
+                "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
+                "pt": "Libera a memória do modelo e evita sobrepor etapas.",
+                "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+              },
+              "type": "boolean",
+              "default": false,
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": false
+            },
+            {
+              "key": "packed_projections",
+              "label": {
+                "en": "Force packed projections",
+                "ru": "Принудительно упаковать проекции",
+                "zh": "强制打包投影",
+                "ja": "射影のパックを強制",
+                "ko": "투영 패킹 강제",
+                "pt": "Forçar projeções agrupadas",
+                "hu": "Vetítések csomagolásának kényszerítése",
+                "de": "Gepackte Projektionen erzwingen"
+              },
+              "hint": {
+                "en": "May use more memory. perf_mode takes priority.",
+                "ru": "Может потребоваться больше памяти. У perf_mode приоритет.",
+                "zh": "可能占用更多内存。perf_mode 优先。",
+                "ja": "メモリ使用量が増える場合があります。perf_mode が優先されます。",
+                "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
+                "pt": "Pode usar mais memória. perf_mode tem prioridade.",
+                "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+              },
+              "type": "boolean",
+              "default": false,
+              "session": true,
+              "omit_session_value": false
             },
             {
               "key": "mem_saver",
@@ -3067,6 +3654,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
@@ -3088,6 +3680,11 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 1,
                 "generate_score": false,
                 "steps": 15,
@@ -3109,12 +3706,69 @@
               },
               "parameters": {
                 "stream": true,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false,
                 "depth": 2,
                 "generate_score": true,
                 "steps": 15,
                 "sampler_mode": "ab3",
                 "mem_saver": true,
                 "decoder_tile_frames": 64
+              }
+            },
+            {
+              "label": {
+                "en": "Early playback · growing window",
+                "ru": "Ранний старт · растущее окно",
+                "zh": "提前播放 · 递增窗口",
+                "ja": "早期再生 · 拡大ウィンドウ",
+                "ko": "빠른 재생 · 확장 창",
+                "pt": "Início antecipado · janela crescente",
+                "hu": "Korai lejátszás · növekvő ablak",
+                "de": "Früher Start · wachsendes Fenster"
+              },
+              "parameters": {
+                "stream": true,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": false,
+                "decoder_tile_frames": 128,
+                "stream_chunk_policy": "grow",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": false,
+                "packed_projections": false
+              }
+            },
+            {
+              "label": {
+                "en": "Offline · save memory",
+                "ru": "Без стриминга · экономия памяти",
+                "zh": "离线 · 节省内存",
+                "ja": "オフライン · メモリ節約",
+                "ko": "오프라인 · 메모리 절약",
+                "pt": "Offline · poupar memória",
+                "hu": "Offline · memóriatakarékos",
+                "de": "Offline · Speicher sparen"
+              },
+              "parameters": {
+                "stream": false,
+                "depth": 2,
+                "generate_score": true,
+                "steps": 15,
+                "sampler_mode": "ab3",
+                "mem_saver": true,
+                "decoder_tile_frames": 64,
+                "stream_chunk_policy": "fixed",
+                "stream_frames_per_event": 768,
+                "perf_mode": "off",
+                "stage_release": true,
+                "packed_projections": false
               }
             }
           ],
