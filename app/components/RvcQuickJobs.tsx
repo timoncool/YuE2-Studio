@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { SecondaryButton } from './kit/Buttons';
@@ -24,7 +24,11 @@ const toast = (detail: { message: string; type: 'success' | 'error' | 'info'; ac
   window.dispatchEvent(new CustomEvent('yue:toast', { detail }));
 const showSong = (songId: string) => window.dispatchEvent(new CustomEvent('yue:show-song', { detail: { songId } }));
 
-export function RvcQuickJobs({ songs, displayedJobId }: { songs: { id: string; title: string }[]; displayedJobId?: string | null }) {
+export function RvcQuickJobs({ songs, displayedJobId, suspendedService = false }: {
+  songs: { id: string; title: string }[];
+  displayedJobId?: string | null;
+  suspendedService?: boolean;
+}) {
   const { language, t } = useI18n();
   const text = voiceReplaceStrings[language];
   const [jobs, setJobs] = useState<ListedJob[]>([]);
@@ -36,6 +40,12 @@ export function RvcQuickJobs({ songs, displayedJobId }: { songs: { id: string; t
   const requestedRestarts = useRef(new Set<string>());
   const context = useRef({ songs, displayedJobId, text, language });
   context.current = { songs, displayedJobId, text, language };
+
+  const serviceSession = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    serviceSession.current = suspendedService ? null : Symbol();
+    if (suspendedService) setPollError(undefined);
+  }, [suspendedService]);
 
   const report = useCallback((job: QuickJob, restart: () => void) => {
     if (reported.current.has(job.id)) return;
@@ -88,6 +98,7 @@ export function RvcQuickJobs({ songs, displayedJobId }: { songs: { id: string; t
     void restoreLastRvcVoice(controller.signal);
     const knownTakes = new Set<string>();
     const stop = poll(async () => {
+      const session = serviceSession.current;
       try {
         const fetched = await responseJson<ListedJob[]>(await fetch(URL, { signal: controller.signal }));
         if (controller.signal.aborted) return;
@@ -102,7 +113,9 @@ export function RvcQuickJobs({ songs, displayedJobId }: { songs: { id: string; t
         setJobs(fetched);
         setPollError(undefined);
       } catch (failure) {
-        if (!controller.signal.aborted) setPollError(failureOf('rvcJobs', failure));
+        if (!controller.signal.aborted && session && session === serviceSession.current) {
+          setPollError(failureOf('rvcJobs', failure));
+        }
       }
     }, 1800);
 
@@ -140,7 +153,7 @@ export function RvcQuickJobs({ songs, displayedJobId }: { songs: { id: string; t
 
   const visible = jobs.filter(job => job.id !== displayedJobId
     && (quickActive(job) || (job.status === 'interrupted' && !restarted.has(job.id))));
-  const error = actionError?.failure ?? pollError;
+  const error = actionError?.failure ?? (suspendedService ? undefined : pollError);
   if (!visible.length && !error) return null;
 
   return <aside className="max-h-[25vh] space-y-1.5 overflow-y-auto border-b border-[var(--color-border)] px-4 py-2 text-[13px] leading-[18px] text-[var(--color-text)]" aria-label={text.jobs}>

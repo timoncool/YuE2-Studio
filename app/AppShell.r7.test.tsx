@@ -86,6 +86,17 @@ const showResult = () => act(async () => {
 });
 
 describe('r7 app shell', () => {
+  it('shows the offline screen without a second alert from background vocal replacement jobs', async () => {
+    window.history.replaceState({}, '', '/create');
+    const request = studioRequests(url => {
+      if (url === '/setup/status' || url === '/v1/rvc/quick') throw new TypeError('Failed to fetch');
+    });
+    await renderStudio();
+    await vi.waitFor(() => expect(host.textContent).toContain(en.studioOfflineTitle));
+    expect(request).toHaveBeenCalledWith('/v1/rvc/quick', expect.anything());
+    expect(host.textContent).not.toContain('Could not read the jobs');
+  });
+
   it('likes and rates the displayed selection before playback and prioritizes the playing track over details', async () => {
     window.history.replaceState({}, '', '/library');
     const liked = { ...track, metadata: { liked: true, liked_at: '10' } };
@@ -191,8 +202,8 @@ describe('r7 app shell', () => {
     });
     await renderStudio();
     expect(host.querySelector(`main[aria-label="${title}"]`)).not.toBeNull();
-    const engines = `aside nav button[title="${enginePageStrings.en[0]}"][aria-label]`;
-    await act(async () => vi.waitFor(() => expect(host.querySelector(engines)).not.toBeNull()));
+    const engines = `aside nav button[title="${enginePageStrings.en[0]}"][aria-label^="${enginePageStrings.en[0]} · "]`;
+    await vi.waitFor(() => expect(host.querySelector(engines)).not.toBeNull());
     await click(engines);
 
     const update = `main[aria-label="${en.updateTitle}"]`;

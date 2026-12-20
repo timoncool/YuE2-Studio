@@ -2430,7 +2430,8 @@ function AppContent() {
       <HubBars items={hubItems} elapsed={hubElapsed} view={hubSection} closed={hubClosed} onClosed={closeHubNotice} />
       {hubPopup && <HubPopup item={hubPopup} onClose={() => closeHubNotice(hubPopup.id)} onOpen={openHubTarget} />}
       <ShellPrompts />
-      <RvcQuickJobs songs={librarySongs} displayedJobId={displayedRvcJobId} />
+      <RvcQuickJobs songs={librarySongs} displayedJobId={displayedRvcJobId}
+        suspendedService={nativeModels === 'unknown' || nativeModels === 'offline'} />
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar
           musicEngine={musicEngine}

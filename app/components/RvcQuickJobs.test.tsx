@@ -219,6 +219,55 @@ it('reports a saved take returned directly by quick replacement once and opens i
   }
 });
 
+it.each(['before', 'during'])('ignores late poll failures from requests started %s an outage', async timing => {
+  const job = { ...base, id: 'waiting', status: 'queued' };
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const failed = () => Response.json({ error: 'List failed' }, { status: 503 });
+  let reads = 0;
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== '/v1/rvc/quick') return Response.json(null);
+    if (init?.method === 'POST') return Response.json({ error: 'Start refused' }, { status: 409 });
+    reads++;
+    if (reads === 1) return Response.json([job]);
+    if (reads === 3) return pending;
+    return failed();
+  }));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const render = (suspended: boolean) => act(async () => root.render(<RvcQuickJobs songs={[]} suspendedService={suspended} />));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1800));
+  const alert = () => container.querySelector('[role="alert"]');
+  try {
+    await render(false);
+    await tick();
+    expect(alert()?.textContent).toContain('Could not read the jobs');
+    if (timing === 'before') await tick();
+    await render(true);
+    expect(alert()).toBeNull();
+    expect(container.textContent).toContain('Queued');
+    if (timing === 'during') await tick();
+    expect(reads).toBe(3);
+    await act(async () => { window.dispatchEvent(new CustomEvent(RVC_QUICK_EVENT, {
+      detail: { songId: 'original', voiceId: 'voice-a' },
+    })); });
+    expect(alert()?.textContent).toContain('Could not replace the voice');
+    await act(async () => alert()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    await render(false);
+    expect(alert()).toBeNull();
+    await act(async () => finish(failed()));
+    expect(alert()).toBeNull();
+    await tick();
+    expect(alert()?.textContent).toContain('Could not read the jobs');
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('clears polling errors on recovery but keeps failed starts and cancellations actionable', async () => {
   const job = { ...base, id: 'waiting', status: 'queued' };
   let listFails = true;
