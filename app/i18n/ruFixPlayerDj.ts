@@ -36,7 +36,7 @@ const en = {
 
 export type EqPresetLabelKey = Extract<keyof typeof en, `eqPreset_${string}`>;
 
-export const ruFixPlayerDj: Record<Language, typeof en> = {
+export const ruFixPlayerDj: Record<Language | 'sl', typeof en> = {
   en,
   de: {
     studioWindowTitle: 'Ultimate Music Studio – Lokale KI-Songs mit bearbeitbaren Partituren',
@@ -70,6 +70,39 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPresetUntitled: 'Unbenannte Voreinstellung',
     vizShaderFailed: 'Der Shader für die Visualisierung konnte nicht vorbereitet werden',
     vizProgramFailed: 'Das WebGL-Programm für die Visualisierung konnte nicht vorbereitet werden',
+  },
+  sl: {
+    studioWindowTitle: 'Ultimate Music Studio – lokalne pesmi UI z urejljivimi notnimi zapisi',
+    winampStartFailed: 'Winampa ni bilo mogoče zagnati',
+    eqPreset_flat: 'Nevtralno',
+    eqPreset_classical: 'Klasika',
+    eqPreset_club: 'Klub',
+    eqPreset_dance: 'Dance',
+    eqPreset_fullBass: 'Poln bas',
+    eqPreset_fullBassTreble: 'Poln bas in visoki toni',
+    eqPreset_fullTreble: 'Polni visoki toni',
+    eqPreset_laptopSpeakers: 'Zvočniki prenosnika / slušalke',
+    eqPreset_largeHall: 'Velika dvorana',
+    eqPreset_live: 'V živo',
+    eqPreset_party: 'Zabava',
+    eqPreset_pop: 'Pop',
+    eqPreset_reggae: 'Reggae',
+    eqPreset_rock: 'Rock',
+    eqPreset_ska: 'Ska',
+    eqPreset_soft: 'Mehko',
+    eqPreset_softRock: 'Mehki rock',
+    eqPreset_techno: 'Techno',
+    eqPreset_bassBooster: 'Okrepitev basov',
+    eqPreset_bassReducer: 'Zmanjšanje basov',
+    eqPreset_trebleBooster: 'Okrepitev visokih tonov',
+    eqPreset_vocalBooster: 'Poudarek vokala',
+    eqPreset_smallSpeakers: 'Majhni zvočniki',
+    eqPreset_spokenWord: 'Govor',
+    eqPreset_loudness: 'Loudness',
+    eqPreset_nightListening: 'Nočno poslušanje',
+    eqPresetUntitled: 'Neimenovana prednastavitev',
+    vizShaderFailed: 'Senčilnika za vizualizacijo ni bilo mogoče pripraviti',
+    vizProgramFailed: 'Programa WebGL za vizualizacijo ni bilo mogoče pripraviti',
   },
   ru: {
     studioWindowTitle: 'Ultimate Music Studio — локальная генерация песен ИИ с редактируемыми партитурами',
