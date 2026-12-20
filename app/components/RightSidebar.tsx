@@ -13,7 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import { openAudioEditor } from '../services/audioEditor';
 import { SongDropdownMenu } from './SongDropdownMenu';
-import { SongHeart } from './SongHeart';
+import { canRateSong, SongHeart } from './SongHeart';
 import { SoundAnalysis } from './SoundAnalysis';
 import { KaraokeAction } from './KaraokeAction';
 import { KaraokeFile } from './KaraokeFile';
@@ -494,16 +494,18 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     {/* Icon Actions Row */}
                     <div className="flex items-center justify-between px-2 py-2">
                         <div className="flex items-center gap-6">
-                            <SongHeart
-                                key={song.id}
-                                liked={Boolean(isLiked)}
-                                rating={song.rating}
-                                onLike={() => onToggleLike?.(song.id)}
-                                onUnlike={() => onUnlike(song.id)}
-                                onRate={rating => onRate(song.id, rating)}
-                                iconSize={22}
-                                className={`${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'} hover:text-black dark:hover:text-white transition-colors`}
-                            />
+                            {canRateSong(song) && (
+                                <SongHeart
+                                    key={song.id}
+                                    liked={Boolean(isLiked)}
+                                    rating={song.rating}
+                                    onLike={() => onToggleLike?.(song.id)}
+                                    onUnlike={() => onUnlike(song.id)}
+                                    onRate={rating => onRate(song.id, rating)}
+                                    iconSize={22}
+                                    className={`${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'} hover:text-black dark:hover:text-white transition-colors`}
+                                />
+                            )}
                         </div>
                         <div className="flex items-center gap-2">
                             <button

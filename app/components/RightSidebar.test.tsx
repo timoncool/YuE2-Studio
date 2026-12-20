@@ -19,10 +19,11 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 let host: HTMLDivElement;
 const writeText = vi.fn(async () => undefined);
+const rate = vi.fn();
 
 function renderSong(lyrics: string, details: Partial<Song> = {}) {
   const song: Song = { id: 'song', title: 'A vocal recording', lyrics, style: '', coverUrl: '', duration: '1:00', createdAt: new Date(), isPublic: false, tags: [], ...details };
-  act(() => root.render(<RightSidebar song={song} onUnlike={() => undefined} onRate={() => undefined} />));
+  act(() => root.render(<RightSidebar song={song} isLiked={song.liked} onUnlike={() => undefined} onRate={rate} />));
 }
 
 function mount(lyrics: string, details: Partial<Song> = {}) {
@@ -106,6 +107,32 @@ it('shows the requested and actual durations of an older MiDasheng recording', (
   const rows = params!.parentElement!.parentElement!.textContent;
   expect(rows).toContain('Requested duration limit5 sec');
   expect(rows).toContain('Audio duration1 sec');
+});
+
+it.each([
+  { isGenerating: true },
+  { stage: 'cancelled' },
+  { stage: 'failed' },
+  { id: 'upload_42' },
+  { id: '' },
+  { id: '  ' },
+  { failureCode: 'paid_audio_pending' },
+  { failureCode: 'paid_audio_in_memory' },
+])('removes the rating menu for %j and rates only the saved replacement', card => {
+  const heart = () => host.querySelector<HTMLButtonElement>('button[aria-label^="like"]');
+  mount('', { liked: true });
+  act(() => heart()!.click());
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+  renderSong('', { liked: true, ...card });
+  expect(heart()).toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+
+  renderSong('', { id: 'saved_42', liked: true, madeByJob: '42' });
+  expect(heart()?.getAttribute('aria-expanded')).toBe('false');
+  act(() => heart()!.click());
+  act(() => document.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!.click());
+  expect(rate).toHaveBeenCalledExactlyOnceWith('saved_42', expect.any(Number));
 });
 
 describe('song ID in details', () => {

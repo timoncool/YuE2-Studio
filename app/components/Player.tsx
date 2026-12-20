@@ -7,7 +7,7 @@ import { Play, Pause, SkipBack, SkipForward, Repeat, Shuffle, Download, MoreVert
 import { useResponsive } from '../context/ResponsiveContext';
 import { useI18n } from '../context/I18nContext';
 import { SongDropdownMenu } from './SongDropdownMenu';
-import { SongHeart } from './SongHeart';
+import { canRateSong, SongHeart } from './SongHeart';
 import { SongCover } from './AlbumCover';
 import { PlayerExtraButtons } from './player/PlayerExtraButtons';
 import { downloadSongAudio } from '../services/songDownload';
@@ -376,16 +376,18 @@ export const Player: React.FC<PlayerProps> = ({
                                 </p>
                                 {lyricsControl}
                             </div>
-                            <SongHeart
-                                key={currentSong.id}
-                                liked={isLiked}
-                                rating={rating}
-                                onLike={onToggleLike}
-                                onUnlike={onUnlike}
-                                onRate={onRate}
-                                iconSize={24}
-                                className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 dark:text-white/50'}`}
-                            />
+                            {canRateSong(currentSong) && (
+                                <SongHeart
+                                    key={currentSong.id}
+                                    liked={isLiked}
+                                    rating={rating}
+                                    onLike={onToggleLike}
+                                    onUnlike={onUnlike}
+                                    onRate={onRate}
+                                    iconSize={24}
+                                    className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 dark:text-white/50'}`}
+                                />
+                            )}
                         </div>
                     </div>
 
@@ -548,16 +550,18 @@ export const Player: React.FC<PlayerProps> = ({
 
                     {/* Mobile Controls - compact */}
                     <div className="flex items-center gap-1 shrink-0">
-                        <SongHeart
-                            key={currentSong.id}
-                            liked={isLiked}
-                            rating={rating}
-                            onLike={onToggleLike}
-                            onUnlike={onUnlike}
-                            onRate={onRate}
-                            iconSize={20}
-                            className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'}`}
-                        />
+                        {canRateSong(currentSong) && (
+                            <SongHeart
+                                key={currentSong.id}
+                                liked={isLiked}
+                                rating={rating}
+                                onLike={onToggleLike}
+                                onUnlike={onUnlike}
+                                onRate={onRate}
+                                iconSize={20}
+                                className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'}`}
+                            />
+                        )}
                         <button
                             onClick={onPrevious}
                             {...named(t('previous'))}
@@ -728,16 +732,18 @@ export const Player: React.FC<PlayerProps> = ({
 
                             {/* Extra Actions */}
                             <div className="flex items-center justify-center gap-4 text-zinc-400 dark:text-white/50">
-                                <SongHeart
-                                    key={currentSong.id}
-                                    liked={isLiked}
-                                    rating={rating}
-                                    onLike={onToggleLike}
-                                    onUnlike={onUnlike}
-                                    onRate={onRate}
-                                    iconSize={22}
-                                    className={`p-3 rounded-full hover:bg-zinc-200 dark:hover:bg-white/10 transition-colors ${isLiked ? 'text-pink-600 dark:text-pink-500' : ''}`}
-                                />
+                                {canRateSong(currentSong) && (
+                                    <SongHeart
+                                        key={currentSong.id}
+                                        liked={isLiked}
+                                        rating={rating}
+                                        onLike={onToggleLike}
+                                        onUnlike={onUnlike}
+                                        onRate={onRate}
+                                        iconSize={22}
+                                        className={`p-3 rounded-full hover:bg-zinc-200 dark:hover:bg-white/10 transition-colors ${isLiked ? 'text-pink-600 dark:text-pink-500' : ''}`}
+                                    />
+                                )}
                                 <button
                                     onClick={handleDownload}
                                     className="p-3 rounded-full hover:bg-zinc-200 dark:hover:bg-white/10 transition-colors"
@@ -807,16 +813,18 @@ export const Player: React.FC<PlayerProps> = ({
                             </p>
                         )}
                     </div>
-                    <SongHeart
-                        key={currentSong.id}
-                        liked={isLiked}
-                        rating={rating}
-                        onLike={onToggleLike}
-                        onUnlike={onUnlike}
-                        onRate={onRate}
-                        iconSize={18}
-                        className={`ml-1 sm:ml-2 transition-colors shrink-0 hidden sm:inline-flex ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`}
-                    />
+                    {canRateSong(currentSong) && (
+                        <SongHeart
+                            key={currentSong.id}
+                            liked={isLiked}
+                            rating={rating}
+                            onLike={onToggleLike}
+                            onUnlike={onUnlike}
+                            onRate={onRate}
+                            iconSize={18}
+                            className={`ml-1 sm:ml-2 transition-colors shrink-0 hidden sm:inline-flex ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`}
+                        />
+                    )}
                 </div>
 
                 {/* Controls */}

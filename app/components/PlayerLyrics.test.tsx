@@ -7,7 +7,8 @@ import { loadLibraryTrack } from '../services/playerTempo';
 import type { NativeLibrarySong, Song } from '../types';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('../context/ResponsiveContext', () => ({ useResponsive: () => ({ isMobile: false }) }));
+const viewport = vi.hoisted(() => ({ isMobile: false }));
+vi.mock('../context/ResponsiveContext', () => ({ useResponsive: () => viewport }));
 vi.mock('../services/studioQueries', () => ({ useKaraokeStatus: () => ({ data: { enabled: true } }) }));
 vi.mock('./AlbumCover', () => ({ SongCover: () => null }));
 vi.mock('./SongDropdownMenu', () => ({ SongDropdownMenu: () => null }));
@@ -61,6 +62,7 @@ function renderPlayer(displayedSong = song, currentTime = 3.5) {
 }
 
 beforeEach(() => {
+  viewport.isMobile = false;
   seek.mockClear();
   togglePlay.mockClear();
   rate.mockClear();
@@ -99,6 +101,33 @@ it('keeps the open rating menu for a rating update but closes it when switching 
   expect(host.querySelector('button[aria-label^="like"]')?.getAttribute('aria-expanded')).toBe('false');
   expect(rate).not.toHaveBeenCalled();
   expect(togglePlay).not.toHaveBeenCalled();
+});
+
+it.each([
+  { isMobile: false, fullscreen: false },
+  { isMobile: false, fullscreen: true },
+  { isMobile: true, fullscreen: false },
+  { isMobile: true, fullscreen: true },
+])('hides reactions during generation (mobile=$isMobile, fullscreen=$fullscreen)', ({ isMobile, fullscreen }) => {
+  viewport.isMobile = isMobile;
+  const saved = { ...song, liked: true, audioUrl: undefined };
+  renderPlayer(saved, 0);
+  if (fullscreen) {
+    const expand = host.querySelector<HTMLElement>(isMobile ? 'h4' : 'button[aria-label="expandPlayer"]');
+    act(() => expand!.click());
+  }
+  const heart = () => host.querySelector<HTMLButtonElement>('button[aria-label^="like"]');
+  act(() => heart()!.click());
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+  renderPlayer({ ...song, isGenerating: true, streaming: true, liked: true });
+  expect(heart()).toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+
+  renderPlayer({ ...saved, id: 'ready', liked: false }, 0);
+  expect(heart()).not.toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(rate).not.toHaveBeenCalled();
 });
 
 it('seeks to the start of the third line without toggling playback', () => {
