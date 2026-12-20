@@ -226,14 +226,21 @@ export function Menu({
     };
     const onOutsideKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (preview && (event.defaultPrevented ||
-        document.querySelector('[role="menu"], [role="listbox"], [role="combobox"][aria-expanded="true"]'))) {
-        // Dismiss the preview without consuming the focused popup's Escape.
+      const path = event.composedPath();
+      const target = path[0];
+      if (!preview) {
+        if (target === opener) onEscape(event);
+        return;
+      }
+      if (path.includes(menu)) return;
+      const editor = target instanceof Element && target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+      if (editor || event.defaultPrevented ||
+        document.querySelector('[role="menu"], [role="listbox"], [role="combobox"][aria-expanded="true"]')) {
+        // The focused editor or popup owns the entire Escape press, including repeats.
         close(false);
         return;
       }
-      const path = event.composedPath();
-      if (preview ? !path.includes(menu) : path[0] === opener) onEscape(event);
+      onEscape(event);
     };
 
     document.addEventListener('pointerdown', onOutside, true);

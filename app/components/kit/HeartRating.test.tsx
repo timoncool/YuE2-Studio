@@ -160,7 +160,61 @@ describe('HeartRating', () => {
       expect(document.querySelector('[role="group"], [role="menu"]')).toBeNull();
     });
 
-    it.each(['Escape', 'scroll', 'outside', 'unmount'])('dismisses a visible preview on %s without restoring to the heart', reason => {
+    it.each(['input', 'textarea'] as const)('leaves Escape and repeats with the focused %s during rename', Field => {
+      const save = vi.fn();
+      const cancel = vi.fn((event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (event.key === 'Escape') event.currentTarget.value = 'Original title';
+      });
+      act(() => root.render(
+        <>
+          <Field defaultValue="Draft title" onKeyDown={cancel} onBlur={save} />
+          <HeartRating {...props} liked />
+        </>,
+      ));
+      const editor = host.querySelector(Field)!;
+      editor.focus();
+      pointer(host.querySelector('button')!, 'pointerover');
+      advance(200);
+      expect(document.querySelector('[role="group"]')).not.toBeNull();
+      expect(editor.value).toBe('Draft title');
+      expect(key(editor, 'Escape').defaultPrevented).toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(editor.value).toBe('Original title');
+      expect(document.querySelector('[role="group"]')).toBeNull();
+      expect(key(editor, 'Escape', 'keydown', true).defaultPrevented).toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      key(editor, 'Escape', 'keyup');
+      expect(document.activeElement).toBe(editor);
+      expect(save).not.toHaveBeenCalled();
+      expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual([true, false]);
+      expect(props.onRate).not.toHaveBeenCalled();
+      expect(props.onLike).not.toHaveBeenCalled();
+      expect(props.onUnlike).not.toHaveBeenCalled();
+    });
+
+    it('passes Escape from an editable descendant to its editor while dismissing the preview', () => {
+      const cancel = vi.fn();
+      act(() => root.render(
+        <>
+          <div contentEditable suppressContentEditableWarning tabIndex={0} onKeyDown={cancel}>
+            <span>Draft title</span>
+          </div>
+          <HeartRating {...props} liked portal={false} />
+        </>,
+      ));
+      const editor = host.querySelector<HTMLElement>('[contenteditable]')!;
+      editor.focus();
+      pointer(host.querySelector('button')!, 'pointerover');
+      advance(200);
+      expect(host.querySelector('[role="group"]')).not.toBeNull();
+      expect(key(editor.querySelector('span')!, 'Escape').defaultPrevented).toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(editor);
+      expect(host.querySelector('[role="group"]')).toBeNull();
+      expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual([true, false]);
+    });
+
+    it.each(['scroll', 'outside', 'unmount'])('dismisses a visible preview on %s without restoring to the heart', reason => {
       const trigger = render({ liked: true });
       const input = document.createElement('input');
       host.append(input);
@@ -168,10 +222,6 @@ describe('HeartRating', () => {
       pointer(trigger, 'pointerover');
       advance(200);
       expect(document.activeElement).toBe(input);
-      if (reason === 'Escape') {
-        expect(key(input, 'Escape').defaultPrevented).toBe(true);
-        key(input, 'Escape', 'keyup');
-      }
       if (reason === 'scroll') act(() => { host.dispatchEvent(new Event('scroll')); });
       if (reason === 'outside') pointer(input, 'pointerdown');
       if (reason === 'unmount') act(() => root.render(null));
@@ -215,6 +265,28 @@ describe('HeartRating', () => {
       expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual(delay < 200 ? [] : [true, false]);
       expect(props.onRate).not.toHaveBeenCalled();
       expect(nextRate).not.toHaveBeenCalled();
+    });
+
+    it('dismisses only the preview on Escape from a dialog button', () => {
+      const dialogClose = vi.fn();
+      act(() => root.render(
+        <Dialog title="Compare" closeLabel="Close dialog" onClose={dialogClose}>
+          <HeartRating {...props} liked portal={false} />
+        </Dialog>,
+      ));
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')!;
+      act(() => button.focus());
+      pointer(host.querySelector('[aria-haspopup="menu"]')!, 'pointerover');
+      advance(200);
+      expect(host.querySelector('[role="group"]')).not.toBeNull();
+      expect(key(button, 'Escape').defaultPrevented).toBe(true);
+      expect(host.querySelector('[role="group"]')).toBeNull();
+      expect(document.activeElement).toBe(button);
+      expect(key(button, 'Escape', 'keydown', true).defaultPrevented).toBe(true);
+      expect(dialogClose).not.toHaveBeenCalled();
+      key(button, 'Escape', 'keyup');
+      key(button, 'Escape');
+      expect(dialogClose).toHaveBeenCalledTimes(1);
     });
 
     it('dismisses the preview without taking Escape from an open combobox', () => {
