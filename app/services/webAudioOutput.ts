@@ -47,7 +47,12 @@ export function webAudioOutputHeardFor(choice: WebAudioOutputChoice, agent?: str
 }
 
 /** Decided when the window opened, and kept for its life. */
-const heardThisSession = webAudioOutputHeardFor(webAudioOutputChoice());
+let lastNonpendingChoice = webAudioOutputChoice();
+const heardThisSession = webAudioOutputHeardFor(lastNonpendingChoice);
+
+export function webAudioOutputCancelChoice(): WebAudioOutputChoice {
+  return lastNonpendingChoice;
+}
 
 /** Whether this window sends the player through Web Audio to the speakers. */
 export function webAudioOutputHeard(): boolean {
@@ -59,12 +64,11 @@ const listeners = new Set<() => void>();
 /** Saves the choice for the next time the window opens; `webAudioOutputPending` tells whether that changes anything. */
 export function setWebAudioOutputChoice(choice: WebAudioOutputChoice): void {
   if (!CHOICES.includes(choice)) throw new Error(`web audio output is one of ${CHOICES.join(', ')}`);
-  try {
-    if (choice === 'auto') localStorage.removeItem(STORE);
-    else localStorage.setItem(STORE, choice);
-  } catch {
-    // without storage the choice cannot outlive the window; this one keeps what it started with
-  }
+  const saved = choice === 'auto' ? null : choice;
+  if (saved === null) localStorage.removeItem(STORE);
+  else localStorage.setItem(STORE, saved);
+  if (localStorage.getItem(STORE) !== saved) throw new Error('Web Audio output choice was not saved.');
+  if (webAudioOutputHeardFor(choice) === heardThisSession) lastNonpendingChoice = choice;
   listeners.forEach((listener) => listener());
 }
 

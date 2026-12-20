@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useBridgeCommand } from '../../services/mcpBridge';
-import { EQ_BANDS, EQ_RANGE_DB, equalizer, setEqualizer } from '../../services/audioGraph';
+import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerHeard, setEqualizer } from '../../services/audioGraph';
+import { setWebAudioOutputChoice, webAudioOutputReport } from '../../services/webAudioOutput';
 import { SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
 import { equalizerPanelOpen, onEqualizerPanel, setEqualizerPanelOpen } from '../../services/playerPanels';
 import { immersiveVisualizer, onImmersiveVisualizer, onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerState } from '../../services/visualizerState';
@@ -55,6 +56,9 @@ function equalizerReport() {
     preset: eq.preset,
     balance: eq.balance,
     mono: eq.mono,
+    // false where the player plays straight to the speakers: the settings are kept and change nothing heard
+    heard: equalizerHeard(),
+    web_audio_output: webAudioOutputReport(),
     panel_open: equalizerPanelOpen(),
     presets: {
       winamp: WINAMP_PRESETS.map((preset) => preset.name),
@@ -125,6 +129,10 @@ export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, c
   // ---------------------------------------------------------------- the equalizer
   useBridgeCommand('equalizer_get', () => equalizerReport());
   useBridgeCommand('equalizer_set', (args) => {
+    const output = args.web_audio_output;
+    if ('web_audio_output' in args && output !== 'auto' && output !== 'on' && output !== 'off') {
+      throw new Error('web_audio_output is auto, on or off.');
+    }
     const change: Parameters<typeof setEqualizer>[0] = {};
     if (typeof args.preset === 'string') {
       const preset = allPresets().find((entry) => entry.name.toLowerCase() === String(args.preset).toLowerCase());
@@ -149,7 +157,8 @@ export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, c
     if (typeof args.enabled === 'boolean') change.enabled = args.enabled;
     if (args.balance !== undefined) change.balance = Math.max(-1, Math.min(1, Number(args.balance) || 0));
     if (typeof args.mono === 'boolean') change.mono = args.mono;
-    setEqualizer(change);
+    if (output === 'auto' || output === 'on' || output === 'off') setWebAudioOutputChoice(output);
+    if (Object.keys(change).length) setEqualizer(change);
     if (typeof args.panel_open === 'boolean') setEqualizerPanelOpen(args.panel_open);
     const eqPlace = args.panel_position as { x?: number; y?: number } | undefined;
     if (eqPlace) placePanel('equalizer', Number(eqPlace.x) || 0, Number(eqPlace.y) || 0);

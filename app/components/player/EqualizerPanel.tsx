@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Move, RotateCcw, Save, Upload, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
-import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
+import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerHeard, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
+import { onWebAudioOutput, setWebAudioOutputChoice, webAudioOutputCancelChoice, webAudioOutputReport, type WebAudioOutputChoice } from '../../services/webAudioOutput';
+import { webAudioOutputStrings } from '../../i18n/webAudioOutput';
 import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, createEqfExport, ownPresets, readEqf, storeOwnPresets, type EqPreset } from '../../services/equalizerPresets';
 import { saveFile } from '../../services/saveFile';
-import { useFloatable } from '../../services/useFloatable';
+import { placePanel, useFloatable } from '../../services/useFloatable';
+import { pageZoom } from '../../services/uiScale';
 import { NumberField } from '../NumberField';
 import Combobox from '../kit/Combobox';
 import { SELECT_FIELD } from '../kit/Select';
@@ -29,7 +32,7 @@ const FREQUENCIES = (() => {
 
 const Slider: React.FC<{ value: number; label: string; title: string; onChange: (value: number) => void; disabled: boolean }> = ({ value, label, title, onChange, disabled }) => (
   <label className="flex flex-col items-center gap-1" title={title}>
-    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={number => (number > 0 ? `+${number.toFixed(0)}` : number.toFixed(0))} onChange={onChange} className="w-8 px-0 !text-center !text-[10px]" />
+    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={number => (number > 0 ? `+${number.toFixed(0)}` : number.toFixed(0))} onChange={onChange} className="w-6 px-0 !text-center !text-[10px]" />
     <input
       type="range"
       min={-EQ_RANGE_DB}
@@ -53,9 +56,28 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   const [problem, setProblem] = useState<Failure | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const importer = useRef<HTMLInputElement>(null);
-  const panel = useFloatable('equalizer', { x: Math.max(8, window.innerWidth / 2 - 190), y: window.innerHeight - 420 });
+  const zoom = pageZoom();
+  const panel = useFloatable('equalizer', { x: Math.max(8, window.innerWidth / zoom / 2 - 190), y: window.innerHeight / zoom - 420 });
+  const frame = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ pointer: number; x: number; y: number } | null>(null);
+  // where Web Audio output is not heard the controls would change nothing the speakers play
+  const heard = equalizerHeard();
+  const labels = webAudioOutputStrings[language];
+  const [output, setOutput] = useState(webAudioOutputReport);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const chooseOutput = (choice: WebAudioOutputChoice) => {
+    try {
+      setWebAudioOutputChoice(choice);
+    } catch {
+      setSaveFailed(true);
+    }
+  };
 
   useEffect(() => onEqualizer(setEq), []);
+  useEffect(() => onWebAudioOutput(() => {
+    setOutput(webAudioOutputReport());
+    setSaveFailed(false);
+  }), []);
   useEffect(() => {
     const reread = () => setOwn(ownPresets());
     window.addEventListener(OWN_CHANGED, reread);
@@ -112,11 +134,27 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   };
 
   return (
-    <div className="fixed z-45 w-[380px] max-w-[calc(var(--vw)*96)]" style={{ left: panel.pos.x, top: panel.pos.y }}>
-      <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
+    <div ref={frame} className="fixed z-45 w-[380px] max-w-[calc(var(--vw)*100-8px)]" style={{
+      left: panel.pos.x, top: panel.pos.y,
+      transform: `translate(min(0px, calc(var(--vw) * 100 - ${panel.pos.x + 4}px - 100%)), min(0px, calc(var(--vh) * 100 - ${panel.pos.y + 4}px - 100%)))`,
+    }}>
+      <div className="flex max-h-[calc(var(--vh)*100-8px)] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
         <div
-          onPointerDown={panel.onDragStart}
-          className={`flex items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-white/10 ${panel.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || drag || !frame.current) return;
+            // The saved position can be outside the viewport. Anchor to the visible, zoomed frame.
+            const bounds = frame.current.getBoundingClientRect();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDrag({ pointer: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+            event.preventDefault();
+          }}
+          onPointerMove={(event) => {
+            if (drag?.pointer !== event.pointerId) return;
+            const scale = pageZoom();
+            placePanel('equalizer', (event.clientX - drag.x) / scale, (event.clientY - drag.y) / scale);
+          }}
+          onLostPointerCapture={() => setDrag(null)}
+          className={`flex shrink-0 touch-none items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-white/10 ${drag ? 'cursor-grabbing' : 'cursor-grab'}`}
         >
           <Move size={12} className="text-zinc-400" />
           <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{t('eqTitle')}</span>
@@ -124,37 +162,57 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => setEqualizer({ enabled: !eq.enabled })}
-            className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${eq.enabled ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+            disabled={!heard}
+            className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 ${eq.enabled && heard ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
           >
-            {eq.enabled ? t('eqOn') : t('eqOff')}
+            {eq.enabled && heard ? t('eqOn') : t('eqOff')}
           </button>
           <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={onClose} title={t('close')} className="ml-auto text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
             <X size={15} />
           </button>
         </div>
 
-        <div className="space-y-3 p-3">
+        <div className="space-y-3 overflow-y-auto p-3">
+          {(!heard || output.webkitgtk || output.reload_pending || saveFailed) && (
+            <div role="status" className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] leading-snug text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100">
+              <p>{heard ? labels.web : labels.direct}</p>
+              {output.webkitgtk && <p>{labels.warning}</p>}
+              {output.reload_pending ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{heard ? labels.pendingDirect : labels.pendingWeb}</span>
+                  <button type="button" onClick={() => window.location.reload()} className="rounded-md bg-pink-600 px-2 py-1 font-semibold text-white">{labels.reload}</button>
+                  <button type="button" onClick={() => chooseOutput(webAudioOutputCancelChoice())} className="underline">{t('cancel')}</button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => chooseOutput(heard || !output.webkitgtk ? 'auto' : 'on')} className="underline">
+                  {heard ? labels.auto : labels.enable}
+                </button>
+              )}
+              {saveFailed && <p role="alert">{labels.failed}</p>}
+            </div>
+          )}
           <svg viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} className="h-[72px] w-full rounded-lg bg-zinc-50 dark:bg-black/30" preserveAspectRatio="none">
             <line x1="0" x2={CURVE_W} y1={CURVE_H / 2} y2={CURVE_H / 2} className="stroke-zinc-300 dark:stroke-white/10" strokeDasharray="3 3" />
             {EQ_BANDS.map((frequency) => {
               const x = (Math.log(frequency / 20) / Math.log(1000)) * CURVE_W;
               return <line key={frequency} x1={x} x2={x} y1="0" y2={CURVE_H} className="stroke-zinc-200 dark:stroke-white/5" />;
             })}
-            <path d={curve} fill="none" strokeWidth="2" className={eq.enabled ? 'stroke-pink-500' : 'stroke-zinc-400'} />
+            <path d={curve} fill="none" strokeWidth="2" className={eq.enabled && heard ? 'stroke-pink-500' : 'stroke-zinc-400'} />
           </svg>
 
-          <div className="flex items-end justify-between gap-1">
-            <Slider value={eq.preamp} label={t('eqPreamp')} title={t('eqPreampHint')} onChange={(value) => setEqualizer({ preamp: value, preset: null })} disabled={!eq.enabled} />
+          <div className="flex items-end justify-between gap-1 overflow-x-auto">
+            <Slider value={heard ? eq.preamp : 0} label={t('eqPreamp')} title={t('eqPreampHint')} onChange={(value) => setEqualizer({ preamp: value, preset: null })} disabled={!eq.enabled || !heard} />
             <div className="mx-1 h-28 w-px self-center bg-zinc-200 dark:bg-white/10" />
             {EQ_BANDS.map((frequency, index) => (
-              <Slider key={frequency} value={eq.gains[index] ?? 0} label={BAND_LABELS[index]} title={`${frequency} Hz`} onChange={(value) => band(index, value)} disabled={!eq.enabled} />
+              <Slider key={frequency} value={heard ? eq.gains[index] ?? 0 : 0} label={BAND_LABELS[index]} title={`${frequency} Hz`} onChange={(value) => band(index, value)} disabled={!eq.enabled || !heard} />
             ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             <Combobox
+              disabled={!heard}
               label={t('eqPresetLabel')}
-              value={eq.preset ?? ''}
+              value={heard ? eq.preset ?? '' : ''}
               onChange={choose}
               className="min-w-0 flex-1"
               inputClassName={SELECT_FIELD}
@@ -165,13 +223,13 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
                 ...SITUATION_PRESETS.map((preset) => ({ value: preset.name, label: presetLabels[preset.labelKey], group: t('eqSituations') })),
               ]}
             />
-            <button type="button" onClick={() => setEqualizer({ preamp: 0, gains: EQ_BANDS.map(() => 0), preset: null })} title={t('eqReset')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
+            <button type="button" disabled={!heard} onClick={() => setEqualizer({ preamp: 0, gains: EQ_BANDS.map(() => 0), preset: null })} title={t('eqReset')} className="disabled:opacity-40 rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
               <RotateCcw size={14} />
             </button>
-            <button type="button" onClick={() => setNaming(eq.preset ?? '')} title={t('eqSavePreset')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
+            <button type="button" disabled={!heard} onClick={() => setNaming(eq.preset ?? '')} title={t('eqSavePreset')} className="disabled:opacity-40 rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
               <Save size={14} />
             </button>
-            <button type="button" onClick={() => importer.current?.click()} title={t('eqImport')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
+            <button type="button" disabled={!heard} onClick={() => importer.current?.click()} title={t('eqImport')} className="disabled:opacity-40 rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
               <Upload size={14} />
             </button>
             <button type="button" onClick={exportEqf} title={t('eqExport')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
@@ -179,6 +237,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
             </button>
             <input
               ref={importer}
+              disabled={!heard}
               type="file"
               accept=".eqf,.EQF,.q1"
               className="hidden"
@@ -196,20 +255,22 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               min={-1}
               max={1}
               step={0.05}
-              value={eq.balance}
+              value={heard ? eq.balance : 0}
               onChange={(event) => setEqualizer({ balance: Number(event.target.value) })}
               onDoubleClick={() => setEqualizer({ balance: 0 })}
               title={t('eqBalance')}
-              className="h-1 min-w-0 flex-1 cursor-pointer accent-pink-500"
+              disabled={!heard}
+              className="h-1 min-w-0 flex-1 cursor-pointer accent-pink-500 disabled:cursor-default disabled:opacity-40"
             />
             <span>{t('eqBalanceRight')}</span>
             <button
               type="button"
               onClick={() => setEqualizer({ mono: !eq.mono })}
               title={t('eqMonoHint')}
-              className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${eq.mono ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+              disabled={!heard}
+              className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 ${eq.mono && heard ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
             >
-              {eq.mono ? 'MONO' : 'STEREO'}
+              {eq.mono && heard ? 'MONO' : 'STEREO'}
             </button>
           </div>
           {naming !== null && (

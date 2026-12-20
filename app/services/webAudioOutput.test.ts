@@ -45,8 +45,8 @@ describe('what a choice means', () => {
 
 describe('the choice over reloads', () => {
   afterEach(() => {
-    localStorage.clear();
     vi.unstubAllGlobals();
+    localStorage.clear();
     vi.resetModules();
   });
 
@@ -88,5 +88,26 @@ describe('the choice over reloads', () => {
     const output = await load(WEBKITGTK);
     expect(output.webAudioOutputChoice()).toBe('auto');
     expect(() => output.setWebAudioOutputChoice('loud' as never)).toThrow();
+  });
+
+  it('remembers the last equivalent choice, even across multiple pending changes', async () => {
+    const output = await load(WEBVIEW2);
+    output.setWebAudioOutputChoice('on');
+    output.setWebAudioOutputChoice('off');
+    expect(output.webAudioOutputCancelChoice()).toBe('on');
+    output.setWebAudioOutputChoice('auto');
+    output.setWebAudioOutputChoice('off');
+    expect(output.webAudioOutputCancelChoice()).toBe('auto');
+    expect(output.webAudioOutputHeard()).toBe(true);
+  });
+
+  it('does not announce a write that storage silently discarded', async () => {
+    const output = await load(WEBKITGTK);
+    const listener = vi.fn();
+    output.onWebAudioOutput(listener);
+    vi.stubGlobal('localStorage', { setItem: vi.fn(), getItem: () => null });
+    expect(() => output.setWebAudioOutputChoice('on')).toThrow(/not saved/);
+    expect(listener).not.toHaveBeenCalled();
+    expect(output.webAudioOutputPending()).toBe(false);
   });
 });
