@@ -20,7 +20,7 @@ const en = {
   heardFromMix: 'Recognised from the full mix: this song has no vocal stem.',
 };
 
-export const toolResultStrings: Record<Language, typeof en> = {
+export const toolResultStrings: Record<Language | 'sl', typeof en> = {
   en,
   de: {
     result: 'Ergebnis',
@@ -40,6 +40,25 @@ export const toolResultStrings: Record<Language, typeof en> = {
     selectLyricsProfile: 'Wähle ein Modellprofil, das Songtexte unterstützt, und übernimm den Text erneut.',
     needsLyricsModel: 'Das gewählte Modell singt keine Wörter. Wähle ein Modell mit Songtext-Unterstützung und übernimm den Text erneut.',
     heardFromMix: 'Aus dem vollständigen Mix erkannt: Dieser Song hat keinen Gesangs-Stem.',
+  },
+  sl: {
+    result: 'Rezultat',
+    openInLibrary: 'Odpri v knjižnici',
+    play: 'Predvajaj',
+    pause: 'Premor',
+    otherSample: 'Drug vzorec',
+    songFromNotes: 'Pesem iz not',
+    insertLyrics: 'Uporabi kot besedilo',
+    replaceLyricsTitle: 'Zamenjam besedilo?',
+    replaceLyricsMessage: 'V obrazcu je že besedilo. Nadomeščeno bo z razpoznanim besedilom.',
+    replace: 'Zamenjaj',
+    songGone: 'Te pesmi ni več v knjižnici.',
+    songOpenFailed: 'Pesmi ni bilo mogoče odpreti',
+    noOriginal: 'Izvirnik manjka – predvaja se le rezultat.',
+    saveFile: 'Shrani {ext}',
+    selectLyricsProfile: 'Izberite profil modela, ki podpira besedila, in besedilo znova prevzemite.',
+    needsLyricsModel: 'Izbrani model ne poje besed. Izberite model s podporo za besedila in besedilo znova prevzemite.',
+    heardFromMix: 'Razpoznano iz celotnega miksa: ta pesem nima steze vokala.',
   },
   ru: {
     result: 'Результат',

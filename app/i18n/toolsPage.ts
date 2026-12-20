@@ -21,7 +21,7 @@ type ToolsPageStrings = {
   separationModel: string; sepSix: string; sepSixHint: string; sepVocal: string; sepVocalHint: string;
 };
 
-export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
+export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
   de: {
     title: 'Werkzeuge', intro: 'Teil einen fertigen Track in Stems, transkribiere ihn in MIDI, stell ihn wieder her, bearbeite ihn oder erstelle einen ganz neuen Klang.',
     track: 'Track', trackHint: 'Die Werkzeuge unten verwenden diesen Track', withTrack: 'Mit einem Track aus der Bibliothek', withTrackHint: 'Bearbeite den oben gewählten Track.',
@@ -46,6 +46,31 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     source: 'Was soll erkannt werden?', cloudFileOnly: 'In der Cloud geht nur eine Datei vom Computer: Die Aufnahme wird an OpenRouter gesendet.',
     separationModel: 'Trennmodell', sepSix: 'Sechs Spuren', sepSixHint: 'Schlagzeug, Bass, Gesang, Gitarre, Klavier und der Rest · HT-Demucs',
     sepVocal: 'Gesang und Begleitung', sepVocalHint: 'Möglichst sauberer Gesang und der Mix ohne ihn · Mel-Band RoFormer',
+  },
+  sl: {
+    title: 'Orodja', intro: 'Končan posnetek ločite na steze, ga prepišite v MIDI, obnovite, uredite ali ustvarite povsem nov zvok.',
+    track: 'Posnetek', trackHint: 'Spodnja orodja uporabljajo ta posnetek', withTrack: 'S posnetkom iz knjižnice', withTrackHint: 'Uredite posnetek, izbran zgoraj.',
+    createNew: 'Ustvari nekaj novega', createNewHint: 'Posnetek ni potreben: rezultat se prikaže v knjižnici.',
+    hasStems: count => `Steze: ${count}`, hasMidi: 'MIDI obstaja', restored: 'obnovljeno', isStem: 'je steza',
+    ready: 'Pripravljeno', needsDownload: size => `Potreben prenos · ${size}`, unavailable: 'Na tem računalniku ni na voljo',
+    needsDownloadShort: 'Potreben prenos', modelInstalled: 'Preneseno',
+    chooseTrack: 'Zgoraj izberite posnetek', otherGeneration: 'Teče drugo ustvarjanje', describeSound: 'Opišite zvok', chooseVideo: 'Izberite video', chooseFile: 'Izberite datoteko',
+    model: 'Model', license: 'Licenca', nonCommercial: 'le za nekomercialno rabo', inLibrary: 'V čakalni vrsti · prikaže se v knjižnici',
+    openIn: 'Odpri posnetek v …', openInHint: 'Ločena okna za izbrani posnetek', range: (min, max) => `od ${min} do ${max}`,
+    fromTrack: 'Izbrani posnetek', fromFile: 'Datoteka z računalnika', whichStems: 'Katere steze naj se ustvarijo?', options: 'Možnosti',
+    sfxDescription: 'Iz opisa ustvari kratek zvok, na primer korake, dež ali loputanje vrat.', sfxPrompt: 'Opis zvoka', sfxPromptHint: 'Model razume angleščino in kitajščino.', duration: 'Trajanje, s',
+    foleySeconds: 'Ozvoči od začetka (sekunde)', recognise: 'Razpoznaj besedilo', recogniseIntro: 'Posnetek pretvori v besedilo – uporabno, ko besedilo obstaja le kot glasovni zapis.',
+    recogniseWay: 'Kje teče razpoznavanje', wayLocal: 'Na tem računalniku', wayCloud: 'V oblaku (OpenRouter)',
+    language: 'Jezik', autoLanguage: 'Samodejno zaznaj', cloudKey: 'Za razpoznavanje besedila v oblaku dodajte ključ OpenRouter.', configure: 'Nastavi', saveText: 'Shrani .txt',
+    download: (name, size) => `Prenesi ${name} – ${size}`, downloading: (name, done, total) => `Prenašam ${name} · ${done} od ${total}`, saveWav: 'Shrani WAV',
+    runsOn: where => `teče na ${where}`, midiDeleteTitle: 'Izbrišem MIDI tega posnetka?', midiDeleteMessage: 'Razpoznane in urejene note tega posnetka bodo izbrisane. Posnetek sam ostane.', midiDelete: 'Izbriši MIDI',
+    navStems: 'Loči vokal, bobne, bas in drugo', navMidi: 'Note vseh inštrumentov', navRestore: 'Zvočno izboljšaj MP3',
+    navRecognise: 'Besedilo iz posnetka', navProcess: 'Očisti in zmasteriraj zvok', navEditor: 'Reži, postopno vklopi in izklopi, normaliziraj',
+    effectsTitle: 'Zvočni učinki', navEffects: 'Kratek zvok iz opisa', foleyTitle: 'Zvok za videe', navFoley: 'Zvok iz slike',
+    navMidiEditor: 'Predvajaj, riši in urejaj note', editorStems: 'Steze lahko v urejevalniku odprete iz orodja Steze.',
+    source: 'Kaj naj se razpozna?', cloudFileOnly: 'V oblaku je mogoča le datoteka z računalnika: posnetek se pošlje OpenRouterju.',
+    separationModel: 'Model ločevanja', sepSix: 'Šest stez', sepSixHint: 'Bobni, bas, vokal, kitara, klavir in ostalo · HT-Demucs',
+    sepVocal: 'Vokal in spremljava', sepVocalHint: 'Čim čistejši vokal in miks brez njega · Mel-Band RoFormer',
   },
   en: {
     title: 'Tools', intro: 'Split a finished track, turn it into MIDI, restore it, process it — or make a sound from scratch.',
