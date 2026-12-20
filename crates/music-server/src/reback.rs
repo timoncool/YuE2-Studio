@@ -5,6 +5,9 @@
 //! original vocal stem goes over it untouched. The result is a new library
 //! track made from the original.
 
+use std::future::Future;
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
@@ -15,7 +18,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
 use crate::{ApiError, AppState, api_error};
 
@@ -191,13 +194,12 @@ fn add_into(sum: &mut Option<Stereo>, more: Stereo) {
     }
 }
 
-/// The stems that make the original without its voice, of those on disk: Mel-Band RoFormer's instrumental, or
-/// every HT-Demucs stem but the vocals.
+/// RoFormer's instrumental is the whole backing. Otherwise sum the active parts in a stable order.
 pub fn guide_stems(on_disk: &[String]) -> Vec<String> {
     if on_disk.iter().any(|stem| stem == "instrumental") {
         return vec!["instrumental".into()];
     }
-    crate::separation::STEMS
+    crate::separation::known_stems()
         .iter()
         .filter(|&&stem| stem != "vocals" && on_disk.iter().any(|name| name == stem))
         .map(|&stem| stem.to_owned())
@@ -222,23 +224,109 @@ fn alignment_guide(
     }
 }
 
-fn save_selected_stems(
-    stems: Vec<crate::separation::Stem>,
-    wanted: &[String],
-    mut write: impl FnMut(&str, &[f32]) -> anyhow::Result<()>,
-) -> anyhow::Result<(Stereo, Vec<String>)> {
-    let mut vocals = None;
-    let mut written = Vec::new();
-    for stem in stems {
-        if wanted.iter().any(|name| name == stem.name) {
-            write(stem.name, &stem.samples)?;
-            written.push(stem.name.to_owned());
+struct RebackStems {
+    directory: tempfile::TempDir,
+    names: Vec<String>,
+}
+
+impl RebackStems {
+    async fn capture(
+        library: &crate::library::Library,
+        song_id: &str,
+        align_on: AlignOn,
+    ) -> anyhow::Result<Option<Self>> {
+        let publication = crate::STEM_PUBLICATION.read().await;
+        let active = crate::separation::active::names(library.media_dir(), song_id);
+        if !active.iter().any(|name| name == "vocals") {
+            return Ok(None);
         }
-        if stem.name == "vocals" {
-            vocals = Some(interleaved(&stem.samples, 44_100));
+        let mut names = vec!["vocals".to_owned()];
+        if align_on == AlignOn::Stems {
+            names.extend(guide_stems(&active));
+        }
+        let directory = crate::capture_stems(library, song_id, &names, publication).await?;
+        Ok(Some(Self { directory, names }))
+    }
+
+    fn read(&self, name: &str) -> anyhow::Result<Stereo> {
+        crate::audio_pcm::decode_stereo(&self.directory.path().join(format!("{name}.wav")))
+    }
+
+    fn import_published<T>(&self, guard: OwnedMutexGuard<()>, import: impl FnOnce(&[String]) -> T) -> T {
+        // Import opens the canonical WAVs, so other separators must still be excluded.
+        let result = import(&self.names);
+        drop(guard);
+        result
+    }
+}
+
+enum StemSource {
+    Cached(RebackStems),
+    Split {
+        build: acpp_server::asset::Build,
+        guard: OwnedMutexGuard<()>,
+    },
+}
+
+async fn stem_source<CaptureFuture, PrepareFuture>(
+    separation: &Arc<Mutex<()>>,
+    mut capture: impl FnMut() -> CaptureFuture + Send,
+    prepare: impl FnOnce() -> PrepareFuture + Send,
+) -> Result<StemSource, (StatusCode, Json<ApiError>)>
+where
+    CaptureFuture: Future<Output = anyhow::Result<Option<RebackStems>>> + Send,
+    PrepareFuture: Future<Output = Result<acpp_server::asset::Build, (StatusCode, Json<ApiError>)>> + Send,
+{
+    let capture_error = |error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"));
+    if let Some(stems) = capture().await.map_err(capture_error)? {
+        return Ok(StemSource::Cached(stems));
+    }
+    let guard = separation.clone().try_lock_owned().map_err(|_| {
+        api_error(StatusCode::CONFLICT, "a track is already being separated".into())
+    })?;
+    // A writer could have finished between the cache miss and the reservation.
+    if let Some(stems) = capture().await.map_err(capture_error)? {
+        return Ok(StemSource::Cached(stems));
+    }
+    Ok(StemSource::Split { build: prepare().await?, guard })
+}
+
+fn ht_selection(wanted: &[String]) -> bool {
+    !wanted.is_empty() && wanted.iter().enumerate().all(|(index, name)| {
+        crate::separation::STEMS.contains(&name.as_str()) && !wanted[..index].contains(name)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_split(
+    library: &crate::library::Library,
+    revisions: &crate::StemRevisions,
+    song_id: &str,
+    original_audio: &Path,
+    wanted: &[String],
+    stems: Vec<crate::separation::Stem>,
+    align_on: AlignOn,
+    stop: &(impl Fn() -> bool + Sync),
+) -> anyhow::Result<(Stereo, RebackStems)> {
+    let voice = stems.iter().find(|stem| stem.name == "vocals")
+        .context("HT-Demucs gave no vocal stem")?;
+    let vocals = interleaved(&voice.samples, crate::separation::SAMPLE_RATE);
+    // Keep the guide at persisted PCM precision even if another split replaces it immediately.
+    let directory = tempfile::tempdir_in(library.media_dir())?;
+    if align_on == AlignOn::Stems {
+        let guide = guide_stems(wanted);
+        for stem in &stems {
+            if guide.iter().any(|name| name == stem.name) {
+                anyhow::ensure!(!stop(), "Separation cancelled.");
+                let path = directory.path().join(format!("{}.wav", stem.name));
+                crate::separation::write_wav_stereo(&path, &stem.samples)?;
+            }
         }
     }
-    Ok((vocals.context("HT-Demucs gave no vocal stem")?, written))
+    let names = crate::publish_song_stems(
+        library, revisions, song_id, original_audio, wanted, stems, stop,
+    )?;
+    Ok((vocals, RebackStems { directory, names }))
 }
 
 async fn separation_snapshot(
@@ -291,25 +379,29 @@ pub async fn start(
         .library
         .media_path_for_song(&cover)
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("{} has no stored audio", cover.title)))?;
-    let on_disk = crate::stems_on_disk(&state, &original.id);
-    let split = !on_disk.iter().any(|stem| stem == "vocals");
-    let build = if split {
-        if state.separation_run.read().await.as_ref().is_some_and(|run| !run.done) {
-            return Err(api_error(
-                StatusCode::CONFLICT,
-                "a track is being split into stems; re-back when it is done".into(),
-            ));
-        }
-        if !crate::htdemucs_installed(&state, runtime) {
-            return Err(api_error(StatusCode::BAD_REQUEST, "this track has no vocal stem yet: split it into stems first, or install HT-Demucs (Settings - Models - Stems)".into()));
-        }
-        Some(
+    let source = stem_source(
+        &state.rvc_quick.separation,
+        || RebackStems::capture(&state.library, &original.id, request.align_on),
+        || async {
+            if state.separation_run.read().await.as_ref().is_some_and(|run| !run.done) {
+                return Err(api_error(
+                    StatusCode::CONFLICT,
+                    "a track is being split into stems; re-back when it is done".into(),
+                ));
+            }
+            if !crate::htdemucs_installed(&state, runtime) {
+                return Err(api_error(StatusCode::BAD_REQUEST, "this track has no vocal stem yet: split it into stems first, or install HT-Demucs (Settings - Models - Stems)".into()));
+            }
+            if !ht_selection(&wanted) {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "choose a nonempty selection of distinct HT-Demucs stems, or split the track with vocals first".into(),
+                ));
+            }
             crate::separation_build(runtime)
-                .map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?,
-        )
-    } else {
-        None
-    };
+                .map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))
+        },
+    ).await?;
     let mut slot = state.reback_run.write().await;
     if slot.as_ref().is_some_and(|run| !run.done) {
         return Err(busy());
@@ -320,7 +412,7 @@ pub async fn start(
         song_id: original.id.clone(),
         cover_id: cover.id.clone(),
         title: original.title.clone(),
-        stage: if split { "stems" } else { "tuning" },
+        stage: if matches!(source, StemSource::Split { .. }) { "stems" } else { "tuning" },
         started_ms,
         done: false,
         committing: false,
@@ -341,9 +433,8 @@ pub async fn start(
             }
         };
         let outcome = (|| -> anyhow::Result<Option<(String, Report, Option<String>)>> {
-            let mut available = on_disk;
-            let (vocals, decoded_original) = match build {
-                Some(build) => {
+            let (vocals, stems, decoded_original) = match source {
+                StemSource::Split { build, guard } => {
                     let original = crate::audio_pcm::decode_stereo(&original_audio)?;
                     let separated = {
                         let resampled;
@@ -368,30 +459,32 @@ pub async fn start(
                     if stop() {
                         return Ok(None);
                     }
-                    let (vocals, written) = save_selected_stems(separated.stems, &wanted, |name, samples| {
-                        crate::separation::write_wav_stereo(&crate::stem_path(&background, &song_id, name), samples)
-                    })?;
-                    // the stems are a result like any other: they go into the library beside the song
-                    if let Err(error) = crate::stems_into_library(&background.library, &song_id, &written, "HT-Demucs")
-                    {
+                    let (vocals, stems) = publish_split(
+                        &background.library,
+                        &background.stem_revisions,
+                        &song_id,
+                        &original_audio,
+                        &wanted,
+                        separated.stems,
+                        request.align_on,
+                        &stop,
+                    )?;
+                    let imported = stems.import_published(guard, |names| {
+                        crate::stems_into_library(&background.library, &song_id, names, "HT-Demucs")
+                    });
+                    if let Err(error) = imported {
                         crate::studio_log!(
                             "[ERROR] the stems of {song_id} made for re-back did not reach the library: {error:#}"
                         );
                     }
-                    available.extend(written);
-                    (vocals, Some(original))
+                    (vocals, stems, Some(original))
                 }
-                None => {
-                    let vocals = crate::audio_pcm::decode_stereo(&crate::stem_path(&background, &song_id, "vocals"))?;
-                    (vocals, None)
-                }
+                StemSource::Cached(stems) => (stems.read("vocals")?, stems, None),
             };
-            // Read the same persisted PCM on the first run and on a cache hit.
             let guide = alignment_guide(
                 request.align_on,
-                &available,
-                |stem| crate::audio_pcm::decode_stereo(&crate::stem_path(&background, &song_id, stem))?
-                    .resampled(vocals.rate),
+                &stems.names,
+                |stem| stems.read(stem)?.resampled(vocals.rate),
                 || match decoded_original {
                     Some(original) => Ok(original),
                     None => crate::audio_pcm::decode_stereo(&original_audio),
@@ -498,6 +591,21 @@ fn into_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::separation::{Stem, active};
+    use std::fs;
+
+    fn stem_library() -> (tempfile::TempDir, crate::library::Library, crate::StemRevisions) {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        fs::create_dir(&media).unwrap();
+        fs::write(media.join("mix.wav"), b"source").unwrap();
+        let library = crate::library::Library::open_at(root.path().join("library.sqlite"), media).unwrap();
+        (root, library, crate::StemRevisions::default())
+    }
+
+    fn separated(parts: &[(&'static str, f32)]) -> Vec<Stem> {
+        parts.iter().map(|&(name, value)| Stem { name, samples: vec![value, -value] }).collect()
+    }
 
     fn running_job(started_ms: u64) -> RebackRun {
         RebackRun {
@@ -583,35 +691,44 @@ mod tests {
 
     #[test]
     fn a_fresh_split_and_cached_stems_use_the_same_persisted_alignment_guide() {
-        let all = [("vocals", 0.75), ("drums", 0.125), ("bass", 0.25), ("other", -0.0625)];
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let all = [("other", -0.0625), ("bass", 0.25), ("drums", 0.125), ("vocals", 0.75)];
         for (wanted, expected, sample) in [
             (vec!["vocals", "drums"], vec!["drums"], 0.125),
             (vec!["vocals"], vec![], 0.5),
             (vec!["vocals", "other", "bass", "drums"], vec!["drums", "bass", "other"], 0.3125),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = |name: &str| dir.path().join(format!("{name}.wav"));
+            let (_root, library, revisions) = stem_library();
+            let media = library.media_dir();
+            let original = media.join("mix.wav");
+            crate::publish_song_stems(
+                &library, &revisions, "song", &original, &["instrumental".into()],
+                separated(&[("instrumental", 0.875)]), &|| false,
+            ).unwrap();
             let names: Vec<_> = wanted.iter().map(|name| name.to_string()).collect();
-            let separated = all.into_iter().rev()
-                .map(|(name, value)| crate::separation::Stem { name, samples: vec![value, -value] })
-                .collect();
-            let (_, written) = save_selected_stems(separated, &names, |name, samples| {
-                crate::separation::write_wav_stereo(&path(name), samples)
-            }).unwrap();
-            let cached: Vec<_> = crate::separation::STEMS.into_iter()
-                .filter(|name| path(name).is_file())
-                .map(str::to_owned)
-                .collect();
-            assert_eq!(cached.len(), wanted.len(), "only selected stems are saved");
-            let assert_guide = |available: &[String], mode, expected_reads: &[&str], sample: f32| {
+            let (_, fresh) = publish_split(
+                &library, &revisions, "song", &original, &names, separated(&all), AlignOn::Stems, &|| false,
+            ).unwrap();
+            assert_eq!(active::names(media, "song"), fresh.names);
+            assert_eq!(fresh.names.len(), wanted.len(), "only selected stems are saved");
+            for name in crate::separation::STEMS {
+                assert_eq!(media.join(format!("song-{name}.wav")).is_file(), wanted.contains(&name));
+            }
+            assert!(media.join("song-instrumental.wav").is_file());
+            let cached = runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Stems))
+                .unwrap().unwrap();
+            let mix = runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Mix))
+                .unwrap().unwrap();
+            assert_eq!(mix.names, ["vocals"]);
+            let assert_guide = |stems: &RebackStems, mode, expected_reads: &[&str], sample: f32| {
                 let mut reads = Vec::new();
                 let mut used_original = false;
                 let guide = alignment_guide(
                     mode,
-                    available,
+                    &stems.names,
                     |name| {
                         reads.push(name.to_owned());
-                        crate::audio_pcm::decode_stereo(&path(name))
+                        stems.read(name)
                     },
                     || {
                         used_original = true;
@@ -623,11 +740,209 @@ mod tests {
                 assert!((guide.left[0] - sample).abs() <= 3.0 / 32768.0);
                 guide
             };
-            let fresh = assert_guide(&written, AlignOn::Stems, &expected, sample);
+            let fresh = assert_guide(&fresh, AlignOn::Stems, &expected, sample);
             let cached_guide = assert_guide(&cached, AlignOn::Stems, &expected, sample);
             assert_eq!(fresh.left, cached_guide.left);
             assert_eq!(fresh.right, cached_guide.right);
-            assert_guide(&written, AlignOn::Mix, &[], 0.5);
+            assert_guide(&cached, AlignOn::Mix, &[], 0.5);
+            assert_guide(&mix, AlignOn::Mix, &[], 0.5);
+        }
+    }
+
+    #[test]
+    fn cached_and_fresh_inputs_survive_republication_without_saving_the_new_voice() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (_root, library, revisions) = stem_library();
+        let media = library.media_dir();
+        let original = media.join("mix.wav");
+        let publish = |wanted: &[String], level: f32| {
+            publish_split(
+                &library, &revisions, "song", &original, wanted,
+                separated(&[("drums", level), ("vocals", -level), ("bass", 0.125)]),
+                AlignOn::Stems, &|| false,
+            ).unwrap()
+        };
+        let wanted = ["drums".into(), "vocals".into()];
+        let (_, first) = publish(&wanted, 0.25);
+        let cached = runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Stems))
+            .unwrap().unwrap();
+        publish(&wanted, 0.75);
+        let second = runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Stems))
+            .unwrap().unwrap();
+        assert!((cached.read("vocals").unwrap().left[0] + 0.25).abs() < 0.0001);
+        assert!((second.read("vocals").unwrap().left[0] + 0.75).abs() < 0.0001);
+        assert_eq!(first.read("drums").unwrap().left, cached.read("drums").unwrap().left);
+        assert!((cached.read("drums").unwrap().left[0] - 0.25).abs() < 0.0001);
+        assert!((second.read("drums").unwrap().left[0] - 0.75).abs() < 0.0001);
+
+        let previous_voice = fs::read(media.join("song-vocals.wav")).unwrap();
+        let (voice, partial) = publish(&["bass".into()], 0.375);
+        assert_eq!(voice.left, [-0.375]);
+        assert_eq!(partial.names, ["bass"]);
+        assert_eq!(active::names(media, "song"), ["bass"]);
+        assert_eq!(fs::read(media.join("song-vocals.wav")).unwrap(), previous_voice);
+        assert!(runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Stems)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_partial_deformer_snapshot_sums_only_its_active_backing() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (_root, library, revisions) = stem_library();
+        let media = library.media_dir();
+        let parts = [("strings", 0.25), ("vocals", 0.75), ("wind", 0.125), ("ac_guitar", -0.0625)];
+        let wanted: Vec<_> = parts.iter().map(|&(name, _)| name.to_owned()).collect();
+        crate::publish_song_stems(
+            &library, &revisions, "song", &media.join("mix.wav"), &wanted, separated(&parts), &|| false,
+        ).unwrap();
+        let cached = runtime.block_on(RebackStems::capture(&library, "song", AlignOn::Stems))
+            .unwrap().unwrap();
+        assert_eq!(cached.names, ["vocals", "ac_guitar", "wind", "strings"]);
+        let guide = alignment_guide(
+            AlignOn::Stems, &cached.names, |name| cached.read(name),
+            || panic!("the active DeFormer parts are the guide"),
+        ).unwrap();
+        assert!((guide.left[0] - 0.3125).abs() <= 3.0 / 32768.0);
+    }
+
+    #[test]
+    fn cancelled_or_protected_publication_preserves_the_previous_set() {
+        let (_root, library, revisions) = stem_library();
+        let media = library.media_dir();
+        let original = media.join("mix.wav");
+        let drums = media.join("song-drums.wav");
+        let vocals = media.join("song-vocals.wav");
+        let manifest = active::manifest_path(media, "song").unwrap();
+        publish_split(
+            &library, &revisions, "song", &original, &["drums".into()],
+            separated(&[("drums", 0.25), ("vocals", 0.5)]), AlignOn::Stems, &|| false,
+        ).unwrap();
+        let old_manifest = fs::read(&manifest).unwrap();
+        let old_drums = fs::read(&drums).unwrap();
+        let wanted = ["drums".into(), "vocals".into()];
+        let replacement = || separated(&[("drums", 0.75), ("vocals", 0.125)]);
+        let stopped = AtomicBool::new(false);
+        let error = publish_split(
+            &library, &revisions, "song", &original, &wanted, replacement(), AlignOn::Mix,
+            &|| stopped.swap(true, Ordering::Relaxed),
+        ).err().unwrap();
+        assert!(error.to_string().contains("cancelled"));
+        assert!(!vocals.exists());
+        assert_eq!(fs::read(&drums).unwrap(), old_drums);
+        assert_eq!(fs::read(&manifest).unwrap(), old_manifest);
+
+        crate::separation::write_wav_stereo(&vocals, &[0.875, -0.875]).unwrap();
+        let foreign = fs::read(&vocals).unwrap();
+        library.create_song(crate::library::SongInput {
+            title: "Another recording".into(),
+            audio_path: Some(vocals.display().to_string()),
+            caption: String::new(),
+            lyrics: String::new(),
+            metadata: Value::Null,
+            generation_settings: Value::Null,
+            engine_id: "manual".into(),
+            profile_id: None,
+            replay_request: None,
+            audio_codes: None,
+            source: "manual".into(),
+        }).unwrap();
+        let error = publish_split(
+            &library, &revisions, "song", &original, &wanted, replacement(), AlignOn::Stems, &|| false,
+        ).err().unwrap();
+        assert!(error.to_string().contains("cannot replace"));
+        assert_eq!(fs::read(&vocals).unwrap(), foreign);
+        assert_eq!(fs::read(&drums).unwrap(), old_drums);
+        assert_eq!(fs::read(&manifest).unwrap(), old_manifest);
+        assert_eq!(active::names(media, "song"), ["drums"]);
+    }
+
+    #[test]
+    fn automatic_ht_requires_a_compatible_selection() {
+        assert!(ht_selection(&["bass".into()]));
+        assert!(!ht_selection(&[]));
+        assert!(!ht_selection(&["vocals".into(), "vocals".into()]));
+        assert!(!ht_selection(&["vocals".into(), "instrumental".into()]));
+        assert!(!ht_selection(&["wind".into(), "drums".into()]));
+    }
+
+    #[tokio::test]
+    async fn only_a_cache_miss_needs_the_separator_and_rechecks_after_reserving_it() {
+        async fn unexpected_split() -> Result<acpp_server::asset::Build, (StatusCode, Json<ApiError>)> {
+            panic!("a cache hit or a busy separator must skip HT preparation")
+        }
+
+        let (_root, library, revisions) = stem_library();
+        let separation = Arc::new(Mutex::new(()));
+        let capture = || RebackStems::capture(&library, "song", AlignOn::Stems);
+        let busy = separation.try_lock().unwrap();
+        assert!(matches!(
+            stem_source(&separation, capture, unexpected_split).await,
+            Err((StatusCode::CONFLICT, _))
+        ));
+        drop(busy);
+
+        let captures = std::sync::atomic::AtomicUsize::new(0);
+        let source = stem_source(
+            &separation,
+            || async {
+                let cached = capture().await?;
+                if captures.fetch_add(1, Ordering::Relaxed) == 0 {
+                    assert!(cached.is_none());
+                    let writer = separation.clone().try_lock_owned().unwrap();
+                    let library = library.clone();
+                    let revisions = revisions.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let _writer = writer;
+                        crate::publish_song_stems(
+                            &library, &revisions, "song", &library.media_dir().join("mix.wav"),
+                            &["vocals".into()], separated(&[("vocals", 0.25)]), &|| false,
+                        )
+                    }).await??;
+                } else {
+                    assert!(separation.try_lock().is_err());
+                }
+                Ok(cached)
+            },
+            unexpected_split,
+        ).await;
+        assert_eq!(captures.load(Ordering::Relaxed), 2);
+        let Ok(StemSource::Cached(cached)) = source else { panic!("expected the new cache") };
+        assert!((cached.read("vocals").unwrap().left[0] - 0.25).abs() < 0.0001);
+
+        let _busy = separation.try_lock().expect("cached input must release the reservation");
+        assert!(matches!(
+            stem_source(&separation, capture, unexpected_split).await,
+            Ok(StemSource::Cached(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn split_reserves_the_separator_through_import_even_when_import_fails() {
+        for fail_import in [false, true] {
+            let (_root, library, revisions) = stem_library();
+            let separation = Arc::new(Mutex::new(()));
+            let source = stem_source(
+                &separation,
+                || RebackStems::capture(&library, "song", AlignOn::Stems),
+                || async {
+                    assert!(separation.try_lock().is_err());
+                    Ok(acpp_server::asset::Build::Cpu)
+                },
+            ).await;
+            let Ok(StemSource::Split { guard, .. }) = source else { panic!("expected a split") };
+            tokio::task::spawn_blocking(move || {
+                assert!(separation.try_lock().is_err());
+                let (_, stems) = publish_split(
+                    &library, &revisions, "song", &library.media_dir().join("mix.wav"),
+                    &["vocals".into()], separated(&[("vocals", 0.25)]), AlignOn::Stems, &|| false,
+                ).unwrap();
+                let result = stems.import_published(guard, |names| {
+                    assert_eq!(names, ["vocals"]);
+                    assert!(separation.try_lock().is_err());
+                    if fail_import { Err("import failed") } else { Ok(()) }
+                });
+                assert_eq!(result.is_err(), fail_import);
+                assert!(separation.try_lock().is_ok(), "DSP must not hold the separator");
+            }).await.unwrap();
         }
     }
 
@@ -642,6 +957,18 @@ mod tests {
             guide_stems(&names(&["vocals", "instrumental", "bass"])),
             names(&["instrumental"]),
             "RoFormer's instrumental is the whole band at once"
+        );
+        let deformer = crate::separation::DEFORMER_STEMS;
+        let mut shuffled = names(&deformer);
+        shuffled.reverse();
+        assert_eq!(
+            guide_stems(&shuffled),
+            names(&["drums", "bass", "piano", "ac_guitar", "e_guitar", "wind",
+                "pitched_perc", "keys", "sitar", "sfx", "strings"])
+        );
+        assert_eq!(
+            guide_stems(&names(&["strings", "wind", "vocals", "ac_guitar"])),
+            names(&["ac_guitar", "wind", "strings"])
         );
         assert!(
             guide_stems(&names(&["vocals"])).is_empty(),
