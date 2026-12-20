@@ -179,9 +179,43 @@ class BuildCatalogueTest(unittest.TestCase):
                 if "ms2" in file_id:
                     self.assertIn("mcnameface", entry["note"])
 
+        models_dir = "models/recipes/hotstep-flash"
+        hotstep = {profile["id"]: profile for profile in generated["sets"]["hotstep"]}
+        for profile_id in ("hotstep-flash-q4_k_m", "hotstep-flash-q8_0", "hotstep-flash-bf16"):
+            with self.subTest(profile=profile_id):
+                roles = hotstep[profile_id]["roles"]
+                for role in ("lm", "dit", "decoder"):
+                    self.assertEqual(files[roles[role]]["path"].rsplit("/", 1)[0], models_dir)
+
+        hissyfilter = {
+            "flash-hissyfilter-f16": (
+                "Hissyfilter F16", "flash-hissyfilter-f16.gguf", "flash-hissyfilter-f16.gguf", 481600,
+                "af4bc93c47ea495aacd05de524ccb79e578fb3e6bd4ab3ac640a2ed7cf8a9705",
+            ),
+            "flash-hissyfilter-notice": (
+                "Hissyfilter NOTICE", "flash-hissyfilter-NOTICE", "flash-hissyfilter-NOTICE", 601,
+                "4f1c61c060a0f6a7d2d3864189efe95404ed001c0eb932877d0338cba954a52b",
+            ),
+            "flash-hissyfilter-license": (
+                "ACE Music V1 Flash LICENSE", "LICENSE", "flash-hissyfilter-LICENSE", 14145,
+                "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16",
+            ),
+        }
+        for file_id, (label, remote, local, size, digest) in hissyfilter.items():
+            with self.subTest(file_id=file_id):
+                self.assertEqual(files[file_id], {
+                    "label": label,
+                    "kind": "model",
+                    "url": base_url + remote,
+                    "bytes": size,
+                    "sha256": digest,
+                    "path": f"{models_dir}/{local}",
+                })
+
         for engine_sets in generated["sets"].values():
             for model_set in engine_sets:
                 self.assertFalse(expected.keys() & model_set["roles"].values(), model_set["id"])
+                self.assertFalse(hissyfilter.keys() & model_set["roles"].values(), model_set["id"])
 
         lm_ids = {"yue2-semantic-tokenizer", "flash-token-head-f16",
                   "flash-training-license", "flash-training-notice"}

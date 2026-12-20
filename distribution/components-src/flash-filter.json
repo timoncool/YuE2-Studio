@@ -1,0 +1,28 @@
+{
+  "files": {
+    "flash-hissyfilter-f16": {
+      "label": "Hissyfilter F16",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-hissyfilter-f16.gguf",
+      "bytes": 481600,
+      "sha256": "af4bc93c47ea495aacd05de524ccb79e578fb3e6bd4ab3ac640a2ed7cf8a9705",
+      "path": "models/recipes/hotstep-flash/flash-hissyfilter-f16.gguf"
+    },
+    "flash-hissyfilter-notice": {
+      "label": "Hissyfilter NOTICE",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-hissyfilter-NOTICE",
+      "bytes": 601,
+      "sha256": "4f1c61c060a0f6a7d2d3864189efe95404ed001c0eb932877d0338cba954a52b",
+      "path": "models/recipes/hotstep-flash/flash-hissyfilter-NOTICE"
+    },
+    "flash-hissyfilter-license": {
+      "label": "ACE Music V1 Flash LICENSE",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE",
+      "bytes": 14145,
+      "sha256": "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16",
+      "path": "models/recipes/hotstep-flash/flash-hissyfilter-LICENSE"
+    }
+  }
+}
