@@ -19,10 +19,14 @@ type ToolsPageStrings = {
   effectsTitle: string; navEffects: string; foleyTitle: string; navFoley: string; navMidiEditor: string; editorStems: string;
   source: string; cloudFileOnly: string;
   separationModel: string; sepSix: string; sepSixHint: string; sepVocal: string; sepVocalHint: string;
+  sepSmallHint: string; sepMediumHint: string; sepOverlap: string; sepOverlapHint: string;
 };
 
 export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
   de: {
+    sepSmallHint: '12 Spuren · kleineres Modell', sepMediumHint: '12 Spuren · größeres Modell',
+    sepOverlap: 'Fensterüberlappung (s)',
+    sepOverlapHint: 'Jedes Fenster dauert 4 s. Standardmäßig überlappen sich die Fenster um 2 s, bei 0 s gar nicht. Weniger Überlappung bedeutet weniger Durchläufe.',
     title: 'Werkzeuge', intro: 'Teil einen fertigen Track in Stems, transkribiere ihn in MIDI, stell ihn wieder her, bearbeite ihn oder erstelle einen ganz neuen Klang.',
     track: 'Track', trackHint: 'Die Werkzeuge unten verwenden diesen Track', withTrack: 'Mit einem Track aus der Bibliothek', withTrackHint: 'Bearbeite den oben gewählten Track.',
     createNew: 'Etwas Neues erstellen', createNewHint: 'Kein Track nötig: Das Ergebnis erscheint in der Bibliothek.',
@@ -48,6 +52,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     sepVocal: 'Gesang und Begleitung', sepVocalHint: 'Möglichst sauberer Gesang und der Mix ohne ihn · Mel-Band RoFormer',
   },
   sl: {
+    sepSmallHint: '12 stez · manjši model', sepMediumHint: '12 stez · večji model',
+    sepOverlap: 'Prekrivanje oken (s)',
+    sepOverlapHint: 'Vsako okno traja 4 s. Privzeto se okna prekrivajo za 2 s, pri 0 s pa se ne prekrivajo. Manj prekrivanja pomeni manj prehodov.',
     title: 'Orodja', intro: 'Končan posnetek ločite na steze, ga prepišite v MIDI, obnovite, uredite ali ustvarite povsem nov zvok.',
     track: 'Posnetek', trackHint: 'Spodnja orodja uporabljajo ta posnetek', withTrack: 'S posnetkom iz knjižnice', withTrackHint: 'Uredite posnetek, izbran zgoraj.',
     createNew: 'Ustvari nekaj novega', createNewHint: 'Posnetek ni potreben: rezultat se prikaže v knjižnici.',
@@ -73,6 +80,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     sepVocal: 'Vokal in spremljava', sepVocalHint: 'Čim čistejši vokal in miks brez njega · Mel-Band RoFormer',
   },
   en: {
+    sepSmallHint: '12 stems · smaller model', sepMediumHint: '12 stems · larger model',
+    sepOverlap: 'Window overlap (s)',
+    sepOverlapHint: 'Each window lasts 4 s. The default overlap is 2 s. Set it to 0 for no overlap. Less overlap means fewer passes.',
     title: 'Tools', intro: 'Split a finished track, turn it into MIDI, restore it, process it — or make a sound from scratch.',
     track: 'Track', trackHint: 'The tools below work on it', withTrack: 'With a track from the library', withTrackHint: 'Work on the track chosen above.',
     createNew: 'Make something new', createNewHint: 'No track needed: the result appears in the library.',
@@ -89,6 +99,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: 'Language', autoLanguage: 'Detect automatically', cloudKey: 'Add an OpenRouter key to recognise in the cloud.', configure: 'Set up', saveText: 'Save .txt', download: (name, size) => `Download ${name} — ${size}`, downloading: (name, done, total) => `Downloading ${name} · ${done} of ${total}`, saveWav: 'Save WAV', runsOn: where => `runs on ${where}`, midiDeleteTitle: 'Delete this track’s MIDI?', midiDeleteMessage: 'The notes heard and edited for this track are deleted. The track itself stays.', midiDelete: 'Delete MIDI', navStems: 'Vocals, drums, bass and more apart', navMidi: 'Notes of every instrument', navRestore: 'Clean up an MP3', navRecognise: 'Lyrics from a recording', navProcess: 'Clean and master', navEditor: 'Trim, fade, normalise', effectsTitle: 'Sound effects', navEffects: 'A short sound from a description', foleyTitle: 'Sound for video', navFoley: 'Sound from the picture', navMidiEditor: 'Play, draw and edit notes', editorStems: 'Its stems open in the editor from the Stems tool.', source: 'What to recognise', cloudFileOnly: 'In the cloud only a file from the computer: the recording is sent to OpenRouter.', separationModel: 'Separation model', sepSix: 'Six parts', sepSixHint: 'Drums, bass, vocals, guitar, piano, the rest · HT-Demucs', sepVocal: 'Vocals and backing', sepVocalHint: 'The cleanest voice and the mix without it · Mel-Band RoFormer',
   },
   ru: {
+    sepSmallHint: '12 дорожек · модель поменьше', sepMediumHint: '12 дорожек · модель побольше',
+    sepOverlap: 'Перекрытие окон, с',
+    sepOverlapHint: 'Длина окна — 4 с. По умолчанию окна перекрываются на 2 с, при 0 — не перекрываются. Чем меньше перекрытие, тем меньше проходов.',
     title: 'Инструменты', intro: 'Разобрать готовый трек, перевести его в MIDI, восстановить, обработать — или создать звук с нуля.',
     track: 'Трек', trackHint: 'С ним работают инструменты ниже', withTrack: 'С треком из медиатеки', withTrackHint: 'Работают с треком, выбранным вверху.',
     createNew: 'Создать новое', createNewHint: 'Трек не нужен: результат появится в медиатеке.',
@@ -105,6 +118,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: 'Язык', autoLanguage: 'Определить автоматически', cloudKey: 'Для распознавания в облаке нужен ключ OpenRouter.', configure: 'Настроить', saveText: 'Сохранить .txt', download: (name, size) => `Скачать ${name} — ${size}`, downloading: (name, done, total) => `Скачивается ${name} · ${done} из ${total}`, saveWav: 'Сохранить WAV', runsOn: where => `считает на ${where}`, midiDeleteTitle: 'Удалить MIDI этого трека?', midiDeleteMessage: 'Ноты, распознанные и поправленные для трека, удалятся. Сам трек останется.', midiDelete: 'Удалить MIDI', navStems: 'Вокал, ударные, бас и другое отдельно', navMidi: 'Ноты каждого инструмента', navRestore: 'Почистить MP3', navRecognise: 'Слова из записи', navProcess: 'Почистить и отмастерить', navEditor: 'Обрезать, фейд, нормализация', effectsTitle: 'Звуковые эффекты', navEffects: 'Короткий звук по описанию', foleyTitle: 'Звук для видео', navFoley: 'Звук по картинке', navMidiEditor: 'Сыграть, нарисовать, править ноты', editorStems: 'Его стемы открываются в редакторе из инструмента «Разделить на стемы».', source: 'Что распознать', cloudFileOnly: 'В облако уходит только файл с компьютера: запись отправляется в OpenRouter.', separationModel: 'Модель разделения', sepSix: 'Шесть дорожек', sepSixHint: 'Ударные, бас, вокал, гитара, пианино, остальное · HT-Demucs', sepVocal: 'Вокал и минус', sepVocalHint: 'Самый чистый голос и аккомпанемент без него · Mel-Band RoFormer',
   },
   zh: {
+    sepSmallHint: '12 条音轨 · 较小的模型', sepMediumHint: '12 条音轨 · 较大的模型',
+    sepOverlap: '窗口重叠时长（秒）',
+    sepOverlapHint: '每个窗口长 4 秒，默认重叠 2 秒，设为 0 则不重叠。重叠时间越短，处理次数越少。',
     title: '工具', intro: '拆分成品音轨、转成 MIDI、修复、处理——或从零生成声音。',
     track: '音轨', trackHint: '下面的工具处理它', withTrack: '处理资料库中的音轨', withTrackHint: '处理上方选中的音轨。',
     createNew: '新建', createNewHint: '不需要音轨：结果会出现在资料库中。',
@@ -121,6 +137,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: '语言', autoLanguage: '自动检测', cloudKey: '云端识别需要 OpenRouter 密钥。', configure: '设置', saveText: '保存 .txt', download: (name, size) => `下载 ${name} — ${size}`, downloading: (name, done, total) => `正在下载 ${name} · ${done} / ${total}`, saveWav: '保存 WAV', runsOn: where => `运行于 ${where}`, midiDeleteTitle: '删除此音轨的 MIDI？', midiDeleteMessage: '为此音轨识别和编辑的音符将被删除。音轨本身保留。', midiDelete: '删除 MIDI', navStems: '人声、鼓、贝斯等分开', navMidi: '每件乐器的音符', navRestore: '清理 MP3', navRecognise: '从录音提取歌词', navProcess: '清理和母带处理', navEditor: '剪切、淡入淡出、标准化', effectsTitle: '音效', navEffects: '根据描述生成短音效', foleyTitle: '为视频配声', navFoley: '根据画面生成声音', navMidiEditor: '演奏、绘制和编辑音符', editorStems: '它的分轨可在“分离音轨”工具中用编辑器打开。', source: '识别什么', cloudFileOnly: '云端只能识别电脑上的文件：录音会发送到 OpenRouter。', separationModel: '分离模型', sepSix: '六条音轨', sepSixHint: '鼓、贝斯、人声、吉他、钢琴、其余 · HT-Demucs', sepVocal: '人声与伴奏', sepVocalHint: '最干净的人声和去掉人声的伴奏 · Mel-Band RoFormer',
   },
   ja: {
+    sepSmallHint: '12 パート · 小さめのモデル', sepMediumHint: '12 パート · 大きめのモデル',
+    sepOverlap: 'ウィンドウの重なり（秒）',
+    sepOverlapHint: '各ウィンドウは4秒で、標準では2秒ずつ重なります。0にすると重なりません。重なりが短いほど処理回数が少なくなります。',
     title: 'ツール', intro: '完成した曲を分離し、MIDI にし、復元し、加工する——またはゼロから音を作ります。',
     track: 'トラック', trackHint: '下のツールはこのトラックを使います', withTrack: 'ライブラリのトラックで', withTrackHint: '上で選んだトラックを使います。',
     createNew: '新しく作る', createNewHint: 'トラック不要：結果はライブラリに入ります。',
@@ -137,6 +156,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: '言語', autoLanguage: '自動検出', cloudKey: 'クラウドで認識するには OpenRouter キーが必要です。', configure: '設定', saveText: '.txt を保存', download: (name, size) => `${name} をダウンロード — ${size}`, downloading: (name, done, total) => `${name} をダウンロード中 · ${done} / ${total}`, saveWav: 'WAV を保存', runsOn: where => `${where} で計算`, midiDeleteTitle: 'このトラックの MIDI を削除しますか？', midiDeleteMessage: 'このトラック用に採譜・編集した音符が削除されます。トラック自体は残ります。', midiDelete: 'MIDI を削除', navStems: 'ボーカル・ドラム・ベースなどを分離', navMidi: '各楽器の音符', navRestore: 'MP3 をきれいに', navRecognise: '録音から歌詞', navProcess: 'クリーンアップとマスタリング', navEditor: 'トリム、フェード、ノーマライズ', effectsTitle: '効果音', navEffects: '説明から短い音', foleyTitle: '動画の効果音', navFoley: '映像から音', navMidiEditor: '演奏・描画・音符の編集', editorStems: 'ステムは「ステムに分離」ツールからエディターで開けます。', source: '認識するもの', cloudFileOnly: 'クラウドではコンピューターのファイルのみ：録音は OpenRouter に送られます。', separationModel: '分離モデル', sepSix: '6 パート', sepSixHint: 'ドラム、ベース、ボーカル、ギター、ピアノ、その他 · HT-Demucs', sepVocal: 'ボーカルと伴奏', sepVocalHint: '最もきれいな声と声を抜いた伴奏 · Mel-Band RoFormer',
   },
   ko: {
+    sepSmallHint: '12개 스템 · 더 작은 모델', sepMediumHint: '12개 스템 · 더 큰 모델',
+    sepOverlap: '윈도우 겹침 시간(초)',
+    sepOverlapHint: '각 윈도우의 길이는 4초이며 기본적으로 2초씩 겹칩니다. 0으로 설정하면 겹치지 않습니다. 겹치는 시간이 짧을수록 처리 횟수가 줄어듭니다.',
     title: '도구', intro: '완성된 트랙을 분리하고, MIDI로 바꾸고, 복원하고, 가공하거나 — 소리를 처음부터 만듭니다.',
     track: '트랙', trackHint: '아래 도구가 이 트랙을 사용합니다', withTrack: '라이브러리의 트랙으로', withTrackHint: '위에서 고른 트랙을 사용합니다.',
     createNew: '새로 만들기', createNewHint: '트랙 불필요: 결과는 라이브러리에 나타납니다.',
@@ -153,6 +175,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: '언어', autoLanguage: '자동 감지', cloudKey: '클라우드 인식에는 OpenRouter 키가 필요합니다.', configure: '설정', saveText: '.txt 저장', download: (name, size) => `${name} 다운로드 — ${size}`, downloading: (name, done, total) => `${name} 다운로드 중 · ${done} / ${total}`, saveWav: 'WAV 저장', runsOn: where => `${where}에서 실행`, midiDeleteTitle: '이 트랙의 MIDI를 삭제할까요?', midiDeleteMessage: '이 트랙에서 채보하고 편집한 음표가 삭제됩니다. 트랙 자체는 남습니다.', midiDelete: 'MIDI 삭제', navStems: '보컬, 드럼, 베이스 등을 분리', navMidi: '악기별 음표', navRestore: 'MP3 정리', navRecognise: '녹음에서 가사', navProcess: '정리와 마스터링', navEditor: '자르기, 페이드, 노멀라이즈', effectsTitle: '효과음', navEffects: '설명으로 짧은 소리', foleyTitle: '동영상 효과음', navFoley: '화면으로 소리', navMidiEditor: '연주, 그리기, 음표 편집', editorStems: '스템은 「스템 분리」 도구에서 편집기로 엽니다.', source: '인식할 대상', cloudFileOnly: '클라우드에서는 컴퓨터의 파일만: 녹음이 OpenRouter로 전송됩니다.', separationModel: '분리 모델', sepSix: '6개 파트', sepSixHint: '드럼, 베이스, 보컬, 기타, 피아노, 나머지 · HT-Demucs', sepVocal: '보컬과 반주', sepVocalHint: '가장 깨끗한 목소리와 목소리를 뺀 반주 · Mel-Band RoFormer',
   },
   pt: {
+    sepSmallHint: '12 pistas · modelo menor', sepMediumHint: '12 pistas · modelo maior',
+    sepOverlap: 'Sobreposição das janelas (s)',
+    sepOverlapHint: 'Cada janela dura 4 s. A sobreposição padrão é de 2 s. Use 0 para desativá-la. Quanto menor a sobreposição, menos passagens serão necessárias.',
     title: 'Ferramentas', intro: 'Separe uma faixa pronta, transforme-a em MIDI, restaure, processe — ou crie um som do zero.',
     track: 'Faixa', trackHint: 'As ferramentas abaixo trabalham com ela', withTrack: 'Com uma faixa da biblioteca', withTrackHint: 'Trabalham com a faixa escolhida acima.',
     createNew: 'Criar algo novo', createNewHint: 'Não precisa de faixa: o resultado aparece na biblioteca.',
@@ -169,6 +194,9 @@ export const toolsPageStrings: Record<Language | 'sl', ToolsPageStrings> = {
     language: 'Idioma', autoLanguage: 'Detectar automaticamente', cloudKey: 'Para reconhecer na nuvem é preciso uma chave OpenRouter.', configure: 'Configurar', saveText: 'Salvar .txt', download: (name, size) => `Baixar ${name} — ${size}`, downloading: (name, done, total) => `Baixando ${name} · ${done} de ${total}`, saveWav: 'Salvar WAV', runsOn: where => `roda em ${where}`, midiDeleteTitle: 'Excluir o MIDI desta faixa?', midiDeleteMessage: 'As notas reconhecidas e editadas para esta faixa serão excluídas. A faixa em si permanece.', midiDelete: 'Excluir MIDI', navStems: 'Voz, bateria, baixo e mais separados', navMidi: 'Notas de cada instrumento', navRestore: 'Limpar um MP3', navRecognise: 'Letra de uma gravação', navProcess: 'Limpar e masterizar', navEditor: 'Cortar, fade, normalizar', effectsTitle: 'Efeitos sonoros', navEffects: 'Um som curto por descrição', foleyTitle: 'Som para vídeo', navFoley: 'Som a partir da imagem', navMidiEditor: 'Tocar, desenhar e editar notas', editorStems: 'Os stems abrem no editor pela ferramenta de stems.', source: 'O que reconhecer', cloudFileOnly: 'Na nuvem só um arquivo do computador: a gravação vai para o OpenRouter.', separationModel: 'Modelo de separação', sepSix: 'Seis partes', sepSixHint: 'Bateria, baixo, voz, guitarra, piano, o resto · HT-Demucs', sepVocal: 'Voz e acompanhamento', sepVocalHint: 'A voz mais limpa e o acompanhamento sem ela · Mel-Band RoFormer',
   },
   hu: {
+    sepSmallHint: '12 sáv · kisebb modell', sepMediumHint: '12 sáv · nagyobb modell',
+    sepOverlap: 'Ablakok átfedése (mp)',
+    sepOverlapHint: 'Az ablakok hossza 4 mp. Az alapértelmezett átfedés 2 mp, 0 esetén nincs átfedés. Kisebb átfedésnél kevesebb menet szükséges.',
     title: 'Eszközök', intro: 'Válaszd szét a kész sávot, alakítsd MIDI-vé, állítsd helyre vagy dolgozd fel — vagy készíts teljesen új hangot.',
     track: 'Sáv', trackHint: 'Az alábbi eszközök ezt a sávot használják', withTrack: 'Könyvtári sávval', withTrackHint: 'A fent kiválasztott sávon dolgozik.',
     createNew: 'Új létrehozása', createNewHint: 'Nem kell sáv. Az eredmény a könyvtárban jelenik meg.',

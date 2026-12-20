@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { djStemName, djStrings } from '../i18n/dj';
+import { toolsPageStrings } from '../i18n/toolsPage';
 import { translations } from '../i18n/translations';
 import { knownStemKey, stemNameKey } from './stemName';
+
+describe('separation settings', () => {
+  const units = {
+    de: '(s)', sl: '(s)', en: '(s)', ru: ', с', zh: '（秒）', ja: '（秒）', ko: '(초)', pt: '(s)', hu: '(mp)',
+  } satisfies Record<keyof typeof toolsPageStrings, string>;
+
+  it.each(Object.keys(units) as (keyof typeof units)[])('distinguishes model sizes and explains overlap in %s', language => {
+    const { sepSmallHint, sepMediumHint, sepOverlap, sepOverlapHint } = toolsPageStrings[language];
+    for (const hint of [sepSmallHint, sepMediumHint]) {
+      expect(hint).toMatch(/(?<!\d)12(?!\d)/);
+      expect(hint).toMatch(/\p{L}/u);
+      expect(hint).not.toMatch(/DeFormer/i);
+      expect(hint.length).toBeLessThanOrEqual(48);
+    }
+    expect(sepSmallHint.trim()).not.toBe(sepMediumHint.trim());
+    const unit = units[language];
+    expect(sepOverlap.endsWith(unit)).toBe(true);
+    expect(sepOverlap.slice(0, -unit.length).trim()).not.toBe('');
+    expect(sepOverlapHint.match(/\d+/g)).toEqual(expect.arrayContaining(['0', '2', '4']));
+  });
+});
 
 describe('stem names', () => {
   it('names the short id of an older separation like the long one', () => {
