@@ -20,8 +20,27 @@ const en = {
   cancel: 'Cancel',
 };
 
-export const nativeModelSetStrings: Record<Language, typeof en> = {
+export const nativeModelSetStrings: Record<Language | 'sl', typeof en> = {
   en,
+  sl: {
+    quality: 'Kakovost',
+    fromVram: gb => `od ${gb} GB grafičnega pomnilnika`,
+    recommended: 'priporočeno',
+    allVariants: 'Pokaži vse različice',
+    download: (name, size) => `Prenesi ${name} – ${size} GB`,
+    downloadSize: size => `Prenesi · ${size} GB`,
+    removeSet: name => `Izbriši nabor modelov „${name}“`,
+    partial: 'delno preneseno',
+    discardPartial: 'Izbriši nepopoln prenos',
+    removeSetConfirm: name => `Izbrišem nabor modelov „${name}“? Izbrisane bodo vse datoteke nabora, tudi tiste, ki jih uporabljajo drugi nabori. Te bo treba nato znova prenesti.`,
+    remove: 'Izbriši',
+    engineStage: 'Prenašam pogon',
+    modelStage: 'Prenašam model',
+    of: (done, total) => `${done} od ${total} GB`,
+    ready: 'Pripravljeno za ustvarjanje',
+    failed: 'Prenos je bil prekinjen.',
+    cancel: 'Prekliči',
+  },
   de: {
     quality: 'Qualität',
     fromVram: gb => `ab ${gb} GB Grafikspeicher`,

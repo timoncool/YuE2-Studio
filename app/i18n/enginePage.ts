@@ -2,7 +2,8 @@ import type { Language } from './translations';
 
 export const engineUpdateTarget = 'engines:updates';
 
-export const catalogueActions: Record<Language, [string, string, string, string, string]> = {
+export const catalogueActions: Record<Language | 'sl', [string, string, string, string, string]> = {
+  sl: ['Nov katalog', 'Uporabi katalog', 'Posodobi seznam modelov in nastavitve. Pogone in uteži prenesite posebej.', 'Nekateri vnosi niso združljivi s to različico.', 'Uporaba ni uspela. Preverite katalog in poskusite znova.'],
   en: ['New catalogue', 'Apply catalogue', 'Updates the available models and settings. Download engines and weights separately.', 'Some entries are incompatible with this Studio version.', 'Could not apply this version. Check the catalogue and try again.'],
   ru: ['Новый каталог', 'Применить каталог', 'Обновятся список моделей и настройки. Движки и веса скачиваются отдельно.', 'Часть записей несовместима с этой версией студии.', 'Не удалось применить эту версию. Проверьте каталог и повторите попытку.'],
   zh: ['新目录', '应用目录', '更新模型列表和设置。引擎和权重需另行下载。', '部分条目与此版本不兼容。', '无法应用此版本。请检查目录并重试。'],
@@ -13,12 +14,17 @@ export const catalogueActions: Record<Language, [string, string, string, string,
   de: ['Neuer Katalog', 'Katalog übernehmen', 'Aktualisiert Modellliste und Einstellungen. Engines und Gewichte separat herunterladen.', 'Einige Einträge sind mit dieser Version nicht kompatibel.', 'Übernahme fehlgeschlagen. Katalog prüfen und erneut versuchen.'],
 };
 
-export const modelPageLabels: Record<Language, {
+export const modelPageLabels: Record<Language | 'sl', {
   updates: string; current: string; vocals: string; instrumental: string; covers: string;
   otherEngines: string; experimental: string; details: string; ownRoles: string;
   needsDownload: string; unsupported: string; showUnsupported: string; shortNav: string;
   storageUsage: string; engines: string; builtIn: string; unsupportedEngine: string; noEngineDetails: string;
 }> = {
+  sl: { updates: 'Posodobitve', current: 'Vse je posodobljeno', vocals: 'Pesmi z vokalom', instrumental: 'Instrumentalna glasba in zvok', covers: 'Priredbe in glas',
+    otherEngines: 'Drugi pogoni · poskusno', experimental: 'Poskusno', details: 'Podrobnosti', ownRoles: 'Lasten nabor po vlogah',
+    needsDownload: 'Potreben je prenos', unsupported: 'Na tem računalniku ni na voljo', showUnsupported: 'Pokaži modele, ki na tem računalniku niso na voljo', shortNav: 'Modeli',
+    storageUsage: 'Prosto {free} od {total} · modeli zasedajo {used}', engines: 'Pogoni', builtIn: 'Vgrajeno',
+    unsupportedEngine: 'Na tem računalniku ni na voljo', noEngineDetails: 'Ni podatkov o pogonu.' },
   en: { updates: 'Updates', current: 'Up to date', vocals: 'Songs with vocals', instrumental: 'Instrumentals and sound', covers: 'Covers and voice',
     otherEngines: 'Other engines · experimental', experimental: 'Experimental', details: 'Details', ownRoles: 'Custom set by role',
     needsDownload: 'Download needed', unsupported: 'Unavailable on this computer', showUnsupported: 'Show what is unavailable on this computer', shortNav: 'Models',
@@ -61,7 +67,8 @@ export const modelPageLabels: Record<Language, {
     unsupportedEngine: 'Auf diesem Computer nicht verfügbar', noEngineDetails: 'Keine Informationen zur Engine-Version.' },
 };
 
-export const showUnsupportedEngines: Record<Language, string> = {
+export const showUnsupportedEngines: Record<Language | 'sl', string> = {
+  sl: 'Pokaži nepodprte pogone',
   en: 'Show unsupported engines',
   ru: 'Показать несовместимые движки',
   zh: '显示不兼容的引擎',
@@ -74,12 +81,18 @@ export const showUnsupportedEngines: Record<Language, string> = {
 
 
 /** The component catalogue line: the list number and date, when it was last checked, and a failed check. */
-export const componentCatalogueStrings: Record<Language, {
+export const componentCatalogueStrings: Record<Language | 'sl', {
   list: (sequence: number, date: string) => string;
   builtIn: string;
   checked: (when: string) => string;
   failed: (reason: string) => string;
 }> = {
+  sl: {
+    list: (sequence, date) => `Katalog komponent št. ${sequence} z dne ${date}`,
+    builtIn: 'vključeno v to različico',
+    checked: when => `preverjeno: ${when}`,
+    failed: reason => `Novejšega seznama ni bilo mogoče preveriti: ${reason}. Uporablja se shranjeni seznam.`,
+  },
   en: {
     list: (sequence, date) => `Component catalogue no. ${sequence} of ${date}`,
     builtIn: 'the one built into this version',
@@ -131,7 +144,8 @@ export const componentCatalogueStrings: Record<Language, {
 };
 
 /** The engine cards: their details, the models line, and a catalogue check that could not reach the site. */
-export const engineCardStrings: Record<Language, { retry: string; offline: string; unsupported: string }> = {
+export const engineCardStrings: Record<Language | 'sl', { retry: string; offline: string; unsupported: string }> = {
+  sl: { retry: 'Poskusi znova', offline: 'Novejšega seznama prenosov ni bilo mogoče poiskati: spletno mesto se ni odzvalo. Uporablja se shranjeni seznam.', unsupported: 'Ni na voljo' },
   en: { retry: 'Try again', offline: 'Could not check for a newer download list: the site did not answer. The saved list is in use.', unsupported: 'Not available' },
   ru: { retry: 'Повторить', offline: 'Не удалось проверить, есть ли список загрузок новее: сайт не ответил. Работает сохранённый список.', unsupported: 'Недоступен' },
   zh: { retry: '重试', offline: '无法检查是否有更新的下载列表：网站没有响应。正在使用已保存的列表。', unsupported: '不可用' },
@@ -142,7 +156,8 @@ export const engineCardStrings: Record<Language, { retry: string; offline: strin
   de: { retry: 'Erneut versuchen', offline: 'Es konnte nicht nach einer neueren Downloadliste gesucht werden: Die Website hat nicht geantwortet. Die gespeicherte Liste wird verwendet.', unsupported: 'Nicht verfügbar' },
 };
 
-export const enginePageStrings: Record<Language, readonly [string, string, string]> = {
+export const enginePageStrings: Record<Language | 'sl', readonly [string, string, string]> = {
+  sl: ['Modeli in pogoni', 'Preverjam …', 'Stanje ni na voljo'],
   en: ['Models and engines', 'Checking…', 'Status unavailable'],
   ru: ['Модели и движки', 'Проверка…', 'Статус недоступен'],
   zh: ['模型和引擎', '正在检查…', '无法获取状态'],
