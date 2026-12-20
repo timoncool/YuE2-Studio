@@ -16,6 +16,15 @@ describe('telling WebKitGTK from the other engines', () => {
     expect(isWebKitGtk(WEBKITGTK_VERSIONED)).toBe(true);
   });
 
+  it('keeps Linux DOM emulators on the regular media element path', () => {
+    const happyDom = 'Mozilla/5.0 (X11; Linux x64) AppleWebKit/537.36 (KHTML, like Gecko) HappyDOM/21.0.4';
+    const jsdom = 'Mozilla/5.0 (linux) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/26.1.0';
+    for (const agent of [happyDom, jsdom]) {
+      expect(isWebKitGtk(agent)).toBe(false);
+      expect(webAudioOutputHeardFor('auto', agent)).toBe(true);
+    }
+  });
+
   it('leaves WebView2, WKWebView, Chromium, Android and Firefox alone', () => {
     for (const agent of [WEBVIEW2, WKWEBVIEW, CHROME_LINUX, ANDROID, FIREFOX_LINUX]) expect(isWebKitGtk(agent)).toBe(false);
   });

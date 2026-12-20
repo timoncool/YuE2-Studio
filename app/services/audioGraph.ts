@@ -235,11 +235,16 @@ function feedWhenRunning(context: AudioContext): void {
   } catch (error) {
     // the element can be fed into one graph only: waiting for another attempt would never succeed
     pending = null;
+    console.error('[ERROR] the player could not be fed to the equalizer:', error);
     if (!graph) {
       stopWatching();
-      void context.close();
+      const reportCloseError = (problem: unknown) => console.error('[ERROR] the unused audio context could not close:', problem);
+      try {
+        void context.close?.().catch(reportCloseError);
+      } catch (problem) {
+        reportCloseError(problem);
+      }
     }
-    console.error('[ERROR] the player could not be fed to the equalizer:', error);
   }
 }
 

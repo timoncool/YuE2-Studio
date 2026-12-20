@@ -3,6 +3,9 @@ import { BufferMediaElement } from './bufferMedia';
 
 class BufferSource {
   buffer: AudioBuffer | null = null;
+  loop = false;
+  loopStart = 0;
+  loopEnd = 0;
   playbackRate = { value: 1, setValueAtTime: vi.fn() };
   connect = vi.fn();
   disconnect = vi.fn();
@@ -41,6 +44,55 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('loops on the audio clock across tempo changes without waiting for a UI tick', async () => {
+  const { media, context, sources } = setup();
+  const tick = vi.fn();
+  media.addEventListener('timeupdate', tick);
+  media.setLoop(1, 1.3);
+  await media.play();
+  expect(sources[0]).toMatchObject({ loop: true, loopStart: 1, loopEnd: 1.3 });
+  expect(sources[0].start).toHaveBeenCalledExactlyOnceWith(0, 0);
+  context.currentTime += 0.5;
+  expect(media.currentTime).toBe(0.5);
+  context.currentTime += 0.75;
+  expect(media.currentTime).toBeCloseTo(1.25);
+  context.currentTime += 0.25;
+  expect(media.currentTime).toBeCloseTo(1.2);
+  media.playbackRate = 2;
+  context.currentTime += 0.32;
+  expect(media.currentTime).toBeCloseTo(1.24);
+  expect(tick).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(250);
+  expect(tick).toHaveBeenCalledTimes(1);
+  expect(sources).toHaveLength(1);
+  media.setLoop(1.1, 1.5);
+  expect(media.currentTime).toBeCloseTo(1.24);
+  expect(sources[0]).toMatchObject({ loop: true, loopStart: 1.1, loopEnd: 1.5 });
+  context.currentTime += 0.2;
+  expect(media.currentTime).toBeCloseTo(1.24);
+  media.pause();
+  context.currentTime += 1;
+  expect(media.currentTime).toBeCloseTo(1.24);
+  await media.play();
+  expect(sources[1].start).toHaveBeenCalledWith(0, expect.closeTo(1.24));
+  expect(sources[1].loop).toBe(true);
+  media.currentTime = 1.4;
+  expect(sources[2].start).toHaveBeenCalledWith(0, 1.4);
+  context.currentTime += 0.1;
+  expect(media.currentTime).toBeCloseTo(1.2);
+  media.setLoop(0, 0);
+  expect(sources[2].loop).toBe(false);
+  context.currentTime += 0.4;
+  expect(media.currentTime).toBeCloseTo(2);
+  media.setLoop(1, 3);
+  media.src = '/another.wav';
+  await media.play();
+  expect(sources[3].loop).toBe(false);
+  expect(media.currentTime).toBe(0);
+  media.pause();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('shares a pending play and leaves an already playing source and clock alone', async () => {

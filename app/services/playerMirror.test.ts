@@ -22,6 +22,7 @@ class FakePlayer extends EventTarget {
 class FakeCopy extends EventTarget implements MirrorElement {
   src = '';
   paused = true;
+  ended = false;
   currentTime = 0;
   playbackRate = 1;
   defaultPlaybackRate = 1;
@@ -41,6 +42,7 @@ class FakeCopy extends EventTarget implements MirrorElement {
       get: () => time,
       set: (value: number) => {
         time = value;
+        this.ended = false;
         this.seeks.push(value);
       },
     });
@@ -87,11 +89,16 @@ const start = () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-it('never starts a second audible player when the mirror graph cannot be attached', async () => {
+it.each(['ok', 'throw', 'reject'])('never starts a second audible player when mirror attachment fails (close: %s)', async mode => {
   vi.useFakeTimers();
   vi.resetModules();
   const failure = new Error('graph unavailable');
-  const close = vi.fn(async () => {});
+  const closeFailure = new Error('close failed');
+  const close = vi.fn(() => {
+    if (mode === 'throw') throw closeFailure;
+    if (mode === 'reject') return Promise.reject(closeFailure);
+    return Promise.resolve();
+  });
   const play = vi.spyOn(FakeCopy.prototype, 'play');
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('navigator', { userAgent: 'Linux AppleWebKit/605.1.15' });
@@ -109,7 +116,9 @@ it('never starts a second audible player when the mirror graph cannot be attache
     player.paused = false;
     registerPlayer(player as unknown as HTMLMediaElement);
     ensureAudioGraph();
-    expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(logged).toHaveBeenNthCalledWith(1, expect.any(String), failure);
+    await Promise.resolve();
+    if (mode !== 'ok') expect(logged).toHaveBeenNthCalledWith(2, expect.any(String), closeFailure);
     player.tell('timeupdate');
     vi.advanceTimersByTime(1000);
     expect(play).not.toHaveBeenCalled();
@@ -258,6 +267,32 @@ describe('the silent copy of the player', () => {
     expect(copy.playbackRate).toBe(1.25);
     expect(copy.defaultPlaybackRate).toBe(1.25);
     expect(copy.preservesPitch).toBe(false);
+  });
+
+  it('waits at the end instead of replaying a copy that finished 50 ms early', () => {
+    const { player, copy, clock } = start();
+    player.currentSrc = 'song';
+    player.currentTime = 9.95;
+    player.paused = false;
+    player.tell('play');
+    copy.currentTime = 10;
+    copy.paused = true;
+    copy.ended = true;
+    player.tell('timeupdate');
+    clock.ticks.forEach(tick => tick());
+    expect(copy.plays).toBe(1);
+    expect(copy.currentTime).toBe(10);
+    player.currentTime = 0;
+    player.tell('play');
+    expect(copy.currentTime).toBe(0);
+    expect(copy.plays).toBe(2);
+    copy.currentTime = 10;
+    copy.paused = true;
+    copy.ended = true;
+    player.currentTime = 4;
+    player.tell('seeked');
+    expect(copy.currentTime).toBe(4);
+    expect(copy.plays).toBe(3);
   });
 
   it('asks again on the next tick when its play was refused', async () => {

@@ -29,6 +29,11 @@ export class BufferMediaElement extends EventTarget {
   private loading: Promise<AudioBuffer | null> | null = null;
   private request: AbortController | null = null;
   private source: AudioBufferSourceNode | null = null;
+  private loopStart = 0;
+  private loopEnd = 0;
+  private loopBuffer: AudioBuffer | null = null;
+  private intro: AudioBufferSourceNode | null = null;
+  private scheduledAt = 0;
   /** Media time at `anchorAt` (context time) while playing; the position while paused. */
   private anchorTime = 0;
   private anchorAt = 0;
@@ -68,6 +73,7 @@ export class BufferMediaElement extends EventTarget {
   /** Back to the start, paused, as HTMLMediaElement.load() leaves it; audio already decoded or loading is kept. */
   load(): void {
     this.stopPlayback();
+    this.setLoop(0, 0);
     this.paused = true;
     this.ended = false;
     this.anchorTime = 0;
@@ -81,16 +87,65 @@ export class BufferMediaElement extends EventTarget {
 
   get duration(): number { return this.buffer ? this.buffer.duration : NaN; }
 
+  private get looping(): boolean {
+    return this.loopEnd > this.loopStart && this.loopStart < this.duration;
+  }
+
+  /** A short stem that overlaps the loop runs through its silent tail on the deck clock. */
+  get playbackEnd(): number {
+    return this.looping ? Math.max(this.duration, this.loopEnd) : this.duration;
+  }
+
+  setLoop(start: number, end: number): void {
+    if (this.loopStart === start && this.loopEnd === end) return;
+    const position = this.currentTime;
+    const padded = this.loopBuffer !== null;
+    this.loopStart = start;
+    this.loopEnd = end;
+    this.loopBuffer = null;
+    if (!this.source) return;
+    if (!this.looping && position >= this.duration) {
+      this.pause();
+      this.anchorTime = this.duration;
+      return;
+    }
+    if (padded || (this.looping && (end > this.duration || position >= end))) {
+      this.startSource(position);
+      return;
+    }
+    this.anchorTime = position;
+    this.anchorAt = this.context.currentTime;
+    this.configureLoop(this.source);
+  }
+
+  private configureLoop(source: AudioBufferSourceNode): void {
+    if (!this.looping) {
+      source.loop = false;
+      return;
+    }
+    source.loopStart = this.loopBuffer ? 0 : this.loopStart;
+    source.loopEnd = this.loopBuffer ? this.loopEnd - this.loopStart : this.loopEnd;
+    source.loop = true;
+  }
+
+  private positionAt(time: number): number {
+    if (!this.looping) return Math.min(this.duration, time);
+    if (time < this.loopEnd - 1e-9) return time;
+    const length = this.loopEnd - this.loopStart;
+    const offset = (time - this.loopStart) % length;
+    return this.loopStart + (length - offset < 1e-9 ? 0 : offset);
+  }
+
   /** The decoded audio, once loaded: the decks reuse it for scratching. */
   get decoded(): AudioBuffer | null { return this.buffer; }
 
   get currentTime(): number {
     if (this.paused || !this.source) return this.anchorTime;
     const time = this.anchorTime + (this.context.currentTime - this.anchorAt) * this.rate;
-    return this.buffer ? Math.min(this.buffer.duration, time) : time;
+    return this.positionAt(time);
   }
   set currentTime(value: number) {
-    const limit = this.buffer ? this.buffer.duration : Number.MAX_SAFE_INTEGER;
+    const limit = this.buffer ? this.playbackEnd : Number.MAX_SAFE_INTEGER;
     const time = Math.max(0, Math.min(limit, Number.isFinite(value) ? value : 0));
     this.ended = false;
     if (this.paused || !this.source) {
@@ -103,10 +158,16 @@ export class BufferMediaElement extends EventTarget {
   get playbackRate(): number { return this.rate; }
   set playbackRate(value: number) {
     const rate = Number.isFinite(value) && value > 0 ? value : 1;
+    if (rate === this.rate) return;
     if (this.source) {
       // re-anchor so the clock stays continuous across the change
       this.anchorTime = this.currentTime;
       this.anchorAt = this.context.currentTime;
+      if (this.scheduledAt > this.anchorAt) {
+        this.rate = rate;
+        this.startSource(this.anchorTime);
+        return;
+      }
       this.source.playbackRate.setValueAtTime(rate, this.context.currentTime);
     }
     this.rate = rate;
@@ -120,7 +181,7 @@ export class BufferMediaElement extends EventTarget {
     const buffer = this.buffer ?? await this.decode();
     if (playback !== this.playbackGeneration) return;
     if (!buffer) throw new Error(this.error?.message ?? 'Unable to play this audio file.');
-    if (this.ended || this.anchorTime >= buffer.duration) this.anchorTime = 0;
+    if (!this.looping && (this.ended || this.anchorTime >= buffer.duration)) this.anchorTime = 0;
     this.ended = false;
     this.startSource(this.anchorTime);
     this.emit('play');
@@ -138,8 +199,23 @@ export class BufferMediaElement extends EventTarget {
     const buffer = this.buffer;
     if (!buffer) return;
     this.stopPlayback();
+    this.anchorTime = this.positionAt(time);
+    let offset = this.anchorTime;
+    if (this.looping && this.loopEnd > buffer.duration) {
+      // Copy only the loop window. Its zero-filled suffix lasts to the deck's loopOut.
+      if (!this.loopBuffer) {
+        const frames = Math.ceil((this.loopEnd - this.loopStart) * buffer.sampleRate);
+        const first = Math.round(this.loopStart * buffer.sampleRate);
+        this.loopBuffer = this.context.createBuffer(buffer.numberOfChannels, frames, buffer.sampleRate);
+        for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+          this.loopBuffer.getChannelData(channel).set(buffer.getChannelData(channel).subarray(first, first + frames));
+        }
+      }
+      offset = Math.max(0, this.anchorTime - this.loopStart);
+    }
     const source = this.context.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.loopBuffer ?? buffer;
+    this.configureLoop(source);
     source.playbackRate.value = this.rate;
     source.connect(this.destination);
     source.onended = () => {
@@ -153,9 +229,22 @@ export class BufferMediaElement extends EventTarget {
       this.emit('timeupdate');
       this.emit('ended');
     };
-    this.anchorTime = Math.min(time, buffer.duration);
     this.anchorAt = this.context.currentTime;
-    source.start(0, this.anchorTime);
+    if (this.loopBuffer && this.anchorTime < this.loopStart) {
+      // Play the first pass from the original and schedule the next pass on the audio clock.
+      const intro = this.context.createBufferSource();
+      intro.buffer = buffer;
+      intro.playbackRate.value = this.rate;
+      intro.connect(this.destination);
+      intro.onended = () => {
+        intro.disconnect();
+        if (this.intro === intro) this.intro = null;
+      };
+      intro.start(this.anchorAt, this.anchorTime);
+      this.intro = intro;
+      this.scheduledAt = this.anchorAt + (this.loopEnd - this.anchorTime) / this.rate;
+    }
+    source.start(this.scheduledAt, offset);
     this.source = source;
     this.timer = setInterval(() => this.emit('timeupdate'), 250);
   }
@@ -166,6 +255,13 @@ export class BufferMediaElement extends EventTarget {
     const source = this.source;
     this.source = null;
     this.stopTimer();
+    if (this.intro) {
+      this.intro.onended = null;
+      this.intro.stop();
+      this.intro.disconnect();
+      this.intro = null;
+    }
+    this.scheduledAt = 0;
     if (!source) return;
     source.onended = null;
     source.stop();
@@ -218,6 +314,7 @@ export class BufferMediaElement extends EventTarget {
     this.request = null;
     this.loading = null;
     this.stopPlayback();
+    this.setLoop(0, 0);
     this.buffer = null;
     this.readyState = 0;
     this.anchorTime = 0;

@@ -24,9 +24,10 @@ export type WebAudioOutputChoice = 'auto' | 'on' | 'off';
 const STORE = 'studio:web-audio-output';
 const CHOICES: readonly WebAudioOutputChoice[] = ['auto', 'on', 'off'];
 
-/** WebKitGTK, the engine of the studio's Linux window: Linux and AppleWebKit, not a Chromium build. */
+/** The GTK port can omit Safari; Chromium and DOM emulators also advertise AppleWebKit. */
 export function isWebKitGtk(agent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
-  return /Linux/.test(agent) && /AppleWebKit/.test(agent) && !/Chrome|Chromium|Android|Edg\//.test(agent);
+  return /\bLinux\b/.test(agent) && /\bAppleWebKit\/\d+/.test(agent) &&
+    !/\b(?:Chrome|Chromium|Android|Edg|HappyDOM|jsdom)\b/i.test(agent);
 }
 
 export function webAudioOutputChoice(): WebAudioOutputChoice {

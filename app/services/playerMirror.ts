@@ -17,7 +17,7 @@ type Media = Pick<HTMLMediaElement,
   | 'addEventListener' | 'removeEventListener'>;
 
 export type MirrorElement = Pick<HTMLMediaElement,
-  'src' | 'paused' | 'currentTime' | 'playbackRate' | 'defaultPlaybackRate' | 'preservesPitch' | 'crossOrigin' | 'preload' | 'volume'
+  'src' | 'paused' | 'ended' | 'currentTime' | 'playbackRate' | 'defaultPlaybackRate' | 'preservesPitch' | 'crossOrigin' | 'preload' | 'volume'
   | 'play' | 'pause' | 'load' | 'removeAttribute'>;
 
 export interface PlayerMirror {
@@ -66,6 +66,8 @@ export function mirrorPlayer(
     if (element.defaultPlaybackRate !== player.defaultPlaybackRate) element.defaultPlaybackRate = player.defaultPlaybackRate;
     if (element.preservesPitch !== player.preservesPitch) element.preservesPitch = player.preservesPitch;
     const playing = !player.paused && !player.ended;
+    // play() rewinds an ended element. Wait for the player to leave the end margin.
+    if (element.ended && player.currentTime >= element.currentTime - MIRROR_DRIFT_SECONDS) return;
     const drift = Math.abs(element.currentTime - player.currentTime);
     // while playing the copy runs on its own clock and is put back past the margin; paused, it sits where the player does
     if (drift > MIRROR_DRIFT_SECONDS || (!playing && drift > 0.01)) {
@@ -75,7 +77,7 @@ export function mirrorPlayer(
         // not seekable yet: the next event puts it right
       }
     }
-    if (playing && (element.paused || retry)) {
+    if (playing && !element.ended && (element.paused || retry)) {
       retry = false;
       playCopy();
     } else if (!playing && !element.paused) {
