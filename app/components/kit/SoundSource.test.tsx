@@ -12,8 +12,9 @@ vi.mock('../../services/studioQueries', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/studioQueries')>(),
   useLibrarySongs,
 }));
+let language: 'en' | 'sl';
 vi.mock('../../context/I18nContext', () => ({
-  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => String(count) }),
+  useI18n: () => ({ language, t: (key: string) => key, songCount: (count: number) => String(count) }),
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +25,7 @@ const fetchAudio = vi.fn(async () => Response.json({
 }));
 
 beforeEach(() => {
+  language = 'en';
   localStorage.removeItem('studio.soundSource.sound-source-test');
   useLibrarySongs.mockReturnValue({ isSuccess: true, data: [], error: null });
   fetchAudio.mockClear();
@@ -146,6 +148,26 @@ const recordingMic = {
 const idleMic = { ...recordingMic, recording: false, recording_id: null, seconds: null, level: 0 };
 const originalTake: SoundPick = { songId: 'original', title: 'Original take', origin: 'mic', seconds: 5 };
 const micButton = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
+
+it('renders Slovenian source choices and the elapsed and minimum recording times', async () => {
+  language = 'sl';
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(idleMic))
+    .mockResolvedValueOnce(Response.json(startedMic))
+    .mockResolvedValueOnce(Response.json(recordingMic))
+    .mockResolvedValueOnce(Response.json({ discarded: true }))
+    .mockResolvedValueOnce(Response.json(idleMic)));
+  mount({ sources: ['library', 'mic', 'file'], need: { min: 8, good: 10, max: 20 } });
+  expect([...host.querySelectorAll('[role=radio]')].map(option => option.textContent))
+    .toEqual(['Knjižnica', 'Mikrofon', 'Datoteka']);
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-value=mic]')!.click());
+  vi.spyOn(person, 'byPerson').mockReturnValue(true);
+  act(() => micButton('Snemaj').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(host.textContent).toContain('0:02 · potrebno vsaj 0:08');
+  await act(async () => micButton('Prekliči').click());
+});
 
 it('keeps the original take selected and in the library when the re-record countdown is canceled', async () => {
   vi.useFakeTimers();

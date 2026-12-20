@@ -42,8 +42,9 @@ export const recordingTime = (seconds: number) => `${Math.floor(seconds / 60)}:$
 const remote = typeof window !== 'undefined' && !['localhost', '127.0.0.1', '[::1]', 'tauri.localhost'].includes(window.location.hostname)
   && window.location.protocol !== 'tauri:';
 const os = typeof navigator === 'undefined' ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : /Mac/i.test(navigator.userAgent) ? 'mac' : 'linux';
-const microphoneChanged: Record<Language, (name: string) => string> = {
+const microphoneChanged: Record<Language | 'sl', (name: string) => string> = {
   de: name => `Das gewählte Mikrofon wurde getrennt. Jetzt wird „${name}“ verwendet.`,
+  sl: name => `Izbrani mikrofon se je odklopil. Zdaj se uporablja „${name}“.`,
   en: name => `The selected microphone disconnected. Now using “${name}”.`,
   ru: name => `Выбранный микрофон отключился. Теперь используется «${name}».`,
   zh: name => `所选麦克风已断开。现在使用“${name}”。`,
@@ -53,11 +54,16 @@ const microphoneChanged: Record<Language, (name: string) => string> = {
   hu: name => `A kiválasztott mikrofon levált. Most a(z) „${name}” van használatban.`,
 };
 
-const recordingStopErrors: Record<Language, Record<'recording_id_required' | 'recording_mismatch' | 'not_recording', string>> = {
+const recordingStopErrors: Record<Language | 'sl', Record<'recording_id_required' | 'recording_mismatch' | 'not_recording', string>> = {
   de: {
     recording_id_required: 'Die Mikrofonaufnahme konnte nicht zugeordnet werden.',
     recording_mismatch: 'Es läuft eine andere Aufnahme. Sie wurde nicht gestoppt.',
     not_recording: 'Das Mikrofon nimmt nicht mehr auf.',
+  },
+  sl: {
+    recording_id_required: 'Posnetka z mikrofona ni bilo mogoče povezati.',
+    recording_mismatch: 'Teče drugo snemanje. Ni bilo ustavljeno.',
+    not_recording: 'Mikrofon ne snema več.',
   },
   en: {
     recording_id_required: 'The microphone recording could not be identified.',

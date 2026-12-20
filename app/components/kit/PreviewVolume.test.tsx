@@ -4,8 +4,9 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewVolume, usePreviewVolume } from './PreviewVolume';
 
+let language: 'en' | 'sl';
 vi.mock('../../context/I18nContext', () => ({
-  useI18n: () => ({ language: 'en' }),
+  useI18n: () => ({ language }),
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,6 +21,7 @@ function Preview({ audio = null }: { audio?: HTMLAudioElement | null }) {
 }
 
 beforeEach(() => {
+  language = 'en';
   localStorage.removeItem(storageKey);
   host = document.createElement('div');
   document.body.append(host);
@@ -58,6 +60,13 @@ it('keeps the source and trim previews in sync without restarting either player'
   changeVolume(13);
   expect([a.volume, b.volume]).toEqual([0.13, 0.13]);
   expect([...host.querySelectorAll('input')].map(input => input.value)).toEqual(['13', '13']);
+});
+
+it('labels the slider in Slovenian with the current volume', () => {
+  language = 'sl';
+  mount();
+  changeVolume(37);
+  expect(slider().labels?.[0].textContent).toBe('Glasnost predogleda: 37%');
 });
 
 it('shows 50% in a new profile', () => {
