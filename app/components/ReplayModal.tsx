@@ -8,6 +8,7 @@ import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
 import { recipeText } from '../i18n/musicRecipes';
+import { replayDuration } from '../i18n/replayDuration';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { nativeMusicEngineName, parseDuration } from '../services/nativeLibrary';
 import { pinnedGenerationSeed } from '../services/generationInputs';
@@ -49,6 +50,20 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
   const saved = songRecipe(song);
   const recipeReplay = saved?.label;
   const parameters = (settings.parameters ?? {}) as RecipeParameters;
+  let durationLabel: string | undefined;
+  if (saved?.recipe.family === 'ace_music'
+    && (song.ditModel === 'acemusic-cpp' || song.ditModel === 'hotstep' || audioCpp)) {
+    const { fields } = saved.recipe;
+    const mode = parameters.duration_mode;
+    const seconds = settings.duration_seconds;
+    if (parameters.auto_duration === true && fields.some(field => field?.key === 'auto_duration' && field.type === 'boolean')) {
+      durationLabel = replayDuration[language].auto;
+    } else if ((mode === 'target' || mode === 'limit')
+      && typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+      && fields.some(field => field?.key === 'duration_mode' && field.type === 'select')) {
+      durationLabel = replayDuration[language][mode](seconds);
+    }
+  }
   const stepControl = saved && activeRecipeFields(saved.recipe, parameters).find(field => field.key === 'steps');
   const supportsSteps = !recipeReplay || Boolean(stepControl);
   const audioCppFamily = audioCpp ? savedProfile : null;
@@ -134,6 +149,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
         <div className="space-y-3 p-5">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
           <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{recipeReplay ? recipeReplay : hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native || audioCpp ? nativeMusicEngineName(song.ditModel) : <>{t('replayHint')}{' '}<Hint text={t('replayHintMore')} /></>}</p>
+          {durationLabel && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{durationLabel}</p>}
           {(song.lmModel || song.replayModelFiles?.length) && (
             <div className="break-all text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               <p>{[nativeMusicSourceStrings[language].model, song.lmModel].filter(Boolean).join(' · ')}</p>

@@ -26,6 +26,61 @@ function open(record: NativeLibrarySong) {
   /></I18nProvider>);
 }
 
+const flash = {
+  family: 'ace_music', title: 'Flash', variant: 'Q8',
+  fields: [
+    { key: 'auto_duration', type: 'boolean', default: false },
+    { key: 'duration_mode', type: 'select', options: ['target', 'limit'], default: 'target' },
+  ],
+};
+
+describe('saved duration in replay', () => {
+  it('shows Auto instead of the metadata duration or a stale limit', () => {
+    const html = open({
+      ...migrated, engine_id: 'acemusic-cpp', metadata: { duration_seconds: 97 },
+      generation_settings: { recipe: flash, parameters: { auto_duration: true, duration_mode: 'limit' } },
+    });
+    expect(html).toContain('Duration: Auto</p>');
+    expect(html).not.toContain('97 s');
+    expect(html).not.toContain('no longer than');
+  });
+
+  it.each([
+    ['hotstep', 'target', 120, 'Duration: about 120 s'],
+    ['audio.cpp', 'limit', 120.5, 'Duration: no longer than 120.5 s'],
+  ] as const)('shows the original %s plan rather than the file length', (engine_id, mode, seconds, label) => {
+    const html = open({
+      ...migrated, engine_id, metadata: { duration_seconds: 97 },
+      generation_settings: { recipe: flash, parameters: { auto_duration: false, duration_mode: mode }, duration_seconds: seconds },
+    });
+    expect(html).toContain(label);
+    expect(html).not.toContain('97 s');
+    expect(html).not.toContain('duration_mode');
+  });
+
+  it.each([undefined, '120', 0, -1, NaN, Infinity])('omits invalid planned seconds: %s', duration_seconds => {
+    expect(open({
+      ...migrated, engine_id: 'hotstep',
+      generation_settings: { recipe: flash, parameters: { duration_mode: 'target' }, duration_seconds },
+    })).not.toContain('Duration:');
+  });
+
+  it('does not infer a mode from defaults, unrelated recipes or undeclared controls', () => {
+    const parameters = { auto_duration: true, duration_mode: 'limit' };
+    const record = { ...migrated, engine_id: 'audio.cpp' };
+    for (const settings of [
+      { recipe: flash, parameters: {} },
+      { recipe: flash, parameters: { duration_mode: 'unknown' } },
+      { recipe: { ...flash, fields: [] }, parameters },
+      { recipe: { ...flash, fields: [{ key: 'auto_duration', type: 'select' }, { key: 'duration_mode', type: 'text' }] }, parameters },
+      { recipe: { ...flash, family: 'yue2' }, parameters },
+    ]) {
+      expect(open({ ...record, generation_settings: { ...settings, duration_seconds: 120 } })).not.toContain('Duration:');
+    }
+    expect(open({ ...record, engine_id: 'recipe-v1', generation_settings: { recipe: flash, parameters } })).not.toContain('Duration:');
+  });
+});
+
 describe('saved model requirements in replay', () => {
   it('takes optional step limits and the runtime label from a saved recipe only', () => {
     const recipe = { title: 'Night Singer', variant: 'Q4', engine_title: 'Night Runtime', fields: [] };
@@ -163,9 +218,9 @@ describe('saved model requirements in replay', () => {
 
   it('does not post fractional steps from a saved Flash recipe', async () => {
     const song = mapNativeLibrarySong({
-      ...migrated, engine_id: 'hotstep', generation_settings: {
-        recipe: { title: 'Flash', variant: 'Q8', fields: [{ key: 'steps', type: 'integer', min: 1, max: 30, default: 12 }] },
-        parameters: { steps: 12 },
+      ...migrated, engine_id: 'hotstep', metadata: { duration_seconds: 97 }, generation_settings: {
+        recipe: { ...flash, fields: [...flash.fields, { key: 'steps', type: 'integer', min: 1, max: 30, default: 12 }] },
+        parameters: { steps: 12, duration_mode: 'target' }, duration_seconds: 120, seed: 42,
       },
     });
     const post = vi.fn(async () => Response.json({ id: 'accepted' }));
@@ -176,6 +231,8 @@ describe('saved model requirements in replay', () => {
     const root = createRoot(mount);
     try {
       await act(async () => root.render(<I18nProvider><ReplayModal song={song} clientRef="steps" onClose={() => {}} onQueued={() => {}} /></I18nProvider>));
+      expect(mount.textContent).toContain('Duration: about 120 s');
+      expect(mount.querySelector<HTMLInputElement>('input[inputmode="numeric"]')?.placeholder).toBe('42');
       const input = mount.querySelector<HTMLInputElement>('input[type="number"]')!;
       const submit = [...mount.querySelectorAll('button')].find(button => /re-render/i.test(button.textContent ?? ''))!;
       const enter = async (value: string) => act(async () => {
