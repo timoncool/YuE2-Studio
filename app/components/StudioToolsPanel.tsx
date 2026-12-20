@@ -62,6 +62,7 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
 const separatorNames = {
   htdemucs: 'HT-Demucs 6 stems',
+  bs_roformer_sw: 'BS-RoFormer-SW',
   roformer: 'Mel-Band RoFormer',
   deformer_s: 'DeFormer S',
   deformer_m: 'DeFormer M',
@@ -465,6 +466,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 : <ToolState tone="missing">{stemMissingSize ? page.needsDownload(stemMissingSize) : page.needsDownloadShort}</ToolState>)}
           description={selectedEngine === 'deformer_s' ? page.sepSmallHint
             : selectedEngine === 'deformer_m' ? page.sepMediumHint
+            : selectedEngine === 'bs_roformer_sw' ? `${page.sepSix}: ${status?.stems.map(stemLabel).join(', ')}`
             : selectedEngine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
           action={<>
           {download && downloadLabel && (downloadingModel || !status?.ready) ? (
@@ -522,14 +524,18 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               onChange={engine => void saveSettings({
                 ...settings, engine,
                 // An empty selection asks the service for all channels of the new family.
-                stems: isDeformer(engine) !== isDeformer(selectedEngine) ? [] : settings.stems,
+                stems: isDeformer(engine) !== isDeformer(selectedEngine)
+                  || (engine === 'bs_roformer_sw' && selectedEngine === 'roformer')
+                  || (engine === 'roformer' && selectedEngine === 'bs_roformer_sw') ? [] : settings.stems,
               })} disabled={settingsDisabled || !status}
               models={([
                 { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
+                { id: 'bs_roformer_sw', name: separatorNames.bs_roformer_sw, hint: page.sepSix },
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
                 { id: 'deformer_s', name: separatorNames.deformer_s, hint: page.sepSmallHint },
                 { id: 'deformer_m', name: separatorNames.deformer_m, hint: page.sepMediumHint },
-              ] as const).filter(model => !isDeformer(model.id) || typeof status?.engines?.[model.id]?.ready === 'boolean').map(model => {
+              ] as const).filter(model => model.id === 'htdemucs' || model.id === 'roformer'
+                || typeof status?.engines?.[model.id]?.ready === 'boolean').map(model => {
                 if (model.id === downloadEngine) return model;
                 if (!status || model.id !== status.engine) {
                   const ready = status?.engines?.[model.id]?.ready;

@@ -179,7 +179,7 @@ it('offers only DeFormer variants with boolean readiness and keeps legacy settin
     expect(save).toHaveBeenCalledExactlyOnceWith({ engine: 'htdemucs', stems: ['vocals'], runtime: 'cpu' });
     expect(panel.host.querySelector('[role="spinbutton"]')).toBeNull();
 
-    engines = { deformer_s: { ready: 'false' }, deformer_m: null };
+    engines = { deformer_s: { ready: 'false' }, deformer_m: null, bs_roformer_sw: { ready: 'true' } };
     await panel.tick(1000);
     expect(cards()).toHaveLength(2);
     engines = { deformer_s: { ready: false }, deformer_m: {} };
@@ -190,6 +190,89 @@ it('offers only DeFormer variants with boolean readiness and keeps legacy settin
     await panel.tick(1000);
     expect(cards()).toHaveLength(3);
     expect(cards()[2].textContent).toContain('DeFormer M');
+  } finally {
+    await panel.close();
+  }
+});
+
+it('keeps BS-RoFormer-SW distinct during installation and shares channel choices only with HT-Demucs', async () => {
+  const panel = restorePanel();
+  const page = toolsPageStrings.en;
+  const name = 'BS-RoFormer-SW';
+  const six = ['bass', 'drums', 'other', 'vocals', 'guitar', 'piano'];
+  const channels = { htdemucs: six, bs_roformer_sw: six, roformer: ['vocals', 'instrumental'], deformer_s: DEFORMER_STEMS };
+  type Settings = { engine: keyof typeof channels; stems: string[]; runtime: string; overlap_seconds: number };
+  const initial: Settings = { engine: 'htdemucs', stems: ['guitar'], runtime: 'auto', overlap_seconds: 1.2 };
+  let settings = initial;
+  const save = vi.fn((body: Settings) => {
+    settings = { ...body, stems: body.stems.length ? body.stems : [...channels[body.engine]] };
+    return Response.json(settings);
+  });
+  let installed = false;
+  const transfer = { engine: 'bs_roformer_sw', asset_id: 'set', downloaded_bytes: 100, total_bytes: 400, done: false };
+  let download: typeof transfer | null = null;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') {
+      const { engine } = settings;
+      const ready = engine !== 'bs_roformer_sw' || installed;
+      return Response.json({
+        ...separationReady, engine, settings, ready, download, stems: channels[engine],
+        engines: { htdemucs: { ready: true }, bs_roformer_sw: { ready: installed }, roformer: { ready: true }, deformer_s: { ready: true } },
+        model: { ...separationReady.model, id: engine, label: engine === 'bs_roformer_sw' ? name : 'Other separator', installed: ready },
+        missing_bytes: ready ? 0 : 400,
+      });
+    }
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === '/v1/separation/install' && init?.method === 'POST') {
+      download = transfer;
+      return Response.json({ started: true });
+    }
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const card = (label: string) => [...panel.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .find(button => button.textContent?.startsWith(label))!;
+  const choose = async (label: string, engine: Settings['engine'], stems: string[]) => {
+    await act(async () => card(label).click());
+    expect(save).toHaveBeenLastCalledWith({ ...initial, engine, stems });
+    expect(card(label).getAttribute('aria-checked')).toBe('true');
+  };
+  const boxes = () => [...panel.host.querySelectorAll('main [role="checkbox"]')];
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(card(name).textContent).toContain(page.sepSix);
+    expect(card(name).textContent).toContain(page.needsDownloadShort);
+    expect(card(page.sepVocal).textContent).toContain(page.modelInstalled);
+    expect(card(page.sepSix).textContent).toContain(page.modelInstalled);
+    await choose(name, 'bs_roformer_sw', ['guitar']);
+    expect(boxes().map(box => box.textContent)).toEqual(['Bass', 'Drums', en.stem_other, 'Vocals', 'Guitar', 'Piano']);
+    expect(panel.host.textContent).toContain(`${page.sepSix}: ${boxes().map(box => box.textContent).join(', ')}`);
+    expect(panel.host.textContent).not.toContain(en.stemsHint);
+    await act(async () => panel.button(page.download(name, formatSize(400, 'en')))!.click());
+    await choose(page.sepSix, 'htdemucs', ['guitar']);
+    expect(panel.host.querySelector('main section > header')?.textContent)
+      .toContain(page.downloading(name, formatSize(100, 'en'), formatSize(400, 'en')));
+    installed = true;
+    download = null;
+    await panel.tick(1000);
+    expect(card(name).textContent).toContain(page.modelInstalled);
+    await choose(name, 'bs_roformer_sw', ['guitar']);
+    expect(panel.button(en.stemsStart)?.disabled).toBe(false);
+    await choose(page.sepVocal, 'roformer', []);
+    expect(boxes()).toHaveLength(2);
+    await choose(name, 'bs_roformer_sw', []);
+    expect(boxes()).toHaveLength(6);
+    expect(boxes().every(box => box.getAttribute('aria-checked') === 'true')).toBe(true);
+    await choose('DeFormer S', 'deformer_s', []);
+    await choose(name, 'bs_roformer_sw', []);
+    expect(panel.host.querySelector('[role="spinbutton"]')).toBeNull();
+    expect(panel.host.textContent).not.toContain(page.sepOverlap);
+    await choose('DeFormer S', 'deformer_s', []);
+    expect(panel.host.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('1.2');
   } finally {
     await panel.close();
   }
