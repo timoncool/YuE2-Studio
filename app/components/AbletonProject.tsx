@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { PrimaryButton } from './kit/Buttons';
 import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
@@ -27,25 +27,30 @@ const forget = (id: string) => void fetch(apiUrl(`/v1/exports/live/${encodeURICo
  * has now: the song on a track that plays, its stems on tracks switched off,
  * its MIDI on MIDI tracks. A new zip is made each time.
  */
-export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
+export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => (
+  <SongProject key={songId} songId={songId} />
+);
+
+const SongProject: React.FC<{ songId: string }> = ({ songId }) => {
   const { t } = useI18n();
   const [made, setMade] = useState<Made | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const held = useRef<string | null>(null);
+  const generation = useRef(0);
 
   const letGo = () => {
     if (held.current) forget(held.current);
     held.current = null;
   };
 
-  useEffect(() => {
-    setMade(null);
-    setError(null);
-    return letGo;
-  }, [songId]);
+  useLayoutEffect(() => () => {
+    generation.current++;
+    letGo();
+  }, []);
 
   const make = async () => {
+    const request = ++generation.current;
     setBusy(true);
     setError(null);
     letGo();
@@ -54,12 +59,17 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
       const response = await fetch(apiUrl('/v1/exports/live'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ song_id: songId }) });
       const answer = await response.json().catch(() => null);
       if (!response.ok) throw new Error(answer?.error ?? `HTTP ${response.status}`);
-      held.current = String(answer.id);
+      const id = String(answer.id);
+      if (request !== generation.current) {
+        forget(id);
+        return;
+      }
+      held.current = id;
       setMade(answer as Made);
     } catch (reason) {
-      setError(failureOf('exportLive', reason));
+      if (request === generation.current) setError(failureOf('exportLive', reason));
     } finally {
-      setBusy(false);
+      if (request === generation.current) setBusy(false);
     }
   };
 
