@@ -753,7 +753,8 @@ function AppContent() {
   const selectedSongRef = useRef<Song | null>(null);
   const loadedTrackRef = useRef<(Pick<Song, 'id' | 'activeVersion'> & {
     controller: AbortController;
-    recovery: 'available' | 'checking' | 'spent';
+    recovery: 'available' | 'checking' | 'spent' | 'missing';
+    wantsPlay: boolean;
     retryVersion?: string;
   }) | null>(null);
   const changePlaybackRate = useCallback((rate: number) => {
@@ -1113,21 +1114,50 @@ function AppContent() {
   const libraryQueue = useMemo(() => foldStems(librarySongs, librarySongs).songs, [librarySongs]);
   const getActiveQueue = () => (playQueue.length > 0 ? playQueue : libraryQueue);
 
-  const handlePlaybackError = useCallback(async (audio: HTMLAudioElement, error: unknown, mayBeMissing: boolean) => {
+  const handlePlaybackError = useCallback(async (
+    audio: HTMLAudioElement, error: unknown, mayBeMissing: boolean, play: (audio: HTMLAudioElement) => Promise<void>,
+  ) => {
     const loaded = loadedTrackRef.current;
     if (loaded?.recovery === 'checking') return;
     const unavailable = t('songNotAvailable');
-    if (mayBeMissing && loaded?.recovery === 'available' && loaded.activeVersion && loaded.activeVersion !== 'original') {
+    const activeVersion = loaded?.activeVersion ?? 'original';
+    let missing = loaded?.recovery === 'missing' || (mayBeMissing && activeVersion !== 'original');
+    if (mayBeMissing && loaded?.recovery === 'available') {
       const source = new URL(audio.src, audio.ownerDocument.baseURI);
       const songPath = encodeURIComponent(loaded.id);
-      if (source.pathname === `/v1/library/media/${songPath}` && source.searchParams.get('audioVersion') === loaded.activeVersion) {
+      const path = `/v1/library/media/${songPath}`;
+      const expected = new URL(apiUrl(path), audio.ownerDocument.baseURI);
+      if (source.origin === expected.origin && expected.origin !== 'null' && source.pathname === path
+          && source.searchParams.getAll('audioVersion').length === 1 && source.searchParams.get('audioVersion') === activeVersion) {
         loaded.recovery = 'checking';
         const { signal } = loaded.controller;
         // MediaError does not expose the HTTP status. HEAD checks it without downloading the audio again.
         try {
-          const media = await fetch(source.href, { method: 'HEAD', cache: 'no-store', signal });
+          const media = await fetch(source.href, {
+            method: 'HEAD', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+          });
           if (signal.aborted) return;
-          if (media.status === 404) {
+          if (activeVersion === 'original') {
+            missing = media.status === 404;
+            if (media.ok) {
+              loaded.recovery = 'spent';
+              const pending = pendingSeekRef.current;
+              const seconds = typeof pending === 'number' ? pending
+                : pending?.id === loaded.id && pending.version === activeVersion ? pending.seconds : audio.currentTime;
+              const recoverySeek = { id: loaded.id, version: activeVersion, seconds };
+              pendingSeekRef.current = recoverySeek;
+              signal.addEventListener('abort', () => {
+                if (pendingSeekRef.current === recoverySeek) pendingSeekRef.current = null;
+              }, { once: true });
+              const rate = audio.playbackRate;
+              source.searchParams.set('retry', String(Date.now()));
+              audio.src = source.href;
+              audio.load();
+              setLibraryPlaybackRate(audio, rate);
+              if (loaded.wantsPlay) void play(audio);
+              return;
+            }
+          } else if (media.status === 404) {
             const response = await fetch(apiUrl(`/v1/library/songs/${songPath}`), { cache: 'no-store', signal });
             if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
             const record: NativeLibrarySong = await response.json();
@@ -1145,29 +1175,30 @@ function AppContent() {
           if (signal.aborted) return;
           loaded.recovery = 'spent';
           setIsPlaying(false);
-          failureToast(unavailable, reason);
+          failureToast(missing ? unavailable : t('unableToPlay'), reason);
           return;
         }
-        loaded.recovery = 'spent';
+        loaded.recovery = activeVersion === 'original' && missing ? 'missing' : 'spent';
       }
     }
     console.error('Playback failed:', error);
-    showToast(mayBeMissing ? unavailable : t('unableToPlay'), 'error');
+    showToast(missing ? unavailable : t('unableToPlay'), 'error');
     setIsPlaying(false);
   }, [failureToast, handleSongUpdate, showToast, t]);
   const onMediaFailure = useEffectEvent((audio: HTMLAudioElement) => {
     const error = audio.error;
     if (error && error.code !== MediaError.MEDIA_ERR_ABORTED) {
-      void handlePlaybackError(audio, error, error.code === MediaError.MEDIA_ERR_NETWORK || error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
+      void handlePlaybackError(audio, error, error.code === MediaError.MEDIA_ERR_NETWORK || error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED, playAudio);
     }
   });
-  const playAudio = useCallback(async (audio: HTMLAudioElement) => {
+  const playAudio = useCallback(async function playAudio(audio: HTMLAudioElement): Promise<void> {
     const loaded = loadedTrackRef.current;
+    const source = audio.src;
     try {
       await audio.play();
     } catch (err) {
-      if (loaded !== loadedTrackRef.current || loaded?.controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
-      await handlePlaybackError(audio, err, err instanceof Error && err.name === 'NotSupportedError');
+      if (source !== audio.src || loaded !== loadedTrackRef.current || loaded?.controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      await handlePlaybackError(audio, err, err instanceof Error && err.name === 'NotSupportedError', playAudio);
     }
   }, [handlePlaybackError]);
   const playAudioFromEffect = useEffectEvent(playAudio);
@@ -1354,9 +1385,17 @@ function AppContent() {
   // Handle Playback State
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !currentSong?.audioUrl) return;
-
     const loadedTrack = loadedTrackRef.current;
+    if (!audio) return;
+    if (!currentSong?.audioUrl) {
+      if (loadedTrack) {
+        loadedTrack.controller.abort();
+        loadedTrackRef.current = null;
+        audio.pause();
+      }
+      return;
+    }
+
     const loaded = loadLibraryTrack(audio, loadedTrack?.id ?? null, {
       id: currentSong.id, audioUrl: currentSong.audioUrl, activeVersion: currentSong.activeVersion,
     }, loadedTrack?.activeVersion);
@@ -1366,8 +1405,12 @@ function AppContent() {
       loadedTrackRef.current = {
         id: currentSong.id, activeVersion: currentSong.activeVersion, controller: new AbortController(),
         recovery: isRetry ? 'spent' : 'available',
+        wantsPlay: isPlaying,
       };
       setPlaybackRate(1);
+    } else if (loadedTrack) {
+      loadedTrack.wantsPlay = isPlaying;
+      if (loadedTrack.recovery === 'checking' && isPlaying) return;
     }
     if (isPlaying) void playAudioFromEffect(audio);
     else if (!loaded) audio.pause();

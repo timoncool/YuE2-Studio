@@ -57,7 +57,7 @@ const renderStudio = () => act(async () => {
   root.render(<AuthProvider><ResponsiveProvider><App /></ResponsiveProvider></AuthProvider>);
 });
 
-function studioRequests(reply: (url: string, init?: RequestInit) => Response | undefined) {
+function studioRequests(reply: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   const request = vi.fn(async (url: string, init?: RequestInit) => {
     const response = reply(url, init);
     if (response) return response;
@@ -222,6 +222,111 @@ describe('r7 app shell', () => {
     expect(window.location.pathname).toBe('/tools');
     expect(window.history.state).toEqual({});
     expect(host.querySelector(`main[aria-label="${midiEditorTitle}"]`)).not.toBeNull();
+  });
+
+  async function playOriginal(head: () => Promise<Response>, nextAudio = true) {
+    window.history.replaceState({}, '', '/library');
+    const fresh = { ...track, audio_path: 'fresh.flac', updated_at: '123' };
+    const next = { ...track, id: 'next', title: 'Next track', audio_path: nextAudio ? track.audio_path : null };
+    const audio = new Audio();
+    const load = vi.spyOn(audio, 'load').mockImplementation(() => { audio.currentTime = 0; });
+    const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined);
+    vi.spyOn(audio, 'pause').mockImplementation(() => undefined);
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    vi.stubGlobal('MediaError', { MEDIA_ERR_ABORTED: 1, MEDIA_ERR_NETWORK: 2, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 });
+    const error = vi.spyOn(audio, 'error', 'get').mockReturnValue({ code: 2 } as MediaError);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = studioRequests((url, init) => {
+      if (url === '/v1/library/songs') return Response.json([fresh, next]);
+      if (init?.method === 'HEAD') return head();
+    });
+    await renderStudio();
+    const start = `button[aria-label="${en.play}: ${track.title}"]`;
+    await act(async () => vi.waitFor(() => expect(host.querySelector(start)).not.toBeNull()));
+    await click(start);
+    const fail = () => act(async () => { audio.dispatchEvent(new Event('error')); });
+    const heads = () => request.mock.calls.filter(([, init]) => init?.method === 'HEAD');
+    return { audio, play, load, error, fail, heads, next, start };
+  }
+
+  it('reloads an available original once and resumes the seek at the selected speed', async () => {
+    const { audio, play, load, fail, heads, start } = await playOriginal(async () => new Response(null));
+    const source = audio.src;
+    audio.currentTime = 42;
+    audio.playbackRate = 1.25;
+    await fail();
+    expect(heads()).toEqual([[source, expect.objectContaining({ cache: 'no-store', method: 'HEAD' })]]);
+    const retry = new URL(audio.src);
+    retry.searchParams.delete('retry');
+    expect(retry.href).toBe(source);
+    expect(audio.src).not.toBe(source);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(audio.playbackRate).toBe(1.25);
+    expect(audio.defaultPlaybackRate).toBe(1.25);
+    expect(audio.currentTime).toBe(0);
+    vi.spyOn(audio, 'seekable', 'get').mockReturnValue({ length: 1 } as TimeRanges);
+    await act(async () => { audio.dispatchEvent(new Event('canplay')); });
+    expect(audio.currentTime).toBe(42);
+    await fail();
+    expect(heads()).toHaveLength(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(en.unableToPlay);
+    expect(host.textContent).not.toContain(en.songNotAvailable);
+    expect(host.querySelector(start)).not.toBeNull();
+  });
+
+  it.each([404, 503])('reports an original as missing only for a confirmed 404 (HEAD %i)', async status => {
+    const { error, fail, load, heads } = await playOriginal(async () => new Response(null, { status }));
+    error.mockReturnValue({ code: 4 } as MediaError);
+    await fail();
+    await fail();
+    expect(heads()).toHaveLength(1);
+    expect(load).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain(status === 404 ? en.songNotAvailable : en.unableToPlay);
+    expect(host.textContent).not.toContain(status === 404 ? en.unableToPlay : en.songNotAvailable);
+  });
+
+  it.each(['pause', 'switch', 'switch without audio'])('respects %s while checking the original', async action => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const { audio, play, load, fail, heads, next } = await playOriginal(() => pending, action !== 'switch without audio');
+    await fail();
+    await fail();
+    expect(heads()).toHaveLength(1);
+    if (action === 'pause') await click(`button[aria-label="${en.pause}: ${track.title}"]`);
+    else await click(`button[aria-label="${en.play}: ${next.title}"]`);
+    await act(async () => finish(new Response(null)));
+    expect(play).toHaveBeenCalledTimes(action === 'switch' ? 2 : 1);
+    if (action !== 'pause') expect(heads()[0][1]?.signal?.aborted).toBe(true);
+    if (action === 'switch without audio') expect(load).toHaveBeenCalledOnce();
+    if (action === 'switch') {
+      expect(new URL(audio.src).pathname).toBe(`/v1/library/media/${next.id}`);
+    }
+  });
+
+  it.each([true, false])('drops the recovery seek when leaving and returning before canplay (next audio: %s)', async nextAudio => {
+    const { audio, fail, load, next, start } = await playOriginal(async () => new Response(null), nextAudio);
+    audio.currentTime = 42;
+    await fail();
+    expect(load).toHaveBeenCalledTimes(2);
+
+    await click(`button[aria-label="${en.play}: ${next.title}"]`);
+    await click(start);
+    expect(load).toHaveBeenCalledTimes(nextAudio ? 4 : 3);
+    vi.spyOn(audio, 'seekable', 'get').mockReturnValue({ length: 1 } as TimeRanges);
+    await act(async () => { audio.dispatchEvent(new Event('canplay')); });
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it('does not probe a matching media path on another origin', async () => {
+    const { audio, fail, heads, load } = await playOriginal(async () => new Response(null));
+    const source = new URL(audio.src);
+    source.hostname = 'external.invalid';
+    audio.src = source.href;
+    await fail();
+    expect(heads()).toHaveLength(0);
+    expect(load).toHaveBeenCalledOnce();
   });
 
   it.each(['original', 'another-take'])('re-reads a queued song after its version disappears and tries %s once', async version => {
