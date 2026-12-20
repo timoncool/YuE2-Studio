@@ -113,18 +113,28 @@ describe('About: the author and support', () => {
     expect(host.querySelector('details, [hidden], [aria-expanded]')).toBeNull();
   });
 
+  it.each([
+    ['en', 'One-time donation'], ['ru', 'Разовый донат'], ['zh', '一次性捐助'],
+    ['ja', '一回限りの寄付'], ['ko', '일회성 후원'], ['pt', 'Doação única'],
+    ['hu', 'Egyszeri támogatás'], ['de', 'Einmalige Spende'],
+  ])('labels the direct checkout as one-time in %s', async (language, label) => {
+    windowLanguage.current = language;
+    await show(<SupportAuthor donatePage={DONATE_PAGE} />);
+    expect(host.querySelector('a[href*="currency=USD"]')?.textContent).toContain(label);
+  });
+
   it('offers two payment choices by region and a text link to all ways to support', async () => {
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);
     const links = [...host.querySelectorAll('a')];
     expect(links.map(link => link.getAttribute('href'))).toEqual([
-      'https://app.lava.top/timoncool',
+      'https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD',
       'https://boosty.to/neuro_art',
       `${DONATE_PAGE}?from=app&lang=en`,
     ]);
     const choices = [...host.querySelectorAll('.grid > a')];
     expect(choices).toEqual(links.slice(0, 2));
     expect(choices.map(choice => [...choice.querySelectorAll(':scope > span > span')].map(span => span.textContent))).toEqual([
-      ['supportAnyCountry', 'supportAnyCountryDetail', 'RUB · USD · EUR', 'supportAnyCountryMethods'],
+      ['supportAnyCountry', 'One-time donation', 'RUB · USD · EUR', 'supportAnyCountryMethods'],
       ['supportCis', 'supportCisDetail', 'supportCisMethods'],
     ]);
     expect(links[2].textContent).toBe('supportPageButton');
