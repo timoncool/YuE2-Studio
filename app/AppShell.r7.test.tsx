@@ -90,6 +90,7 @@ describe('r7 app shell', () => {
     window.history.replaceState({}, '', '/create');
     const request = studioRequests(url => {
       if (url === '/setup/status' || url === '/v1/rvc/quick') throw new TypeError('Failed to fetch');
+      return undefined;
     });
     await renderStudio();
     await vi.waitFor(() => expect(host.textContent).toContain(en.studioOfflineTitle));
