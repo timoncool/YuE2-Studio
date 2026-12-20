@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { libraryChanged, readNativeSongs, useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
 import { readOk, readStatus, sameFailure, statusFailure } from '../services/toolStatus';
 import { stemNameKey } from '../services/stemName';
@@ -10,8 +10,9 @@ import { soundComparisonWords } from '../i18n/soundComparison';
 import { poll } from '../services/poll';
 import { saveFile } from '../services/saveFile';
 import { tempoAndKey } from '../services/songDownload';
-import { ToolDevice } from './ToolDevice';
+import { ToolDevice, type ToolDeviceSavePhase } from './ToolDevice';
 import { ToolModelPicker } from './ToolModelPicker';
+import { NumberField } from './NumberField';
 import { transcribeWithNativeOpenRouter } from '../services/nativeOpenRouter';
 import { apiUrl } from '../services/apiBase';
 import { openAudioEditor } from '../services/audioEditor';
@@ -59,21 +60,29 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
  */
 
 
+const separatorNames = {
+  htdemucs: 'HT-Demucs 6 stems',
+  roformer: 'Mel-Band RoFormer',
+  deformer_s: 'DeFormer S',
+  deformer_m: 'DeFormer M',
+};
+type SeparationEngine = keyof typeof separatorNames;
+const isDeformer = (engine: SeparationEngine) => engine === 'deformer_s' || engine === 'deformer_m';
+
 interface SeparationStatus {
   model: { id?: string; label: string; bytes: number; installed: boolean; note: string };
   runtime_installed: boolean;
   missing_bytes?: number;
   ready: boolean;
   stems: string[];
-  download: { asset_id?: string; engine?: 'htdemucs' | 'roformer'; downloaded_bytes: number; total_bytes: number; done: boolean; waiting_for_runtime?: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
+  download: { asset_id?: string; engine?: SeparationEngine; downloaded_bytes: number; total_bytes: number; done: boolean; waiting_for_runtime?: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
   /** The card audio.cpp separates on: CUDA on an NVIDIA card that runs it, Vulkan on another make, Metal on a Mac. */
   card: 'cuda' | 'vulkan' | 'metal' | null;
   card_runtime_installed: boolean;
   card_missing_bytes: number;
-  /** The separator: HT-Demucs for six stems, Mel-Band RoFormer for the vocals and the instrumental. */
-  engine?: 'htdemucs' | 'roformer';
-  engines?: Record<string, { ready: boolean }>;
-  settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: 'htdemucs' | 'roformer' };
+  engine?: SeparationEngine;
+  engines?: Partial<Record<SeparationEngine, { ready: boolean }>>;
+  settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: SeparationEngine; overlap_seconds?: number };
   run: { song_id: string; progress: number; started_ms: number; elapsed_ms?: number; done: boolean; error: string | null; stems: string[] } | null;
 }
 
@@ -92,6 +101,22 @@ const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
 const transcriptSources = new Map<string, LyricsHeardFrom>();
 const recognitionRuns = new Map<string, number>();
+
+// ToolDevice can finish a save after the panel that started it has unmounted.
+let stemDevice = { saving: false, revision: 0 };
+const stemDeviceListeners = new Set<() => void>();
+function subscribeStemDevice(notify: () => void) {
+  stemDeviceListeners.add(notify);
+  return () => { stemDeviceListeners.delete(notify); };
+}
+
+function onStemDeviceSave(phase: ToolDeviceSavePhase) {
+  // Even a failed PUT can change the runtime included in every settings PUT.
+  stemDevice = phase === 'start'
+    ? { ...stemDevice, saving: true }
+    : { saving: false, revision: stemDevice.revision + 1 };
+  stemDeviceListeners.forEach(notify => notify());
+}
 
 const rememberedTool = (): ToolId => {
   try {
@@ -118,7 +143,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [midiEditorOpen, setMidiEditorOpen] = useState(false);
   const [songId, setSongId] = useState(initialSongId ?? '');
   const [trackPick, setTrackPick] = useState<SoundPick | null>(null);
-  const [status, setStatus] = useState<SeparationStatus | null>(null);
+  const { saving: deviceSaving, revision: deviceRevision } = useSyncExternalStore(subscribeStemDevice, () => stemDevice);
+  const [snapshot, setSnapshot] = useState<{ status: SeparationStatus; deviceRevision: number } | null>(null);
+  const status = snapshot?.status ?? null;
+  const deviceSyncPending = deviceSaving || snapshot?.deviceRevision !== deviceRevision;
   const [nativeStems, setNativeStems] = useState<{ songId: string; stems: string[] } | null>(null);
   const stems = nativeStems?.songId === songId ? nativeStems.stems : [];
   const [busy, setBusy] = useState(false);
@@ -224,14 +252,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     const revision = settingsRevision.current;
     const stemRead = ++stemReadRevision.current;
     const separation = await readStatus<SeparationStatus>('/v1/separation/status');
-    if (revision !== settingsRevision.current) return;
-    setStatus(separation);
+    if (revision !== settingsRevision.current || deviceRevision !== stemDevice.revision) return;
+    setSnapshot({ status: separation, deviceRevision });
     if (songId) {
       const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
       if (revision !== settingsRevision.current || stemRead !== stemReadRevision.current) return;
       setNativeStems({ songId, stems: body.stems });
     }
-  }, [songId]);
+  }, [songId, deviceRevision]);
 
   // a read that fails is shown beside the tool, and the next one that works takes it away
   const readState = useCallback(async () => {
@@ -246,6 +274,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   useEffect(() => poll(readState, 1000), [readState]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
+    if (deviceSyncPending) return;
     setBusy(true);
     setError(null);
     try {
@@ -331,17 +360,19 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     }
   };
 
-  const settings = status?.settings ?? { stems: status?.stems ?? [], runtime: 'auto' as const };
+  const settings: SeparationStatus['settings'] = status?.settings ?? { stems: status?.stems ?? [], runtime: 'auto' };
+  const selectedEngine = settings.engine ?? status?.engine ?? 'htdemucs';
   // what separating again replaces: the stems it makes that the song has already
   const replacing = stems.filter(stem => settings.stems.includes(stem));
   const run = status?.run?.song_id === songId ? status?.run : null;
   const running = Boolean(run && !run.done);
+  const settingsDisabled = busy || running || deviceSyncPending;
   const percent = run && run.progress > 0 ? Math.round(run.progress * 100) : null;
   const download = status?.download && !status.download.done ? status.download : null;
   const downloadEngine = download?.engine;
   const downloadingSelectedAsset = status && download?.asset_id && !downloadEngine && download.asset_id === status.model.id;
   const downloadingModel = downloadEngine
-    ? (status?.engine === downloadEngine ? status.model.label : downloadEngine === 'htdemucs' ? 'HT-Demucs 6 stems' : 'Mel-Band RoFormer')
+    ? (status?.engine === downloadEngine ? status.model.label : separatorNames[downloadEngine])
     : downloadingSelectedAsset ? status.model.label : null;
   const downloadLabel = download && (download.waiting_for_runtime
     ? [downloadingModel, t('midiStage_waiting_for_runtime')].filter(Boolean).join(' · ')
@@ -433,7 +464,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             : status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
               : serverMissing ? <ToolState tone="blocked">{page.unavailable}</ToolState>
                 : <ToolState tone="missing">{stemMissingSize ? page.needsDownload(stemMissingSize) : page.needsDownloadShort}</ToolState>)}
-          description={status?.engine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
+          description={selectedEngine === 'deformer_s' ? page.sepSmallHint
+            : selectedEngine === 'deformer_m' ? page.sepMediumHint
+            : selectedEngine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
           action={<>
           {download && downloadLabel && (downloadingModel || !status?.ready) ? (
             <div className="flex items-end gap-2">
@@ -485,17 +518,22 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} />}
           </>}>
 <div className="grid">
-            <ToolModelPicker<'htdemucs' | 'roformer'> tool="stems" value={settings.engine ?? status?.engine ?? 'htdemucs'}
-              onChange={engine => void saveSettings({ ...settings, engine })} disabled={busy || running || !status}
+            <ToolModelPicker<SeparationEngine> tool="stems" value={selectedEngine}
+              onChange={engine => void saveSettings({
+                ...settings, engine,
+                // An empty selection asks the service for all channels of the new family.
+                stems: isDeformer(engine) !== isDeformer(selectedEngine) ? [] : settings.stems,
+              })} disabled={settingsDisabled || !status}
               models={([
                 { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
-              ] as const).map(model => {
+                { id: 'deformer_s', name: separatorNames.deformer_s, hint: page.sepSmallHint },
+                { id: 'deformer_m', name: separatorNames.deformer_m, hint: page.sepMediumHint },
+              ] as const).filter(model => !isDeformer(model.id) || typeof status?.engines?.[model.id]?.ready === 'boolean').map(model => {
                 if (model.id === downloadEngine) return model;
                 if (!status || model.id !== status.engine) {
-                  // HT-Demucs on a card that cannot run it is unavailable here, not a download the person could make
                   const ready = status?.engines?.[model.id]?.ready;
-                  const unavailableHere = model.id === 'htdemucs' && settings.runtime === 'cuda' && status?.card === null;
+                  const unavailableHere = model.id !== 'roformer' && settings.runtime === 'cuda' && status?.card === null;
                   return { ...model, installed: ready === false && unavailableHere ? undefined : ready };
                 }
                 if (status.ready) return { ...model, installed: true };
@@ -503,20 +541,28 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 return { ...model, installed: false, bytes: stemMissingBytes };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
-              onDeviceChange={() => { settingsRevision.current += 1; void readState(); }} />
+              onDeviceSavePhase={onStemDeviceSave} />
 {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
               <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
               </SecondaryButton>
             )}
           </div>
+          {isDeformer(selectedEngine) && (
+            <div>
+              <FieldLabel hint={page.sepOverlapHint}>{page.sepOverlap}</FieldLabel>
+              <NumberField label={page.sepOverlap} look="field" clock={false} decimals={1}
+                min={0} max={3.9} step={0.1} value={settings.overlap_seconds ?? 2} disabled={settingsDisabled}
+                onChange={overlap_seconds => void saveSettings({ ...settings, engine: selectedEngine, overlap_seconds })} />
+            </div>
+          )}
           <div className="grid">
             <FieldLabel>{page.whichStems}</FieldLabel>
             <div className="flex flex-wrap gap-2">
               {(status?.stems ?? []).map(stem => {
                 const on = settings.stems.includes(stem);
                 return (
-                  <button key={stem} type="button" role="checkbox" aria-checked={on} disabled={busy || running}
+                  <button key={stem} type="button" role="checkbox" aria-checked={on} disabled={settingsDisabled}
                     onClick={() => void saveSettings({ ...settings, stems: on ? settings.stems.filter(name => name !== stem) : [...settings.stems, stem] })}
                     className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${on ? 'border-pink-400 bg-pink-500/10 text-zinc-900 dark:text-white' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-300'}`}>
                     <span className={`grid h-3.5 w-3.5 place-items-center rounded-sm ${on ? 'bg-pink-500 text-white' : 'bg-zinc-200 dark:bg-white/10'}`}>

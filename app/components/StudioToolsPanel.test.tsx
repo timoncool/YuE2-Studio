@@ -13,6 +13,7 @@ import { restoreToolStrings } from '../i18n/restoreTool';
 import { useGenerations } from '../services/generations';
 import { mapNativeLibrarySong, renameNativeSong } from '../services/nativeLibrary';
 import { formatSize } from '../services/fileSize';
+import { DEFORMER_STEMS } from '../services/separationStems';
 import { libraryChanged, librarySongsNow, queryClient, saveGenerationSongNote, updateLibrarySongs, useLibrarySongs } from '../services/studioQueries';
 import { derivedBy } from '../services/toolsSong';
 import type { NativeLibrarySong, YueJob } from '../types';
@@ -147,6 +148,232 @@ it('keeps the initiating separator in the header across the audio.cpp handoff an
     localStorage.removeItem('language');
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  }
+});
+
+it('offers only DeFormer variants with boolean readiness and keeps legacy settings intact', async () => {
+  const panel = restorePanel();
+  const page = toolsPageStrings.en;
+  let engines: Record<string, unknown> | undefined;
+  let settings = separationReady.settings;
+  const save = vi.fn((body: typeof settings) => {
+    settings = body;
+    return Response.json(settings);
+  });
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return Response.json({ ...separationReady, engines, engine: settings.engine, settings });
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const cards = () => [...panel.host.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${page.model}"] [role="radio"]`)];
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(cards()).toHaveLength(2);
+    expect(panel.host.textContent).not.toContain(page.sepOverlap);
+    await act(async () => cards()[0].click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({ engine: 'htdemucs', stems: ['vocals'], runtime: 'cpu' });
+    expect(panel.host.querySelector('[role="spinbutton"]')).toBeNull();
+
+    engines = { deformer_s: { ready: 'false' }, deformer_m: null };
+    await panel.tick(1000);
+    expect(cards()).toHaveLength(2);
+    engines = { deformer_s: { ready: false }, deformer_m: {} };
+    await panel.tick(1000);
+    expect(cards()).toHaveLength(3);
+    expect(cards()[2].textContent).toContain('DeFormer S');
+    engines = { deformer_m: { ready: true } };
+    await panel.tick(1000);
+    expect(cards()).toHaveLength(3);
+    expect(cards()[2].textContent).toContain('DeFormer M');
+  } finally {
+    await panel.close();
+  }
+});
+
+it('keeps the twelve-stem selection, committed overlap and initiating DeFormer across model changes', async () => {
+  const panel = restorePanel();
+  const page = toolsPageStrings.en;
+  const channels = {
+    htdemucs: ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'],
+    roformer: ['vocals', 'instrumental'],
+    deformer_s: DEFORMER_STEMS,
+    deformer_m: DEFORMER_STEMS,
+  };
+  type Settings = { engine: keyof typeof channels; runtime: string; stems: string[]; overlap_seconds?: number };
+  let settings: Settings = { engine: 'htdemucs', runtime: 'cpu', stems: ['guitar'] };
+  const save = vi.fn((body: Settings) => {
+    settings = { ...body, stems: body.stems.length ? body.stems : [...channels[body.engine]] };
+    return Response.json(settings);
+  });
+  const transfer = { engine: 'deformer_s', asset_id: 'set', downloaded_bytes: 100, total_bytes: 400, done: false };
+  let download: typeof transfer | null = null;
+  let pausePoll = false;
+  let releasePoll!: () => void;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') {
+      const { engine } = settings;
+      const ready = engine !== 'deformer_s';
+      const response = Response.json({
+        ...separationReady, engine, settings, stems: channels[engine], download, ready,
+        engines: { htdemucs: { ready: true }, roformer: { ready: true }, deformer_s: { ready: false }, deformer_m: { ready: true } },
+        model: { ...separationReady.model, label: ready ? 'Installed separator' : 'DeFormer S', installed: ready },
+        missing_bytes: ready ? 0 : 400,
+      });
+      if (!pausePoll) return response;
+      pausePoll = false;
+      return new Promise<Response>(resolve => { releasePoll = () => resolve(response); });
+    }
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === '/v1/separation/install' && init?.method === 'POST') {
+      download = transfer;
+      return Response.json({ started: true });
+    }
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const card = (name: string) => [...panel.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .find(button => button.textContent?.startsWith(name))!;
+  const overlap = () => panel.host.querySelector<HTMLInputElement>(`[role="spinbutton"][aria-label="${page.sepOverlap}"]`);
+  const typeOverlap = async (text: string) => {
+    const input = overlap()!;
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(card('DeFormer S').textContent).toContain(page.sepSmallHint);
+    expect(card('DeFormer S').textContent).toContain(page.needsDownloadShort);
+    expect(card('DeFormer M').textContent).toContain(page.sepMediumHint);
+    expect(card('DeFormer M').textContent).toContain(page.modelInstalled);
+    await act(async () => card('DeFormer S').click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({ engine: 'deformer_s', runtime: 'cpu', stems: [] });
+    expect(panel.host.textContent).not.toContain(en.stemsHint);
+    const stems = [...panel.host.querySelectorAll<HTMLButtonElement>('main [role="checkbox"]')];
+    expect(stems.map(button => button.textContent)).toEqual([
+      'Drums', 'Bass', 'Vocals', 'Piano', 'Acoustic guitar', 'Electric guitar',
+      'Wind instruments', 'Pitched percussion', 'Keyboards', 'Sitar', 'Sound effects', 'Strings',
+    ]);
+    expect(stems.every(button => button.getAttribute('aria-checked') === 'true')).toBe(true);
+    await act(async () => stems[4].click());
+    const subset = DEFORMER_STEMS.filter(stem => stem !== 'ac_guitar');
+    const small = { engine: 'deformer_s', runtime: 'cpu', stems: subset };
+    expect(save).toHaveBeenLastCalledWith(small);
+    expect(overlap()?.value).toBe('2.0');
+    await typeOverlap('0');
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => overlap()!.blur());
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenLastCalledWith({ ...small, overlap_seconds: 0 });
+    expect(overlap()?.value).toBe('0.0');
+
+    await act(async () => panel.button(page.download('DeFormer S', formatSize(400, 'en')))!.click());
+    await act(async () => card('DeFormer M').click());
+    const medium = { ...small, engine: 'deformer_m', overlap_seconds: 0 };
+    expect(save).toHaveBeenLastCalledWith(medium);
+    expect(card('DeFormer M').getAttribute('aria-checked')).toBe('true');
+    expect(stems[4].getAttribute('aria-checked')).toBe('false');
+    expect(stems[5].getAttribute('aria-checked')).toBe('true');
+    expect(panel.host.querySelector('main section > header')?.textContent)
+      .toContain(page.downloading('DeFormer S', formatSize(100, 'en'), formatSize(400, 'en')));
+
+    pausePoll = true;
+    await panel.tick(1000);
+    await typeOverlap('4');
+    await typeOverlap('4.5');
+    expect(save).toHaveBeenCalledTimes(4);
+    await act(async () => overlap()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(save).toHaveBeenLastCalledWith({ ...medium, overlap_seconds: 3.9 });
+    await act(async () => releasePoll());
+    expect(overlap()?.value).toBe('3.9');
+    await act(async () => card(page.sepVocal).click());
+    expect(save).toHaveBeenLastCalledWith({ ...medium, engine: 'roformer', stems: [], overlap_seconds: 3.9 });
+    expect(overlap()).toBeNull();
+    expect(panel.host.textContent).not.toContain(page.sepOverlap);
+  } finally {
+    await panel.close();
+  }
+});
+
+it.each([false, true])('locks DeFormer settings through device save and refresh (remount: %s)', async remount => {
+  const panel = restorePanel();
+  const settings = { engine: 'deformer_s', runtime: 'auto', stems: ['ac_guitar'], overlap_seconds: 2 };
+  const status = {
+    ...separationReady, engine: settings.engine, engines: { deformer_s: { ready: true } },
+    stems: DEFORMER_STEMS, settings,
+  };
+  let finishDeviceSave!: (response: Response) => void;
+  const deviceSave = new Promise<Response>(resolve => { finishDeviceSave = resolve; });
+  let finishRefresh!: (response: Response) => void;
+  const refresh = new Promise<Response>(resolve => { finishRefresh = resolve; });
+  let deviceSaved = false;
+  const saveSettings = vi.fn((body: typeof settings) => {
+    status.settings = body;
+    return Response.json(body);
+  });
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return deviceSaved ? refresh : Response.json(status);
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return saveSettings(JSON.parse(String(init.body)));
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/tools/devices/stems' && init?.method === 'PUT') {
+      const response = await deviceSave;
+      deviceSaved = true;
+      return response;
+    }
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    const overlap = () => panel.host.querySelector<HTMLInputElement>(`[role="spinbutton"][aria-label="${toolsPageStrings.en.sepOverlap}"]`)!;
+    const stem = () => panel.button('Acoustic guitar')!;
+    const nudge = () => act(async () => {
+      overlap().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(overlap().disabled).toBe(false);
+    expect(stem().disabled).toBe(false);
+    await act(async () => panel.button(en.separationRuntimeCpu)!.click());
+    if (remount) {
+      await panel.open(undefined, false);
+      await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    }
+    await panel.tick(1000);
+    expect(overlap().disabled).toBe(true);
+    expect(stem().disabled).toBe(true);
+    await nudge();
+    expect(saveSettings).not.toHaveBeenCalled();
+
+    await act(async () => finishDeviceSave(Response.json({ tools: { stems: { ...toolDevicesFixture.tools.stems, device: 'cpu' } } })));
+    expect(deviceSaved).toBe(true);
+    expect(overlap().disabled).toBe(true);
+    expect(stem().disabled).toBe(true);
+    await nudge();
+    expect(saveSettings).not.toHaveBeenCalled();
+
+    status.settings = { ...settings, runtime: 'cpu' };
+    deviceSaved = false;
+    await act(async () => finishRefresh(Response.json(status)));
+    expect(overlap().disabled).toBe(false);
+    expect(stem().disabled).toBe(false);
+    await nudge();
+    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ ...settings, runtime: 'cpu', overlap_seconds: 2.1 });
+  } finally {
+    await panel.close();
   }
 });
 
