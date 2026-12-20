@@ -404,6 +404,7 @@ under the **Bitstream Vera** licence in [licenses/DejaVu-Sans-score-accidentals-
 
 ### Model licenses
 
+- **[ACE-Step XL Regrind V1](https://huggingface.co/mdmachine/ACEStep-XL-Regrind-V1)** by Alexander Allan (MDMAchine), A&E Concepts: weights under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 - **[Hissyfilter](https://huggingface.co/mcnameface/ACE-Music-v1-Flash-hissyfilter)** by mcnameface: code under Apache-2.0; weights under the [ACE Music v1 Flash Community License Agreement](https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/blob/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE) (Copyright (c) 2026 TimeDomain, Inc.).
 - **[DeFormer S/M](https://github.com/facebookresearch/DeFormer)** by Meta (facebookresearch) is licensed under [CC BY-NC 4.0](https://github.com/facebookresearch/DeFormer/blob/main/LICENSE). The [original weights](https://huggingface.co/facebook/DeFormer) were converted to GGUF F32 for UMS.
 - **[MuScriptor](https://arxiv.org/abs/2607.08168)** by Kyutai and Mirelo: MIT for the code, CC BY-NC 4.0 for the weights.

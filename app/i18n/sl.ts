@@ -72,7 +72,7 @@ export const sl = {
   acePlanStrengthHint: "Delež korakov, v katerih izdelava sledi načrtu jezikovnega modela; nato le opisu in besedilu. Nižja vrednost da DiT in LoRA več prostora.",
   aceLyricsFromAssistant: "Napišite besedilo ali ga prepustite pomočniku (čarobna palica na kartici Besedilo) ali preklopite na instrumental.",
   aceVariantGroup_community: "Prilagoditve skupnosti",
-  "aceVariantHint_xl-turbo-regrind": "XL turbo, ponovno treniran proti harmoničnemu brnenju, ki se nabere po eni minuti (mdmachine). 8 korakov. CC BY-NC-SA: ni za komercialno rabo.",
+  "aceVariantHint_xl-turbo-regrind": "XL turbo, ponovno treniran proti harmoničnemu brnenju, ki se nabere po eni minuti (mdmachine). 8 korakov.",
   aceDownloadAndUse: "Prenesi in uporabi",
   aceMxfp4Hint: "MXFP4: polovica pomnilnika DiT v primerjavi s Q8_0; RTX 50 ga računa neposredno na tenzorskih jedrih",
   aceModelDownloading: "Model se prenaša; ko bo končano, ga bo studio uporabljal.",

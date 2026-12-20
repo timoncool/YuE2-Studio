@@ -2889,7 +2889,7 @@ export const de = {
   acePlanStrengthHint: "Anteil der Schritte, in denen das Rendering dem Plan des Sprachmodells folgt. Danach gelten nur noch Stilbeschreibung und Songtext. Ein niedrigerer Wert lässt dem DiT und einer LoRA mehr Spielraum.",
   aceLyricsFromAssistant: "Schreib den Songtext, lass ihn vom Assistenten schreiben (Zauberstab auf der Songtext-Karte) oder wechsle zu Instrumentalmusik.",
   aceVariantGroup_community: "Community-Fine-Tunes",
-  "aceVariantHint_xl-turbo-regrind": "XL Turbo, nachtrainiert gegen das harmonische Brummen, das sich nach einer Minute aufbaut (mdmachine). 8 Schritte. CC BY-NC-SA: nicht zur kommerziellen Nutzung.",
+  "aceVariantHint_xl-turbo-regrind": "XL Turbo, nachtrainiert gegen das harmonische Brummen, das sich nach einer Minute aufbaut (mdmachine). 8 Schritte.",
   aceDownloadAndUse: "Herunterladen und verwenden",
   aceMxfp4Hint: "MXFP4 braucht halb so viel DiT-Speicher wie Q8_0. Eine RTX 50 berechnet es direkt auf ihren Tensor-Kernen.",
   aceModelDownloading: "Das Modell wird heruntergeladen. Danach steht es dem Studio zur Verfügung.",
