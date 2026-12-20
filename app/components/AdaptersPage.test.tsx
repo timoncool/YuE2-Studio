@@ -141,14 +141,15 @@ it('isolates late Hub results and installs only compatible Flash files at the li
 
 const terminal: AdapterState = {
   slots: [], installed: [], engine_checked: false, installing: [],
-  download: { asset_id: 'style', downloaded_bytes: 10, total_bytes: 10, done: true },
+  download: { asset_id: 'style/model.safetensors', downloaded_bytes: 10, total_bytes: 10, done: true },
   catalog: [{
     id: 'style', name: 'Style', description: 'Test', kind: 'style', slots: [], bytes: 10,
     installed: false, likes: 0, downloads: 0,
   }],
 };
 const running: AdapterState = {
-  ...terminal, download: { asset_id: 'style', downloaded_bytes: 1, total_bytes: 10, done: false },
+  ...terminal, installing: ['style'],
+  download: { asset_id: 'style/model.safetensors', downloaded_bytes: 1, total_bytes: 10, done: false },
 };
 
 async function installStyle(host: HTMLElement) {
@@ -201,7 +202,10 @@ it('notifies once per accepted catalogue install, not for old done, rejected POS
   }
 });
 
-it('does not rearm an observed completion on late POST or allow resubmission during the next status read', async () => {
+it.each([
+  { asset: 'style/model.safetensors', installing: ['style'] },
+  { asset: 'set', installing: ['second', 'style'] },
+])('does not rearm $asset on late POST or allow resubmission during the next status read', async ({ asset, installing }) => {
   vi.useFakeTimers();
   const changed = vi.fn();
   window.addEventListener('yue:adapters-changed', changed);
@@ -210,15 +214,22 @@ it('does not rearm an observed completion on late POST or allow resubmission dur
     .mockReturnValueOnce(new Promise<Response>(resolve => { accept = resolve; }))
     .mockImplementation(async () => Response.json({ started: true }));
   vi.stubGlobal('fetch', post);
+  const catalog = asset === 'set'
+    ? [...terminal.catalog, { ...terminal.catalog[0], id: 'second', name: 'Second' }]
+    : terminal.catalog;
+  const idle = { ...terminal, catalog, download: { ...terminal.download!, asset_id: asset } };
   vi.mocked(fetchAdapters).mockReset()
-    .mockResolvedValueOnce(terminal)
-    .mockResolvedValueOnce(running)
-    .mockResolvedValue(terminal);
+    .mockResolvedValueOnce(idle)
+    .mockResolvedValueOnce({ ...running, catalog, installing, download: { ...running.download!, asset_id: asset } })
+    .mockResolvedValue(idle);
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
     await act(async () => root.render(<AdaptersPage />));
-    await installStyle(host);
+    const buttons = [...host.querySelectorAll('button')];
+    act(() => buttons.find(button => button.textContent?.includes('adaptersSelectAll'))!.click());
+    await act(async () => buttons.find(button => button.textContent?.includes('adaptersDownloadSelected'))!.click());
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ ids: catalog.map(entry => entry.id) });
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(changed).toHaveBeenCalledTimes(1);
     await act(async () => accept(Response.json({ started: true })));
@@ -252,7 +263,7 @@ it('checks a late accepted install after an unrelated download finished off page
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { accept = resolve; })));
   vi.mocked(fetchAdapters).mockReset()
     .mockResolvedValueOnce(terminal)
-    .mockResolvedValueOnce({ ...running, download: { ...running.download!, asset_id: 'external' } })
+    .mockResolvedValueOnce({ ...running, installing: ['external'], download: { ...running.download!, asset_id: 'set' } })
     .mockResolvedValueOnce({ ...terminal, download: null })
     .mockResolvedValue(terminal);
   const host = document.createElement('div');

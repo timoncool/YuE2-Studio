@@ -501,7 +501,7 @@ let page: {
 } | null = null;
 let latestRefresh = 0;
 let pendingDownload = false;
-type Submission = { ids: string[]; observed: boolean };
+type Submission = { ids: Set<string>; observed: boolean };
 const submitting = new Set<Submission>();
 let alreadyNotified = false;
 let stopPoll: (() => void) | null = null;
@@ -519,8 +519,12 @@ async function refresh() {
     const active = progress !== null && !progress.done;
     if (active) {
       alreadyNotified = false;
+      const installing = new Set(next.installing);
       for (const submission of submitting) {
-        if (submission.ids.includes(progress.asset_id)) submission.observed = true;
+        if (installing.size > 0 && installing.size === submission.ids.size &&
+            next.installing.every(id => submission.ids.has(id))) {
+          submission.observed = true;
+        }
       }
     }
     if (active !== pendingDownload) {
@@ -560,7 +564,7 @@ function schedulePoll(afterRead = false) {
 }
 
 async function trackInstall(post: Promise<void>, ids: string[]) {
-  const submission = { ids, observed: false };
+  const submission = { ids: new Set(ids), observed: false };
   submitting.add(submission);
   try {
     await post;
