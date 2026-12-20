@@ -374,6 +374,24 @@ pub fn engine_views(props: &Value, slot_ids: &[&str]) -> BTreeMap<String, Engine
     views
 }
 
+// Hub targets and engine libraries can point at the same directory.
+fn adapter_mutation_guard() -> std::sync::MutexGuard<'static, ()> {
+    static MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(test)]
+    if let Some(contended) = tests::ON_MUTATION_CONTENTION.take() {
+        if matches!(MUTATION.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+            contended.send(()).unwrap();
+        }
+    }
+    MUTATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Serialize short local mutations across libraries. This lock is not reentrant.
+pub(crate) fn with_adapter_mutation<T>(action: impl FnOnce() -> T) -> T {
+    let _guard = adapter_mutation_guard();
+    action()
+}
+
 pub struct AdapterLibrary {
     root: PathBuf,
     engine: String,
@@ -450,6 +468,10 @@ impl AdapterLibrary {
 
     fn read_meta(&self, id: &str) -> Option<AdapterMeta> {
         let text = fs::read_to_string(self.folder(id).ok()?.join(META)).ok()?;
+        #[cfg(test)]
+        if let Some(after_read) = tests::AFTER_META_READ.take() {
+            after_read();
+        }
         serde_json::from_str(&text).ok()
     }
 
@@ -469,6 +491,7 @@ impl AdapterLibrary {
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let Some(id) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            let mutation = adapter_mutation_guard();
             let Some(mut meta) = self.read_meta(&id) else { continue };
             if meta.engine != self.engine {
                 continue;
@@ -492,6 +515,7 @@ impl AdapterLibrary {
                     }
                 }
             }
+            drop(mutation);
             out.push(Installed { bytes: folder_bytes(&entry.path()), meta, error, training_base_matches: None });
         }
         out.sort_by(|a, b| b.meta.created_at.cmp(&a.meta.created_at));
@@ -605,11 +629,13 @@ impl AdapterLibrary {
                 }
                 self.publish_catalogue_adapter(plan)
             } else if plan.assets.iter().all(|&asset| self.downloader.is_selected_installed(asset)) {
-                if let Err(error) = self.drop_replaced_weights(plan) {
-                    eprintln!("[ERROR] adapter {} kept the weights of its earlier version: {error:#}", plan.meta.id);
-                }
-                let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
-                self.write_meta(&meta).map(|()| true)
+                with_adapter_mutation(|| {
+                    if let Err(error) = self.drop_replaced_weights(plan) {
+                        eprintln!("[ERROR] adapter {} kept the weights of its earlier version: {error:#}", plan.meta.id);
+                    }
+                    let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
+                    self.write_meta(&meta).map(|()| true)
+                })
             } else {
                 continue;
             };
@@ -699,6 +725,7 @@ impl AdapterLibrary {
         let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
         fs::write(replacement.join(META), serde_json::to_vec_pretty(&meta)?)?;
 
+        let mutation = adapter_mutation_guard();
         self.downloader.check_cancelled()?;
         let was_installed = match fs::symlink_metadata(&folder) {
             Ok(metadata) => {
@@ -745,6 +772,7 @@ impl AdapterLibrary {
             }
             return Err(error);
         }
+        drop(mutation);
         for (_, _, staged) in files {
             let _ = fs::remove_file(staged);
         }
@@ -981,6 +1009,7 @@ impl AdapterLibrary {
     }
 
     pub fn update(&self, id: &str, patch: Patch) -> Result<AdapterMeta> {
+        let _guard = adapter_mutation_guard();
         let mut meta = self.read_meta(id).with_context(|| format!("no adapter {id}"))?;
         if let Some(name) = patch.name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty()) {
             meta.name = Text::Plain(name);
@@ -999,6 +1028,11 @@ impl AdapterLibrary {
     /// Removes an adapter's folder. Songs made with it keep their audio; only
     /// an exact re-render of them needs it back.
     pub fn remove(&self, id: &str) -> Result<()> {
+        with_adapter_mutation(|| self.remove_locked(id))
+    }
+
+    /// Caller must hold the adapter mutation lock.
+    pub(crate) fn remove_locked(&self, id: &str) -> Result<()> {
         let folder = self.folder(id)?;
         if self.read_meta(id).is_none() {
             bail!("no adapter {id}");
@@ -1965,6 +1999,11 @@ fn now() -> String {
 mod tests {
     use super::*;
 
+    std::thread_local! {
+        pub(super) static AFTER_META_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+        pub(super) static ON_MUTATION_CONTENTION: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::Cell::new(None) };
+    }
+
     #[test]
     fn hub_long_header_range_stops_at_the_last_json_byte() {
         let cap = crate::music_recipes::adapter::MAX_HEADER_BYTES;
@@ -2496,6 +2535,102 @@ mod tests {
         assert_eq!(fs::read(current.join("adapter_config.json")).unwrap(), b"{}");
         assert_eq!(fs::read(current.join("notes.txt")).unwrap(), b"keep");
         assert!(!current.join("previous.safetensors").exists());
+    }
+
+    #[test]
+    fn update_and_catalogue_replacement_share_the_mutation_lock_across_libraries() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let library = Arc::new(AdapterLibrary::new(root.path(), "yue2-cpp"));
+        let publisher = AdapterLibrary::new(root.path(), "yue2-cpp");
+        let mut data = catalogue_fixture();
+        data.adapters[0].files[0].sha256 = Some(ABC_SHA.into());
+        let snapshot = data.into_index();
+        let item = &snapshot.items[0];
+        let plan = Planned { meta: publisher.catalog_meta(&item.entry), assets: item.assets.clone() };
+        let staged = publisher.downloader.adapter_staging_path(plan.assets[0]);
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(staged, b"abc").unwrap();
+        library.write_meta(&AdapterMeta {
+            origin: Origin::Imported,
+            slots: vec!["old".into()],
+            range: Some([0.1, 0.2]),
+            created_at: "earlier".into(),
+            ..plan.meta.clone()
+        }).unwrap();
+        let folder = library.folder("fixture").unwrap();
+        fs::write(folder.join("main.safetensors"), b"old").unwrap();
+        fs::write(folder.join("notes.txt"), b"keep").unwrap();
+
+        let timeout = Duration::from_secs(5);
+        let (read, old_meta_read) = mpsc::channel();
+        let (contended, publisher_blocked) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let editor = library.clone();
+        let edited = finished.clone();
+        let update = std::thread::spawn(move || {
+            AFTER_META_READ.set(Some(Box::new(move || {
+                read.send(()).unwrap();
+                publisher_blocked.recv_timeout(timeout).expect("publication must contend with the metadata read");
+            })));
+            let patch = Patch { trigger: Some("edited".into()), ..Patch::default() };
+            let meta = editor.update("fixture", patch).unwrap();
+            assert_eq!(meta.created_at, "earlier");
+            assert_eq!(meta.trigger.as_deref(), Some("edited"));
+            edited.send(()).unwrap();
+        });
+        old_meta_read.recv_timeout(timeout).unwrap();
+        let publish = std::thread::spawn(move || {
+            ON_MUTATION_CONTENTION.set(Some(contended));
+            assert!(publisher.publish_catalogue_adapter(&plan).unwrap());
+            finished.send(()).unwrap();
+        });
+        done.recv_timeout(timeout).unwrap();
+        done.recv_timeout(timeout).unwrap();
+        update.join().unwrap();
+        publish.join().unwrap();
+
+        let meta = library.read_meta("fixture").unwrap();
+        assert!(matches!(meta.origin, Origin::Catalog { catalog_id } if catalog_id == "fixture"));
+        assert_eq!(meta.slots, ["ar"]);
+        assert_eq!(meta.range, None);
+        assert_ne!(meta.created_at, "earlier");
+        assert_eq!(meta.trigger, None);
+        assert_eq!(fs::read(folder.join("main.safetensors")).unwrap(), b"abc");
+        assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn failed_publication_restores_the_folder_and_releases_the_mutation_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let library = AdapterLibrary::new(root.path(), "yue2-cpp");
+        let snapshot = catalogue_fixture().into_index();
+        let item = &snapshot.items[0];
+        let plan = Planned { meta: library.catalog_meta(&item.entry), assets: item.assets.clone() };
+        let staged = library.downloader.adapter_staging_path(plan.assets[0]);
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(staged, b"abc").unwrap();
+        library.write_meta(&plan.meta).unwrap();
+        let folder = library.folder("fixture").unwrap();
+        fs::create_dir(folder.join("main.safetensors")).unwrap();
+        fs::write(folder.join("notes.txt"), b"keep").unwrap();
+
+        let (finished, done) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let error = library.publish_catalogue_adapter(&plan).unwrap_err();
+            assert!(error.to_string().contains("would be overwritten"));
+            assert!(folder.join("main.safetensors").is_dir());
+            assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"keep");
+            assert!(library.update("missing", Patch::default()).is_err());
+            assert!(library.remove("missing").is_err());
+            with_adapter_mutation(|| library.remove_locked("fixture")).unwrap();
+            assert!(!folder.exists());
+            finished.send(()).unwrap();
+        });
+        done.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        worker.join().unwrap();
     }
 
     #[test]
