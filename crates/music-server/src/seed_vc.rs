@@ -313,6 +313,23 @@ pub(super) async fn convert(
     })
 }
 
+async fn conversion_stems(
+    library: &library::Library,
+    song_id: &str,
+) -> Result<(tempfile::TempDir, Vec<&'static str>), rvc_quick::Failure> {
+    let publication = STEM_PUBLICATION.read().await;
+    let names = separation::active::names(library.media_dir(), song_id);
+    let Some(backing) = rvc_quick::active_backing(&names, true) else {
+        return Err(coded_error(
+            StatusCode::CONFLICT,
+            "separation_failed",
+            "Separate the song into vocals and accompaniment first.",
+        ));
+    };
+    let snapshot = capture_stems(library, song_id, &names, publication).await.map_err(rvc_quick::internal)?;
+    Ok((snapshot, backing))
+}
+
 async fn convert_inner(
     state: AppState,
     input: Apply,
@@ -321,24 +338,7 @@ async fn convert_inner(
     let run = queued.as_ref().map(|queued| queued.run.clone());
     let original = rvc_quick::source_song(&state, &input.song_id)?;
     let source = rvc_quick::source_audio(&state, &original)?;
-    let vocal = stem_path(&state, &original.id, "vocals");
-    let instrumental = stem_path(&state, &original.id, "instrumental");
-    let stems = if instrumental.is_file() {
-        vec![instrumental]
-    } else {
-        separation::STEMS
-            .iter()
-            .filter(|stem| **stem != "vocals")
-            .map(|stem| stem_path(&state, &original.id, stem))
-            .collect()
-    };
-    if !vocal.is_file() || !stems.iter().all(|path| path.is_file()) {
-        return Err(coded_error(
-            StatusCode::CONFLICT,
-            "separation_failed",
-            "Separate the song into vocals and accompaniment first.",
-        ));
-    }
+    let (snapshot, stems) = conversion_stems(&state.library, &original.id).await?;
     let reference = input
         .upload_id
         .starts_with("reference-")
@@ -378,6 +378,7 @@ async fn convert_inner(
         let _lease = lease;
         let stopped = || queue_run.as_ref().is_some_and(|run| run.cancelled());
         anyhow::ensure!(!stopped(), "cancelled");
+        let vocal = snapshot.path().join("vocals.wav");
         let input_audio = audio_pcm::decode_stereo(&vocal)?;
         let source_audio = audio_pcm::decode_stereo(&source)?;
         let (frames, rate) = (source_audio.frames(), source_audio.rate);
@@ -453,9 +454,10 @@ async fn convert_inner(
         let vocals = input_audio.resampled(rate)?;
         let mut backing = audio_post::Stereo::new(vec![0.0; frames], vec![0.0; frames], rate);
         for stem in stems {
+            let path = snapshot.path().join(format!("{stem}.wav"));
             rvc_apply::add_aligned(
                 &mut backing,
-                &audio_pcm::decode_stereo(&stem)?.resampled(rate)?,
+                &audio_pcm::decode_stereo(&path)?.resampled(rate)?,
             )?;
         }
         let (protected, levels) = mix_protecting_pauses(&mut backing, &vocals, &converted)?;
@@ -674,6 +676,40 @@ fn mix_protecting_pauses(
 }
 
 #[cfg(test)]
+pub(super) struct StemFixture {
+    pub(super) library: library::Library,
+    revisions: StemRevisions,
+    pub(super) root: tempfile::TempDir,
+}
+
+#[cfg(test)]
+impl StemFixture {
+    pub(super) fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        std::fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
+        let mix = audio_post::Stereo::new(vec![0.9; 480], vec![-0.9; 480], 48_000);
+        audio_pcm::write_wav_f32(&media.join("mix.wav"), &mix).unwrap();
+        Self { library, revisions: StemRevisions::default(), root }
+    }
+
+    pub(super) async fn publish(&self, family: &'static [&'static str], level: f32) {
+        let library = self.library.clone();
+        let revisions = self.revisions.clone();
+        tokio::task::spawn_blocking(move || {
+            let wanted: Vec<_> = family.iter().map(|&name| name.to_owned()).collect();
+            let stems = family.iter().enumerate().map(|(index, &name)| {
+                let sample = level + index as f32 / 128.0;
+                separation::Stem { name, samples: [sample, -sample].repeat(480) }
+            }).collect();
+            publish_song_stems(&library, &revisions, "song", &library.media_dir().join("mix.wav"),
+                &wanted, stems, &|| false).unwrap();
+        }).await.unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn fractional_tail_can_have_the_loudest_voice_window() {
@@ -683,6 +719,36 @@ mod tests {
         assert_eq!(super::loudest_start(&silence, 1.), 0);
     }
     use super::*;
+
+    #[tokio::test]
+    async fn conversion_keeps_the_active_vocal_and_complete_backing_together() {
+        let fixture = StemFixture::new();
+        let media = fixture.library.media_dir();
+        let published = |name: &str| std::fs::read(media.join(format!("song-{name}.wav"))).unwrap();
+        fixture.publish(&separation::ROFORMER_STEMS, 0.125).await;
+        let instrumental = published("instrumental");
+        let families: [&'static [&'static str]; 4] = [
+            &separation::ROFORMER_STEMS, &separation::STEMS, &separation::DEFORMER_STEMS, &["vocals"],
+        ];
+        for (index, pair) in families.windows(2).enumerate() {
+            let (snapshot, backing) = conversion_stems(&fixture.library, "song").await.unwrap();
+            let expected: Vec<_> = pair[0].iter().copied().filter(|&name| name != "vocals").collect();
+            assert_eq!(backing, expected);
+            let before: Vec<_> = pair[0].iter().map(|&name| (name, published(name))).collect();
+            let folder = snapshot.path().to_owned();
+            fixture.publish(pair[1], (index + 1) as f32 / 4.0).await;
+            assert_eq!(published("instrumental"), instrumental);
+            tokio::task::spawn_blocking(move || {
+                for (name, bytes) in before {
+                    assert_eq!(std::fs::read(snapshot.path().join(format!("{name}.wav"))).unwrap(), bytes);
+                }
+            }).await.unwrap();
+            assert!(!folder.exists());
+        }
+        let (status, Json(error)) = conversion_stems(&fixture.library, "song").await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["code"], "separation_failed");
+    }
 
     #[tokio::test]
     async fn install_cancel_stops_the_job_even_before_the_first_transfer() {
