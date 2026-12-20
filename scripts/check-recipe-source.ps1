@@ -6,15 +6,21 @@ param(
 # reverse-apply alone would also accept a tree containing unrelated changes.
 $ErrorActionPreference = 'Stop'
 $Source = (Resolve-Path -LiteralPath $Source).Path
-$expected = if ($Target -eq 'ace-server') {
-    'd8a79c3ea2a1b345071febf7ef7371dd2fb300d6'
-} else {
-    '8f5717dcf6bf5ed5412c89505e5933802a1e57da'
+$pins = @{
+    'ace-server' = @{
+        commit = 'aefd85d1076823a7954127d37cf547401164bc5c'
+        ggml = 'dde444ea49fc4345722f44aaec85252f88b00e68'
+    }
+    'am-server' = @{
+        commit = 'ab43306b20b3304f848fa60936d5a9abc70483e6'
+        ggml = '9b044a1dabb929ba14444fab3fdff5ddebe067ee'
+    }
 }
+$expected = $pins[$Target]
 $commit = git -C $Source rev-parse HEAD
-if ($LASTEXITCODE -or $commit -cne $expected) { throw "Unexpected $Target revision: $commit" }
+if ($LASTEXITCODE -or $commit -cne $expected.commit) { throw "Unexpected $Target revision: $commit" }
 $link = git -C $Source rev-parse HEAD:./ggml
-if ($LASTEXITCODE) { throw 'Missing ggml gitlink.' }
+if ($LASTEXITCODE -or $link -cne $expected.ggml) { throw "Unexpected $Target ggml gitlink: $link" }
 $ggml = git -C "$Source/ggml" rev-parse HEAD
 if ($LASTEXITCODE -or $ggml -cne $link) { throw "Unexpected ggml revision: $ggml" }
 $dirty = git -C "$Source/ggml" status --porcelain --untracked-files=normal --ignore-submodules=none

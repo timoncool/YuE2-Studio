@@ -9,7 +9,9 @@ param(
     [switch]$Cuda12TrainerBackend,
     # Prepare a candidate without changing the installed version's download pins.
     [ValidatePattern('^[0-9a-f]{40}$')]
-    [string]$SourceCommit
+    [string]$SourceCommit,
+    [ValidateRange(1, 2147483647)]
+    [int]$Parallelism = [Environment]::ProcessorCount
 )
 
 # Builds HOT-Step's tools at the pinned commit.
@@ -137,7 +139,7 @@ $variants = [regex]::Matches($ninja, '(?m)^build (ggml-cpu-[a-z0-9_]+): phony') 
 if ($variants.Count -eq 0) { throw 'The configured build has no processor variants of ggml-cpu.' }
 $cudaTarget = if ($Build -eq 'cpu') { '' } else { 'ggml-cuda' }
 $targets = if ($Cuda12TrainerBackend) { $cudaTarget } else { "$($tools -join ' ') $cudaTarget $($variants -join ' ')" }
-$command = "$setup && set `"VSLANG=1033`" && cmake --build `"$buildDirectory`" --target $targets --parallel $([Environment]::ProcessorCount)"
+$command = "$setup && set `"VSLANG=1033`" && cmake --build `"$buildDirectory`" --target $targets --parallel $Parallelism"
 Push-Location (Join-Path $worktree $source.source_dir)
 try { & cmd.exe /d /v:on /s /c $command | Out-Host } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'The HOT-Step tools build failed.' }
