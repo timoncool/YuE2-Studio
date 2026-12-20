@@ -980,15 +980,20 @@ async fn process_reference(
     Ok(())
 }
 
+pub(super) fn active_backing(names: &[String], needs_backing: bool) -> Option<Vec<&'static str>> {
+    if !needs_backing {
+        return names.iter().any(|name| name == "vocals").then(Vec::new);
+    }
+    let family = separation::STEM_FAMILIES.into_iter().find(|family| {
+        family.len() == names.len() && family.iter().all(|&stem| names.iter().any(|name| name == stem))
+    })?;
+    Some(family.iter().copied().filter(|&stem| stem != "vocals").collect())
+}
+
 async fn prepare_stems(
     state: &AppState, run: Arc<Run>, id: &str, source: PathBuf, force: bool, needs_backing: bool,
 ) -> Result<(), Failure> {
-    let has_backing = stem_path(state, id, "instrumental").is_file()
-        || separation::STEMS
-            .iter()
-            .filter(|name| **name != "vocals")
-            .all(|name| stem_path(state, id, name).is_file());
-    if !force && stem_path(state, id, "vocals").is_file() && (!needs_backing || has_backing) {
+    if !force && active_backing(&crate::stems_on_disk(state, id), needs_backing).is_some() {
         return Ok(());
     }
     let config = state.separation_config.read().await.clone();
@@ -1007,48 +1012,20 @@ async fn prepare_stems(
         _ => {}
     }
     let wanted: Vec<_> = crate::engine_stems(engine).iter().copied()
-        .filter(|name| (needs_backing || *name == "vocals")
-            && (force || !stem_path(state, id, name).is_file()))
+        .filter(|name| needs_backing || *name == "vocals")
         .map(str::to_owned).collect();
     run.transition(Stage::Separating, None)?;
     let state = state.clone();
     let id = id.to_owned();
     let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let staging = force.then(|| tempfile::tempdir_in(state.library.media_dir())).transpose()?;
-        let mut staged_id = None;
-        if let Some(folder) = staging.as_ref() {
-            let relative = folder.path().file_name().and_then(|name| name.to_str())
-                .context("Invalid stem staging directory")?;
-            staged_id = Some(format!("{relative}/staged"));
-        }
-        let destination = staged_id.as_deref().unwrap_or(&id);
-        let (written, _) = separate_song_audio(&state, destination, &source, engine, runtime, gpu, &wanted, &|| {
+        separate_song_audio(&state, &id, &source, engine, runtime, gpu, &wanted, &|| {
             run.cancelled()
         })?;
-        anyhow::ensure!(wanted.iter().all(|name| written.contains(name)), "Missing separated stems.");
-        if let Some(staged_id) = staged_id {
-            anyhow::ensure!(!run.cancelled(), "Separation cancelled.");
-            publish_reseparated_stems(&state.library, &state.stem_revisions, &id, &staged_id, engine, &written)?;
-        }
         Ok(())
     })
     .await
     .map_err(internal)?;
     outcome.map_err(|error| coded_error(StatusCode::BAD_GATEWAY, "separation_failed", format!("{error:#}")))
-}
-
-fn publish_reseparated_stems(
-    library: &crate::library::Library, revisions: &StemRevisions, id: &str, staged_id: &str,
-    engine: separation::Engine, written: &[String],
-) -> anyhow::Result<()> {
-    let stems: Vec<_> = written.iter().map(|name| {
-        (crate::library_stem_path(library, staged_id, name), crate::library_stem_path(library, id, name))
-    }).collect();
-    let replaces_backing = engine == separation::Engine::Htdemucs && separation::STEMS.iter()
-        .filter(|name| **name != "vocals")
-        .all(|name| written.iter().any(|written| written.as_str() == *name));
-    let stale = replaces_backing.then(|| crate::library_stem_path(library, id, "instrumental"));
-    publish_stems(revisions, &stems, stale.as_deref())
 }
 
 fn set_aside_path(path: &FsPath) -> PathBuf {
@@ -1062,7 +1039,7 @@ pub(super) fn publish_stems(
 ) -> anyhow::Result<()> {
     let targets = stems.iter().map(|(_, target)| std::path::absolute(target))
         .collect::<std::io::Result<Vec<_>>>()?;
-    let stale = stale.map(std::path::absolute).transpose()?;
+    anyhow::ensure!(stale.is_none(), "Unselected stems must not be deleted.");
     let mut revisions = revisions.blocking_lock();
     let mut placed: Vec<(&FsPath, bool)> = Vec::new();
     let moved = (|| -> anyhow::Result<()> {
@@ -1104,12 +1081,6 @@ pub(super) fn publish_stems(
             std::fs::remove_file(set_aside_path(target))
                 .with_context(|| format!("remove the earlier {}", target.display()))?;
         }
-    }
-    if let Some(stale) = stale {
-        if stale.try_exists()? {
-            std::fs::remove_file(&stale).with_context(|| format!("remove stale {}", stale.display()))?;
-        }
-        revisions.remove(&stale);
     }
     Ok(())
 }
@@ -1460,34 +1431,61 @@ mod tests {
     }
 
     #[test]
-    fn forced_htdemucs_preview_keeps_the_roformer_instrumental_until_backing_is_replaced() {
+    fn complete_legacy_stem_families_supply_backing_without_a_manifest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let media = scratch.path();
+        for (index, family) in separation::STEM_FAMILIES.into_iter().enumerate() {
+            let id = index.to_string();
+            for name in family {
+                std::fs::write(media.join(format!("{id}-{name}.wav")), name.as_bytes()).unwrap();
+            }
+            let active = separation::active::names(media, &id);
+            let expected: Vec<_> = family.iter().copied().filter(|&name| name != "vocals").collect();
+            assert_eq!(active_backing(&active, true).unwrap(), expected);
+            std::fs::remove_file(media.join(format!("{id}-vocals.wav"))).unwrap();
+            let active = separation::active::names(media, &id);
+            assert!(active_backing(&active, true).is_none());
+            assert!(active_backing(&active, false).is_none());
+        }
+    }
+
+    #[test]
+    fn forced_htdemucs_preserves_but_never_reuses_the_roformer_instrumental() {
         let scratch = tempfile::tempdir().unwrap();
         let library = library(scratch.path());
         std::fs::create_dir_all(library.media_dir()).unwrap();
         let revisions = StemRevisions::default();
         let vocals = crate::library_stem_path(&library, "song", "vocals");
         let instrumental = crate::library_stem_path(&library, "song", "instrumental");
-        let staged_vocals = crate::library_stem_path(&library, "staged", "vocals");
+        let source = library.media_dir().join("song.wav");
+        std::fs::write(&source, "mix").unwrap();
         std::fs::write(&vocals, "RoFormer vocals").unwrap();
         std::fs::write(&instrumental, "RoFormer instrumental").unwrap();
-        std::fs::write(&staged_vocals, "HT-Demucs vocals").unwrap();
+        let publish = |wanted: &[String]| {
+            let stems = separation::STEMS.into_iter().map(|name| separation::Stem {
+                name, samples: vec![0.5, -0.5],
+            }).collect();
+            crate::publish_song_stems(&library, &revisions, "song", &source, wanted, stems, &|| false).unwrap();
+            separation::active::names(library.media_dir(), "song")
+        };
 
-        publish_reseparated_stems(&library, &revisions, "song", "staged", separation::Engine::Htdemucs,
-            &["vocals".into()]).unwrap();
-        assert_eq!(std::fs::read_to_string(&vocals).unwrap(), "HT-Demucs vocals");
+        let preview = publish(&["vocals".into()]);
+        assert_eq!(preview, ["vocals"]);
+        assert!(active_backing(&preview, false).unwrap().is_empty());
+        assert!(active_backing(&preview, true).is_none());
+        assert_ne!(std::fs::read(&vocals).unwrap(), b"RoFormer vocals");
         assert_eq!(std::fs::read_to_string(&instrumental).unwrap(), "RoFormer instrumental");
 
         let written: Vec<_> = separation::STEMS.iter().map(|&name| name.to_owned()).collect();
-        for name in &written {
-            std::fs::write(crate::library_stem_path(&library, "staged", name), name).unwrap();
-        }
-        publish_reseparated_stems(&library, &revisions, "song", "staged", separation::Engine::Htdemucs, &written).unwrap();
+        let active = publish(&written);
+        assert_eq!(active, written);
+        assert_eq!(active_backing(&active, true).unwrap(), ["drums", "bass", "other", "guitar", "piano"]);
         for name in &written {
             let path = crate::library_stem_path(&library, "song", name);
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), name.as_str());
+            assert!(path.is_file());
             assert!(!set_aside_path(&path).exists());
         }
-        assert!(!instrumental.exists());
+        assert_eq!(std::fs::read_to_string(&instrumental).unwrap(), "RoFormer instrumental");
     }
 
     #[test]
@@ -1499,7 +1497,7 @@ mod tests {
         std::fs::remove_file(&stems[1].0).unwrap();
         let stale = scratch.path().join("song-instrumental.wav");
         std::fs::write(&stale, "old mix").unwrap();
-        let error = publish_stems(&StemRevisions::default(), &stems, Some(&stale)).unwrap_err();
+        let error = publish_stems(&StemRevisions::default(), &stems, None).unwrap_err();
         assert!(format!("{error:#}").contains("song-drums.wav"), "{error:#}");
         assert_eq!(std::fs::read_to_string(scratch.path().join("song-vocals.wav")).unwrap(), "old vocals");
         assert_eq!(std::fs::read_to_string(scratch.path().join("song-drums.wav")).unwrap(), "old drums");

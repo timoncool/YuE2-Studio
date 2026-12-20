@@ -325,22 +325,15 @@ async fn process_conversion(
     let original = rvc_quick::source_song(&state, &request.song_id)?;
     let source = rvc_quick::source_audio(&state, &original)?;
     let vocal = stem_path(&state, &original.id, "vocals");
-    let instrumental = stem_path(&state, &original.id, "instrumental");
-    let accompaniment = if instrumental.is_file() {
-        vec![instrumental]
-    } else {
-        separation::STEMS
-            .iter()
-            .filter(|stem| **stem != "vocals")
-            .map(|stem| stem_path(&state, &original.id, stem))
-            .collect()
-    };
-    if !vocal.is_file() || preview.is_none() && !accompaniment.iter().all(|stem| stem.is_file()) {
-        return Err(coded_error(
+    let active = stems_on_disk(&state, &original.id);
+    let accompaniment: Vec<_> = rvc_quick::active_backing(&active, preview.is_none())
+        .ok_or_else(|| coded_error(
             StatusCode::CONFLICT, "separation_failed",
             "Separate the song into vocals and accompaniment first.",
-        ));
-    }
+        ))?
+        .into_iter()
+        .map(|stem| stem_path(&state, &original.id, stem))
+        .collect();
     let voice_root = update_data_root(&state).join("rvc/voices");
     let voice = rvc_quick::installed_voice(&state, &request.voice_id)?;
     let trained = voice.format == rvc_voices::VoiceFormat::BurnSafetensors;

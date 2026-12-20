@@ -3158,11 +3158,7 @@ fn roformer_set(gpu: bool) -> Vec<&'static downloads::Asset> {
 }
 
 fn stems_on_disk(state: &AppState, song_id: &str) -> Vec<String> {
-    separation::known_stems()
-        .iter()
-        .filter(|stem| stem_path(state, song_id, stem).is_file())
-        .map(|stem| (*stem).to_string())
-        .collect()
+    separation::active::names(state.library.media_dir(), song_id)
 }
 
 /// The separator as an optional module: its files, and whichever download is
@@ -4272,6 +4268,7 @@ async fn start_processing(
     refuse_trashed(&song)?;
     // The stages read either the track's own file or a single stem of it, and
     // a remix needs every stem, so all of it is resolved before the run starts.
+    let active = stems_on_disk(&state, &id);
     let source = processing::RunSource {
         path: match &request.source {
             processing::Source::Mix => state
@@ -4282,18 +4279,17 @@ async fn start_processing(
                 if !separation::known_stems().contains(&name.as_str()) {
                     return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {name}")));
                 }
-                let path = stem_path(&state, &id, name);
-                if !path.is_file() {
+                if !active.contains(name) {
                     return Err(api_error(
-                        StatusCode::BAD_REQUEST,
+                        StatusCode::NOT_FOUND,
                         format!("this track has no {name} stem yet; separate it into stems first"),
                     ));
                 }
-                path
+                stem_path(&state, &id, name)
             }
         },
         stem: request.source.stem().map(str::to_owned),
-        stems: stems_on_disk(&state, &id)
+        stems: active
             .into_iter()
             .map(|name| (name.clone(), stem_path(&state, &id, &name)))
             .collect(),
@@ -5738,6 +5734,10 @@ async fn read_stems(State(state): State<AppState>, Path(id): Path<String>) -> Re
     })))
 }
 
+// Keep the active-name check and opening the HTTP body on the same publication,
+// without ever taking the snapshot lock while holding revisions.
+static STEM_PUBLICATION: RwLock<()> = RwLock::const_new(());
+
 async fn read_stem_audio(
     State((library, revisions)): State<(library::Library, StemRevisions)>,
     Path((id, stem)): Path<(String, String)>,
@@ -5745,6 +5745,10 @@ async fn read_stem_audio(
 ) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
     if !separation::known_stems().contains(&stem.as_str()) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {stem}")));
+    }
+    let publication = STEM_PUBLICATION.read().await;
+    if !separation::active::names(library.media_dir(), &id).contains(&stem) {
+        return Err(api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()));
     }
     let read_error = |error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read stem audio: {error}"));
     let path = std::path::absolute(library_stem_path(&library, &id, &stem)).map_err(read_error)?;
@@ -5771,6 +5775,7 @@ async fn read_stem_audio(
     // Open the response's file handle before a publisher can change the path.
     let mut response = serve_audio_file(&path, request).await;
     drop(revisions);
+    drop(publication);
     if matches!(response.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
         response.headers_mut().insert(header::ETAG, etag);
     } else {
@@ -5779,36 +5784,65 @@ async fn read_stem_audio(
     Ok(response)
 }
 
-fn write_stem_wav(state: &AppState, path: PathBuf, samples: &[f32]) -> anyhow::Result<()> {
-    let parent = path.parent().context("Missing stem directory")?;
-    let staged = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
-    separation::write_wav_stereo(&staged, samples)?;
-    rvc_quick::publish_stems(&state.stem_revisions, &[(staged.to_path_buf(), path)], None)
+fn publish_song_stems(
+    library: &library::Library,
+    revisions: &StemRevisions,
+    song_id: &str,
+    audio_path: &std::path::Path,
+    wanted: &[String],
+    stems: Vec<separation::Stem>,
+    control: &impl StemSeparationControl,
+) -> anyhow::Result<Vec<String>> {
+    let mut remaining: HashSet<_> = wanted.iter().map(String::as_str).collect();
+    anyhow::ensure!(!remaining.is_empty() && remaining.len() == wanted.len(), "Empty or duplicate stem selection.");
+    let staging = tempfile::tempdir_in(library.media_dir()).context("Create stem staging in the library")?;
+    let mut staged = Vec::with_capacity(wanted.len());
+    for stem in stems {
+        if !wanted.iter().any(|name| name == stem.name) {
+            continue;
+        }
+        anyhow::ensure!(remaining.remove(stem.name), "Duplicate separated stem {}.", stem.name);
+        anyhow::ensure!(!control.stop_requested(), "Separation cancelled.");
+        let path = staging.path().join(format!("{}.wav", staged.len()));
+        separation::write_wav_stereo(&path, &stem.samples)?;
+        staged.push((stem.name.to_owned(), path));
+    }
+    anyhow::ensure!(remaining.is_empty(), "Missing separated stems: {remaining:?}");
+
+    let mut protected = HashSet::from([audio_path.canonicalize()?]);
+    for song in library.list_songs()?.into_iter().chain(library.trashed_songs()?) {
+        let files = if song.id == song_id {
+            song_media_files(library, &song)
+        } else {
+            song_files(library, &song)
+        };
+        for path in files {
+            if path.try_exists()? {
+                protected.insert(path.canonicalize()?);
+            }
+        }
+    }
+    let _publication = STEM_PUBLICATION.blocking_write();
+    control.begin_publication()?;
+    separation::active::publish(library.media_dir(), song_id, revisions, &staged, &protected)?;
+    Ok(staged.into_iter().map(|(name, _)| name).collect())
 }
 
 fn produce_roformer_stems(
     library: &library::Library,
     revisions: &StemRevisions,
     song_id: &str,
+    audio_path: &std::path::Path,
     wanted: &[String],
     separate: impl FnOnce() -> anyhow::Result<(Vec<f32>, Vec<f32>)>,
     control: &impl StemSeparationControl,
 ) -> anyhow::Result<Vec<String>> {
     let (vocals, instrumental) = separate()?;
-    let staging = tempfile::tempdir_in(library.media_dir()).context("Create RoFormer stem staging in the library")?;
-    let mut stems = Vec::new();
-    let mut written = Vec::new();
-    for (name, samples) in [("vocals", vocals), ("instrumental", instrumental)] {
-        if wanted.iter().any(|stem| stem == name) {
-            let staged = staging.path().join(format!("{name}.wav"));
-            separation::write_wav_stereo(&staged, &samples)?;
-            stems.push((staged, library_stem_path(library, song_id, name)));
-            written.push(name.to_string());
-        }
-    }
-    control.begin_publication()?;
-    rvc_quick::publish_stems(revisions, &stems, None)?;
-    Ok(written)
+    let stems = vec![
+        separation::Stem { name: "vocals", samples: vocals },
+        separation::Stem { name: "instrumental", samples: instrumental },
+    ];
+    publish_song_stems(library, revisions, song_id, audio_path, wanted, stems, control)
 }
 
 /// Runs the selected separator and writes the requested stems.
@@ -5822,24 +5856,17 @@ fn separate_song_audio(
     let audio = audio_pcm::decode_stereo_44k(audio_path)?;
     if engine == separation::Engine::Roformer {
         let written = produce_roformer_stems(
-            &state.library, &state.stem_revisions, song_id, wanted,
+            &state.library, &state.stem_revisions, song_id, audio_path, wanted,
             || state.separator.separate_roformer(&audio, roformer_gpu, &cancelled),
             control,
         )?;
         return Ok((written, roformer_gpu));
     }
     let separated = separation::separate_htdemucs(&state.acpp, &state.separator.model_path(), &audio, separation_build(runtime)?, &cancelled)?;
-    control.begin_publication()?;
-    let mut written = Vec::new();
-    let ran_on_gpu = separated.used_gpu;
-    for stem in separated.stems {
-        if !wanted.iter().any(|name| name == stem.name) {
-            continue;
-        }
-        write_stem_wav(state, stem_path(state, song_id, stem.name), &stem.samples)?;
-        written.push(stem.name.to_string());
-    }
-    Ok((written, ran_on_gpu))
+    let written = publish_song_stems(
+        &state.library, &state.stem_revisions, song_id, audio_path, wanted, separated.stems, control,
+    )?;
+    Ok((written, separated.used_gpu))
 }
 
 #[derive(Deserialize)]
@@ -7694,14 +7721,16 @@ fn unshared_song_files(
     files: impl Fn(&library::Song) -> Vec<PathBuf>,
 ) -> anyhow::Result<Vec<PathBuf>> {
     // A surviving record can reference the same media, even while it is in the bin.
-    let mut protected: std::collections::HashSet<_> = keep.iter().flat_map(&files)
-        .filter(|path| path.exists())
-        .map(|path| path.canonicalize())
-        .collect::<std::io::Result<_>>()?;
+    let mut protected = HashSet::new();
+    for path in keep.iter().flat_map(&files) {
+        if path.try_exists()? {
+            protected.insert(path.canonicalize()?);
+        }
+    }
     let mut unshared = Vec::new();
     for song in songs {
-        for path in files(song).into_iter().filter(|path| path.exists()) {
-            if !protected.insert(path.canonicalize()?) {
+        for path in files(song) {
+            if !path.try_exists()? || !protected.insert(path.canonicalize()?) {
                 continue;
             }
             unshared.push(path);
@@ -7710,13 +7739,9 @@ fn unshared_song_files(
     Ok(unshared)
 }
 
-/// The files in the media folder that belong to one song: its audio, its
-/// stems and its cover. Anything outside the media folder is not ours to remove.
-fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> {
+fn song_media_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> {
     let media = library.media_dir();
-    let id = &song.id;
-    let mut files: Vec<PathBuf> = separation::known_stems().iter()
-        .map(|stem| library_stem_path(library, id, stem)).collect();
+    let mut files = Vec::new();
     if let Some(audio) = library.media_path_for_song(song) {
         files.push(audio);
     }
@@ -7729,14 +7754,28 @@ fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> 
             files.push(media.join(file));
         }
     }
+    if let Some((cover, _)) = library.cover_path_for_song(song) {
+        files.push(cover);
+    }
+    files
+}
+
+/// Anything outside the media folder is not ours to remove.
+fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> {
+    let media = library.media_dir();
+    let id = &song.id;
+    let mut files = song_media_files(library, song);
+    if let Ok(manifest) = separation::active::manifest_path(media, id) {
+        files.extend(separation::known_stems().iter().map(|stem| library_stem_path(library, id, stem)));
+        if manifest.is_file() && !separation::active::names(media, id).is_empty() {
+            files.push(manifest);
+        }
+    }
     let midi = media.join(format!("{id}.mid"));
     files.push(midi_sidecar(&midi));
     files.push(midi);
     if let Some(latent) = library.media_file(&format!("{id}.latent")) {
         files.push(latent);
-    }
-    if let Some((cover, _)) = library.cover_path_for_song(song) {
-        files.push(cover);
     }
     files.retain(|path| in_media_folder(media, path));
     files.sort();
@@ -19149,6 +19188,66 @@ mod tests {
     }
 
     #[test]
+    fn stems_publication_replaces_ht_with_roformer_then_vocals_and_respects_shared_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
+        let source = media.join("mix.wav");
+        separation::write_wav_stereo(&source, &[0.25, -0.25]).unwrap();
+        let song = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Source", "engine_id": "test", "audio_path": source,
+        })).unwrap()).unwrap();
+        let id = &song.id;
+        let revisions = StemRevisions::default();
+        let ht = separation::STEMS.into_iter().map(|name| separation::Stem {
+            name, samples: vec![0.1, -0.1],
+        }).collect();
+        let wanted = separation::STEMS.map(String::from);
+        publish_song_stems(&library, &revisions, id, &source, &wanted, ht, &|| false).unwrap();
+        assert_eq!(separation::active::names(&media, id), wanted);
+        let drums = library_stem_path(&library, id, "drums");
+        let old_drums = fs::read(&drums).unwrap();
+
+        let roformer = |wanted: &[String], amplitude: f32| {
+            produce_roformer_stems(&library, &revisions, id, &source, wanted, || {
+                Ok((vec![amplitude; 2], vec![-amplitude; 2]))
+            }, &|| false)
+        };
+        let pair = separation::ROFORMER_STEMS.map(String::from);
+        roformer(&pair, 0.2).unwrap();
+        assert_eq!(separation::active::names(&media, id), pair);
+        let vocals = library_stem_path(&library, id, "vocals");
+        let instrumental = library_stem_path(&library, id, "instrumental");
+        let old_instrumental = fs::read(&instrumental).unwrap();
+        roformer(&pair[..1], 0.3).unwrap();
+        let manifest = separation::active::manifest_path(&media, id).unwrap();
+        let old_manifest = fs::read(&manifest).unwrap();
+        let old_vocals = fs::read(&vocals).unwrap();
+        let unchanged = || {
+            assert_eq!(separation::active::names(&media, id), ["vocals"]);
+            assert_eq!(fs::read(&manifest).unwrap(), old_manifest);
+            assert_eq!(fs::read(&vocals).unwrap(), old_vocals);
+            assert_eq!(fs::read(&instrumental).unwrap(), old_instrumental);
+            assert_eq!(fs::read(&drums).unwrap(), old_drums);
+        };
+        unchanged();
+        assert!(roformer(&wanted, 0.4).is_err());
+        assert!(produce_roformer_stems(&library, &revisions, id, &vocals, &pair,
+            || Ok((vec![0.4; 2], vec![-0.4; 2])), &|| false).is_err());
+        unchanged();
+
+        let shared = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Shared", "engine_id": "test", "audio_path": instrumental,
+        })).unwrap()).unwrap();
+        assert!(roformer(&pair, 0.5).unwrap_err().to_string().contains("cannot replace"));
+        unchanged();
+        library.set_song_trashed(&shared.id, true, None).unwrap().unwrap();
+        assert!(roformer(&pair, 0.6).unwrap_err().to_string().contains("cannot replace"));
+        unchanged();
+    }
+
+    #[test]
     #[ignore = "subprocess fixture"]
     fn stems_roformer_worker_fixture() {
         let mode = env::var("YUE_TEST_ROFORMER_MODE").unwrap();
@@ -19192,7 +19291,9 @@ mod tests {
         let started = std::time::Instant::now();
         let stop = || mode == "cancel" && (private.join("engine.ready").is_file() || started.elapsed() > Duration::from_secs(8));
         let wanted = ["vocals".to_string(), "instrumental".to_string()];
-        let outcome = produce_roformer_stems(&library, &StemRevisions::default(), "song", &wanted, || {
+        let source = library.media_dir().join("song.wav");
+        separation::write_wav_stereo(&source, &[0.0, 0.0]).unwrap();
+        let outcome = produce_roformer_stems(&library, &StemRevisions::default(), "song", &source, &wanted, || {
             worker::run(command, &private.join("worker.log"), &stop)?;
             Ok((
                 audio_pcm::decode_stereo_44k(&private.join("vocals.wav"))?,
@@ -19748,17 +19849,62 @@ mod tests {
         };
         for name in separation::known_stems() {
             fs::write(path.with_file_name(format!("fixture-{name}.wav")), &bytes).unwrap();
+            let manifest = separation::active::manifest_path(path.parent().unwrap(), "fixture").unwrap();
+            fs::write(manifest, serde_json::json!({"version": 1, "names": [name]}).to_string()).unwrap();
             let full = request(name, false).await.unwrap();
             assert_eq!(full.status(), StatusCode::OK, "{name}");
+            let etag = full.headers()[header::ETAG].clone();
             assert_eq!(axum::body::to_bytes(full.into_body(), 512).await.unwrap().as_ref(), bytes);
             let part = request(name, true).await.unwrap();
             assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT, "{name}");
+            assert_eq!(part.headers()[header::ETAG], etag);
             assert_eq!(axum::body::to_bytes(part.into_body(), 512).await.unwrap().as_ref(), &bytes[..4]);
         }
         let unknown = path.with_file_name("fixture-unknown.wav");
         fs::write(&unknown, &bytes).unwrap();
         assert_eq!(request("unknown", false).await.unwrap().status(), StatusCode::BAD_REQUEST);
         assert_eq!(fs::read(unknown).unwrap(), bytes);
+    }
+
+    #[test]
+    fn stem_cleanup_requires_a_valid_own_manifest_and_its_wavs() {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media.clone()).unwrap();
+        let song = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Source", "engine_id": "test",
+        })).unwrap()).unwrap();
+        let manifest = separation::active::manifest_path(&media, &song.id).unwrap();
+        let foreign = separation::active::manifest_path(&media, "another").unwrap();
+        let json = r#"{"version":1,"names":["vocals"]}"#;
+        fs::write(&manifest, json).unwrap();
+        fs::write(&foreign, json).unwrap();
+        let vocals = library_stem_path(&library, &song.id, "vocals");
+        fs::write(&vocals, b"voice").unwrap();
+        let files = song_files(&library, &song);
+        assert!(files.contains(&manifest) && !files.contains(&foreign));
+        fs::remove_file(&vocals).unwrap();
+        assert!(!song_files(&library, &song).contains(&manifest));
+        fs::write(&manifest, b"{").unwrap();
+        assert!(!song_files(&library, &song).contains(&manifest));
+        fs::write(&vocals, b"voice").unwrap();
+        assert!(!song_files(&library, &song).contains(&manifest));
+    }
+
+    #[tokio::test]
+    async fn stem_media_refuses_a_stale_stem_even_for_range_requests() {
+        let (_directory, vocals, _, app) = stem_media_fixture();
+        let manifest = separation::active::manifest_path(vocals.parent().unwrap(), "fixture").unwrap();
+        fs::write(&manifest, r#"{"version":1,"names":["vocals"]}"#).unwrap();
+        let stale = vocals.with_file_name("fixture-instrumental.wav");
+        fs::write(&stale, b"old mix").unwrap();
+        let response = app.oneshot(Request::builder()
+            .uri("/v1/library/songs/fixture/stems/instrumental")
+            .header(header::RANGE, "bytes=0-3").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(!response.headers().contains_key(header::ETAG));
+        assert_eq!(fs::read(stale).unwrap(), b"old mix");
     }
 
     #[test]
