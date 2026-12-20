@@ -19,6 +19,7 @@ use crate::{
     library::{Library, Song},
 };
 
+pub(super) mod imports;
 pub(super) mod transfer;
 
 static ARCHIVES: OnceLock<Mutex<HashMap<String, Arc<NamedTempFile>>>> = OnceLock::new();

@@ -2283,6 +2283,14 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/exports/live/{id}/file", get(ableton_project::file))
         .route("/v1/exports/tracks", post(track_zip::start))
         .route("/v1/exports/tracks/{id}/file", get(track_zip::download))
+        .route(
+            "/v1/imports/tracks/preview",
+            post(track_zip::imports::preview).layer(DefaultBodyLimit::max(1025 * 1024 * 1024)),
+        )
+        .route(
+            "/v1/imports/tracks",
+            post(track_zip::imports::apply).layer(DefaultBodyLimit::max(1025 * 1024 * 1024)),
+        )
         .route("/v1/cover-templates/render", post(render_cover_template))
         .route("/v1/openrouter/completions", post(create_openrouter_completion))
         .route("/v1/library/migration/sources", get(legacy_library::sources))

@@ -40,13 +40,30 @@ pub(crate) fn inspect(reader: impl Read + Seek) -> Result<Vec<Item>> {
 }
 
 pub(crate) fn read(reader: impl Read + Seek, index: usize) -> Result<(Item, Vec<u8>)> {
-    let mut zip = open(reader)?;
-    let (item, entry) = scan(&mut zip)?
-        .into_iter()
-        .nth(index)
-        .context("Invalid song index")?;
-    let audio = read_entry(&mut zip, entry, item.bytes)?;
-    Ok((item, audio))
+    Batch::new(reader)?.read(index)
+}
+
+pub(super) struct Batch<R> {
+    zip: ZipArchive<R>,
+    songs: Vec<(Item, usize)>,
+}
+
+impl<R: Read + Seek> Batch<R> {
+    pub(super) fn new(reader: R) -> Result<Self> {
+        let mut zip = open(reader)?;
+        let songs = scan(&mut zip)?;
+        Ok(Self { zip, songs })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.songs.len()
+    }
+
+    pub(super) fn read(&mut self, index: usize) -> Result<(Item, Vec<u8>)> {
+        let (item, entry) = self.songs.get(index).context("Invalid song index")?;
+        let audio = read_entry(&mut self.zip, *entry, item.bytes)?;
+        Ok((item.clone(), audio))
+    }
 }
 
 struct Directory {
