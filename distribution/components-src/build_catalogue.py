@@ -9,7 +9,8 @@ sequence, address checks) is publish-components.ps1.
 import json
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -30,10 +31,119 @@ ROLES = {
     "recipe-v1": set(),
 }
 MOVING = re.compile(r"/(resolve|raw|blob)/(main|master)/")
+WINDOWS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
+FLASH_TOOLS = {
+    f"flash-tools-v1-{platform}-x86_64-{cuda}": platform
+    for platform in ("windows", "linux")
+    for cuda in ("cuda12", "cuda13")
+}
+FLASH_MODELS = {
+    "yue2-semantic-tokenizer": "models/yue2-tok-f16.gguf",
+    "flash-token-head-f16": "models/flash-training/flash-token-head-f16.gguf",
+    "flash-training-license": "models/flash-training/LICENSE",
+    "flash-training-notice": "models/flash-training/NOTICE",
+    "flash-latent-encoder-ms2-f16": "models/flash-training/flash-latent-encoder-ms2-f16.gguf",
+    "flash-ms2-encoder-notice": "models/flash-training/flash-ms2-encoder-NOTICE",
+}
 
 
 def fail(message):
     sys.exit(f"[ERROR] {message}")
+
+
+def flash_archive_source(file_id, url, suffix):
+    try:
+        address = urlsplit(url)
+        host = address.hostname
+        port = address.port
+    except ValueError as error:
+        fail(f"file {file_id}: invalid archive URL: {error}")
+    remote = unquote(address.path)
+    if (not host or port == 0 or "\\" in url or any(char.isspace() for char in url)
+            or not remote.endswith(suffix) or any(part in ("", ".", "..") for part in remote.split("/")[1:])
+            or re.search(r"/(main|master|blob|refs/heads|releases/latest|releases/tag)/", remote)
+            or re.search(r"/(resolve|raw)/(?![0-9a-f]{40}/)", remote)
+            or re.search(r"/(archive|zipball|tarball)/(?![0-9a-f]{40}(?:/|\.zip$|\.tar\.gz$))", remote)):
+        fail(f"file {file_id}: expected pinned HTTPS archive URL ending in {suffix}")
+    domain = host.rstrip(".").removeprefix("www.")
+    if domain in ("huggingface.co", "hf.co") and not re.fullmatch(
+            r"/(?:(?:datasets|spaces)/)?[^/]+/[^/]+/(resolve|raw)/[0-9a-f]{40}/.+", remote):
+        fail(f"file {file_id}: expected Hugging Face archive pinned to a commit")
+    if domain == "github.com" and not re.fullmatch(
+            r"/[^/]+/[^/]+/(releases/download/[^/]+/[^/]+|raw/[0-9a-f]{40}/.+)", remote):
+        fail(f"file {file_id}: expected GitHub release asset or commit-pinned archive")
+    if domain == "raw.githubusercontent.com" and not re.fullmatch(r"/[^/]+/[^/]+/[0-9a-f]{40}/.+", remote):
+        fail(f"file {file_id}: expected GitHub archive pinned to a commit")
+    return host, port or 443, address.path, address.query
+
+
+def file_destinations(entry, path_type):
+    if isinstance(entry.get("path"), str) and entry["path"]:
+        yield "path", path_type(entry["path"])
+    folder = entry.get("unzip_into")
+    if entry["kind"] == "runtime" and isinstance(folder, str) and folder:
+        yield "unzip_into", path_type("runtime") / folder
+
+
+def validate_flash_tools(files):
+    present = {key for key in files if re.match(r"flash-tools-v1(?![0-9])", key)}
+    if not present:
+        return
+    if present != FLASH_TOOLS.keys():
+        missing = sorted(FLASH_TOOLS.keys() - present)
+        unexpected = sorted(present - FLASH_TOOLS.keys())
+        fail(f"flash-tools-v1: missing {missing}, unexpected {unexpected}")
+
+    for file_id in (*FLASH_TOOLS, *FLASH_MODELS):
+        if file_id not in files:
+            fail(f"flash-tools-v1: missing file {file_id}")
+        entry = files[file_id]
+        size = entry.get("bytes")
+        if not isinstance(entry.get("label"), str):
+            fail(f"file {file_id}: label must be a string")
+        if type(size) is not int or not 0 < size < 2**64:
+            fail(f"file {file_id}: bytes must be a positive unsigned 64-bit integer")
+        if file_id in FLASH_MODELS and (entry["kind"] != "model" or entry.get("path") != FLASH_MODELS[file_id]):
+            fail(f"file {file_id}: expected model at {FLASH_MODELS[file_id]}")
+
+    urls = {}
+    for file_id, platform in FLASH_TOOLS.items():
+        entry = files[file_id]
+        marker, suffix = ("music-train.exe", ".zip") if platform == "windows" else ("music-train", ".tar.gz")
+        if entry["kind"] != "runtime" or entry.get("marker") != marker:
+            fail(f"file {file_id}: expected runtime with marker {marker}")
+        if "pick" in entry and entry["pick"] != []:
+            fail(f"file {file_id}: pick must be absent or an empty array")
+        folder = "flash-training-" + entry["sha256"][:12]
+        if entry.get("unzip_into") != folder:
+            fail(f"file {file_id}: unzip_into must be {folder}")
+        path = entry.get("path")
+        if (not isinstance(path, str) or not path.endswith(suffix)
+                or any(char in path for char in ("\\", ":", "\0"))
+                or any(not part or part.endswith((".", " ")) for part in path.split("/"))):
+            fail(f"file {file_id}: expected safe relative archive path ending in {suffix}")
+        if platform == "windows":
+            for part in path.split("/"):
+                if re.search(r'[\x00-\x1f<>"|?*]', part) or WINDOWS_DEVICE.fullmatch(part.partition(".")[0].rstrip(" ")):
+                    fail(f"file {file_id}: invalid Windows archive path component {part!r}")
+        for url in [entry["url"], *entry.get("mirrors", [])]:
+            source = flash_archive_source(file_id, url, suffix)
+            other = urls.setdefault(source, file_id)
+            if other != file_id:
+                fail(f"files {other} and {file_id} share an archive URL")
+        path_type = PureWindowsPath if platform == "windows" else PurePosixPath
+        destinations = list(file_destinations(entry, path_type))
+        for other_id, other_entry in files.items():
+            if other_id.partition("@")[2] not in ("", platform):
+                continue
+            for other_field, foreign in file_destinations(other_entry, path_type):
+                if ".." in foreign.parts:
+                    fail(f"file {other_id}: unsafe parent component in {other_field} on {platform}")
+                for field, current in destinations:
+                    if other_id == file_id and field == other_field:
+                        continue
+                    if current == foreign or current in foreign.parents or foreign in current.parents:
+                        fail(f"files {file_id} ({field}) and {other_id} ({other_field}) overlap on {platform}")
 
 
 def main():
@@ -89,12 +199,17 @@ def main():
             where = f"{table.name}: file {file_id}"
             if file_id in files:
                 fail(f"{where} is defined twice")
-            if entry.get("kind") not in KINDS:
+            if not isinstance(entry, dict):
+                fail(f"{where} must be an object")
+            if not isinstance(entry.get("kind"), str) or entry["kind"] not in KINDS:
                 fail(f"{where} has kind {entry.get('kind')!r}, not one of {sorted(KINDS)}")
-            if not re.fullmatch(r"[0-9a-f]{64}", entry.get("sha256", "")):
+            if not isinstance(entry.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
                 fail(f"{where} has no SHA-256")
-            for url in [entry["url"], *entry.get("mirrors", [])]:
-                if not url.startswith("https://"):
+            mirrors = entry.get("mirrors", [])
+            if not isinstance(mirrors, list):
+                fail(f"{where}: mirrors must be an array of HTTPS URLs")
+            for url in [entry.get("url"), *mirrors]:
+                if not isinstance(url, str) or not url.startswith("https://"):
                     fail(f"{where}: {url} is not HTTPS")
                 if MOVING.search(url):
                     fail(f"{where}: {url} follows a branch; pin a commit")
@@ -108,6 +223,7 @@ def main():
                 if alias in files or server["kind"] != "runtime" or not server["path"].startswith("audiocpp-server-"):
                     fail(f"{table.name}: invalid audio.cpp tool server {alias}")
                 files[alias] = dict(server, path="runtime/" + server["path"], unzip_into=folder)
+    validate_flash_tools(files)
     for file_id in files:
         base, _, platform = file_id.partition("@")
         if platform and platform not in PLATFORMS:

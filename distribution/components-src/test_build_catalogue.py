@@ -202,6 +202,148 @@ class BuildCatalogueTest(unittest.TestCase):
         ):
             build_catalogue.main()
 
+    def flash_files(self):
+        files = json.loads(self.builder.with_name("training.json").read_bytes())["files"]
+        for platform, marker, suffix in (("windows", "music-train.exe", ".zip"),
+                                         ("linux", "music-train", ".tar.gz")):
+            for cuda in ("cuda12", "cuda13"):
+                key = f"flash-tools-v1-{platform}-x86_64-{cuda}"
+                digest = f"{len(files):012x}" + "a" * 52
+                files[key] = {
+                    "label": key, "kind": "runtime", "marker": marker, "bytes": 42, "sha256": digest,
+                    "path": f"runtime/{key}{suffix}",
+                    "url": f"https://example.org/releases/download/v1/{key}{suffix}",
+                    "unzip_into": "flash-training-" + digest[:12],
+                }
+        return files
+
+    def reject_flash(self, files, name):
+        (self.sources / "training.json").write_text(json.dumps({"files": files}), encoding="utf-8")
+        with self.assertRaises(SystemExit) as error:
+            self.assemble([])
+        self.assertIn(name, str(error.exception))
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.published.read_bytes(), b'{"sequence":17}')
+        self.assertEqual(self.signature.read_bytes(), b"original signature")
+
+    def test_flash_generations(self):
+        files = self.flash_files()
+        windows = "flash-tools-v1-windows-x86_64-cuda12"
+        files[windows]["pick"] = []
+        files[windows]["bytes"] = 2**64 - 1
+        files[windows]["url"] = "https://github.com/org/repo/releases/download/v1/trainer.zip"
+        files[windows]["mirrors"] = [
+            f"https://huggingface.co/org/repo/resolve/{'a' * 40}/trainer.zip",
+            f"https://gitlab.com/org/repo/-/archive/{'b' * 40}/trainer.zip",
+        ]
+        files["other@linux"] = dict(files[windows])
+        files["flash-tools-v10-test"] = dict(files["yue2-semantic-tokenizer"])
+        files["flash-tools-v2-test"] = dict(files["yue2-semantic-tokenizer"])
+        old = {key: value for key, value in files.items() if not key.startswith("flash-tools-v1-")}
+        for entries in (old, files):
+            with self.subTest(flash=windows in entries):
+                (self.sources / "training.json").write_text(json.dumps({"files": entries}), encoding="utf-8")
+                self.assemble([])
+                self.assertEqual(json.loads(self.output.read_bytes())["files"], entries)
+
+    def test_flash_requires_exact_matrix_and_models(self):
+        files = self.flash_files()
+        for key in ("flash-tools-v1", "flash-tools-v1-linux-x86_64-cuda12@linux",
+                    "flash-tools-v1-linux-x86_64-cuda14", "flash-tools-v1-windows-arm64-cuda13"):
+            with self.subTest(extra=key):
+                self.reject_flash({**files, key: files["yue2-semantic-tokenizer"]}, key)
+        for key in files:
+            if key.startswith("flash-tools-v1-"):
+                with self.subTest(missing=key):
+                    incomplete = files.copy()
+                    del incomplete[key]
+                    self.reject_flash(incomplete, key)
+        for key in ("yue2-semantic-tokenizer", "flash-token-head-f16", "flash-training-license",
+                    "flash-training-notice", "flash-latent-encoder-ms2-f16", "flash-ms2-encoder-notice"):
+            with self.subTest(missing=key):
+                incomplete = files.copy()
+                del incomplete[key]
+                self.reject_flash(incomplete, key)
+            for change in ({"kind": "runtime"}, {"path": "models/other"}, {"label": None},
+                           {"bytes": True}, {"bytes": 0}, {"bytes": 2**64}):
+                with self.subTest(model=key, change=change):
+                    self.reject_flash({**files, key: {**files[key], **change}}, key)
+
+    def test_flash_invalid_runtime(self):
+        files = self.flash_files()
+        key = "flash-tools-v1-windows-x86_64-cuda12"
+        unlabeled = files[key].copy()
+        del unlabeled["label"]
+        self.reject_flash({**files, key: unlabeled}, key)
+        invalid = {
+            "label": [None, 42],
+            "kind": ["model"],
+            "bytes": [None, True, 0, -1, 1.5, "42", 2**64],
+            "sha256": ["A" * 64, "bad"],
+            "marker": [None, "music-train", "bin/music-train.exe"],
+            "pick": [None, {}, "", ["music-train.exe"]],
+            "unzip_into": [None, "flash-training", files[key]["unzip_into"] + "a"],
+            "path": [None, "/a.zip", "a//b.zip", "./a.zip", "a/../b.zip", "a\\b.zip",
+                     "C:/a.zip", "a\0.zip", "a./b.zip", "a /b.zip", "a.tar.gz",
+                     "runtime/CON.zip", "runtime/lPt1.backup.zip", "aux/trainer.zip",
+                     "runtime/Com².zip", "runtime/NUL .zip", "runtime/trainer?.zip",
+                     "run*time/a.zip", "a|b.zip", 'a"b.zip', "a<b.zip", "a>b.zip", "a\x1f.zip"],
+            "url": [None, "http://host/a.zip", "https:///a.zip", "https://:443/a.zip",
+                    "https://host/", "https://host/resolve/main/a.zip", "https://host/refs/heads/dev/a.zip",
+                    "https://huggingface.co/org/repo/resolve/develop/trainer.zip",
+                    "https://github.com/org/repo/releases/tag/v1",
+                    "https://github.com/org/repo/tree/develop/trainer.zip",
+                    "https://raw.githubusercontent.com/org/repo/develop/trainer.zip",
+                    "https://gitlab.com/org/repo/-/archive/develop/repo-develop.zip",
+                    "https://git.example.org/org/repo/archive/develop.zip"],
+            "mirrors": [{}, "", None, 42, [None], ["https://huggingface.co/org/repo/resolve/dev/trainer.zip"]],
+        }
+        for field, values in invalid.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.reject_flash({**files, key: {**files[key], field: value}}, key)
+        linux = "flash-tools-v1-linux-x86_64-cuda13"
+        for change in ({"marker": "music-train.exe"}, {"path": "runtime/linux.zip"}):
+            with self.subTest(change=change):
+                self.reject_flash({**files, linux: {**files[linux], **change}}, linux)
+
+    def test_flash_rejects_foreign_parent_components(self):
+        files = self.flash_files()
+        for platform in ("windows", "linux"):
+            trainer = files[f"flash-tools-v1-{platform}-x86_64-cuda12"]
+            other = f"other@{platform}"
+            folder = "other/../" + trainer["unzip_into"]
+            for field, value in (("path", f"runtime/{folder}/{trainer['marker']}"), ("unzip_into", folder)):
+                with self.subTest(platform=platform, field=field):
+                    foreign = dict(trainer, path="runtime/other.zip", unzip_into="other")
+                    foreign[field] = value
+                    self.reject_flash({**files, other: foreign}, other)
+
+    def test_flash_collisions(self):
+        files = self.flash_files()
+        key = "flash-tools-v1-windows-x86_64-cuda12"
+        peer = files["flash-tools-v1-windows-x86_64-cuda13"]
+        for field in ("path", "url"):
+            with self.subTest(field=field):
+                self.reject_flash({**files, key: {**files[key], field: peer[field]}}, key)
+        linux = files["flash-tools-v1-linux-x86_64-cuda12"]
+        collision = dict(files[key], sha256=linux["sha256"][:12] + "b" * 52, unzip_into=linux["unzip_into"])
+        self.reject_flash({**files, key: collision}, key)
+        for other in ("other", "other@windows"):
+            with self.subTest(other=other, inside="trainer"):
+                foreign = dict(files["yue2-semantic-tokenizer"],
+                               path=f"runtime/{files[key]['unzip_into']}/music-train.exe")
+                self.reject_flash({**files, other: foreign}, key)
+            with self.subTest(other=other, inside="foreign"):
+                foreign = dict(files[key], path="runtime/other.zip", unzip_into="other")
+                trainer = dict(files[key], path="runtime/other/trainer.zip")
+                self.reject_flash({**files, key: trainer, other: foreign}, key)
+            for field in ("path", "unzip_into"):
+                with self.subTest(other=other, field=field):
+                    foreign = dict(files[key], path="runtime/other.zip", unzip_into="other")
+                    foreign[field] = files[key][field]
+                    self.reject_flash({**files, other: foreign}, key)
+
     def test_engine_array_and_pin_field_types(self):
         engine = json.loads((self.builder.parent / "engines.json").read_bytes())["engines"][0]
         invalid = [({"engine": engine}, "engines must be an array"), ([engine, None], "engines[1] must be an object")]
