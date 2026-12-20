@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Song } from '../types';
 import { foldStems, stemOf } from './songStems';
+import { DEFORMER_STEMS } from './separationStems';
 
 const song = (id: string, derived?: Song['derived']): Song => ({
   id, title: id, lyrics: '', style: '', coverUrl: '', duration: '0:00', createdAt: new Date(0), tags: [], derived,
@@ -12,6 +13,27 @@ describe('stems folded under their song', () => {
   const cover = song('cover', { from: 'night', fromTitle: 'night', tool: 'cover' });
   const [drums, vocals, other] = [stem('d', 'night', 'drums'), stem('v', 'night', 'vocals'), stem('o', 'night', 'other')];
   const library = [night, cover, drums, vocals, other];
+
+  it('orders all twelve parts for display independently of native and library order', () => {
+    const parts = DEFORMER_STEMS.map(name => stem(name, night.id, name));
+    const expected = [
+      'vocals', 'drums', 'bass', 'ac_guitar', 'e_guitar', 'piano',
+      'keys', 'strings', 'wind', 'sitar', 'pitched_perc', 'sfx',
+    ];
+    for (const order of [parts, [...parts].reverse(), [...parts.slice(5), ...parts.slice(0, 5)]]) {
+      const folded = foldStems([night, ...parts], order);
+      expect(folded.songs).toEqual([night]);
+      expect(folded.stemsOf.get(night.id)?.map(stemOf)).toEqual(expected);
+    }
+  });
+
+  it.each([
+    { names: ['vocals', 'instrumental'] },
+    { names: ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'] },
+  ])('keeps mixer order for $names and leaves unknown parts last in input order', ({ names }) => {
+    const parts = ['z', ...[...names].reverse(), 'a'].map(name => stem(name, night.id, name));
+    expect(foldStems([night], parts).stemsOf.get(night.id)?.map(stemOf)).toEqual([...names, 'z', 'a']);
+  });
 
   it('keeps songs and covers, folds only the stems, in the order of a mixer', () => {
     const folded = foldStems(library, library);

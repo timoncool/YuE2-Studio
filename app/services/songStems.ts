@@ -2,7 +2,10 @@ import type { Song } from '../types';
 import { librarySongsNow } from './studioQueries';
 
 /** The stems a separation makes, in the order a mixer lists them. */
-const STEM_ORDER = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'];
+const STEM_ORDER = [
+  'vocals', 'drums', 'bass', 'guitar', 'ac_guitar', 'e_guitar', 'piano',
+  'keys', 'strings', 'wind', 'sitar', 'pitched_perc', 'sfx', 'other', 'instrumental',
+];
 
 /** Which stem a track is, when a separation made it; null for anything else. */
 export function stemOf(song: Pick<Song, 'derived'>): string | null {
