@@ -42,6 +42,62 @@ fn runtime_supported(server: bool, managed_revision: Option<&str>) -> bool {
 mod install_tests {
     use super::*;
 
+    fn lead_sheet() -> String {
+        let [voice, instrument] = crate::score::abc::VOICE_LINES;
+        format!(
+            "X:1\nT:\nM:4/4\nL:1/4\nQ:1/4=120\n{voice}\n{instrument}\nK:C\nV: Vocal\n\"C\"C E G c|\nV: Ins\nZ|\n"
+        )
+    }
+
+    #[test]
+    fn payload_requires_style_tags_before_parsing_abc() {
+        for style in ["", " \t\u{2003}\n"] {
+            let request = CreateMusicJobRequest {
+                style: style.into(),
+                lyrics: "Verse".into(),
+                ..CreateMusicJobRequest::default()
+            };
+            let error = payload(&request, "invalid ABC").unwrap_err();
+            assert!(error.to_string().contains("style tags"));
+        }
+    }
+
+    #[test]
+    fn payload_trims_only_outer_tag_whitespace_and_allows_empty_lyrics() {
+        let request = CreateMusicJobRequest {
+            style: "\u{2003}рок,  блюз \n".into(),
+            seed: Some(42),
+            ..CreateMusicJobRequest::default()
+        };
+        let body = payload(&request, &lead_sheet()).unwrap();
+        assert_eq!(body["tags"], "рок,  блюз");
+        assert_eq!(body["lyrics"], "");
+        assert_eq!(body["seed"], 42);
+    }
+
+    #[test]
+    fn payload_limits_utf8_bytes_and_preserves_lyric_paragraphs() {
+        let tags = "я".repeat(2048);
+        let mut request = CreateMusicJobRequest {
+            style: format!(" {tags} "),
+            lyrics: format!(" {}\n\nя ", "я".repeat(16381)),
+            ..CreateMusicJobRequest::default()
+        };
+        assert_eq!(request.lyrics.len(), 32768);
+        let body = payload(&request, &lead_sheet()).unwrap();
+        assert_eq!(body["tags"], tags);
+        assert_eq!(body["lyrics"], request.lyrics);
+
+        request.lyrics.push('!');
+        let error = payload(&request, "invalid ABC").unwrap_err();
+        assert!(error.to_string().contains("lyrics to 32768"));
+
+        request.lyrics.clear();
+        request.style = format!("{tags}!");
+        let error = payload(&request, "invalid ABC").unwrap_err();
+        assert!(error.to_string().contains("style tags to 4096"));
+    }
+
     #[test]
     fn mulacover_requires_a_discovered_server_or_supported_runtime() {
         assert!(!runtime_supported(false, None));
@@ -108,6 +164,19 @@ pub(super) async fn install(
 }
 
 fn payload(request: &CreateMusicJobRequest, abc: &str) -> anyhow::Result<Value> {
+    let tags = request.style.trim();
+    anyhow::ensure!(
+        !tags.is_empty(),
+        "Enter style tags for HOT-Step MuLaCover."
+    );
+    anyhow::ensure!(
+        tags.len() <= 4096,
+        "Shorten the MuLaCover style tags to 4096 UTF-8 bytes or fewer."
+    );
+    anyhow::ensure!(
+        request.lyrics.len() <= 32768,
+        "Shorten the MuLaCover lyrics to 32768 UTF-8 bytes or fewer."
+    );
     let duration = request.duration_seconds.unwrap_or(20.0);
     let steps = request.steps.unwrap_or(10);
     let seed = request.seed.unwrap_or(1234);
@@ -124,7 +193,7 @@ fn payload(request: &CreateMusicJobRequest, abc: &str) -> anyhow::Result<Value> 
     );
     let rolls = rolls::from_abc(abc)?;
     Ok(serde_json::json!({
-        "variant": MODEL, "lyrics": request.lyrics, "tags": request.style, "seed": seed,
+        "variant": MODEL, "lyrics": request.lyrics, "tags": tags, "seed": seed,
         "duration_s": duration.round(), "cfg_scale": cfg, "codec_steps": steps, "rolls": rolls,
     }))
 }
