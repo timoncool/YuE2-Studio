@@ -1,5 +1,5 @@
-//! Splitting a finished track into stems: HT-Demucs 6s on audio.cpp's server
-//! (six stems of 44.1 kHz stereo, the server cuts and joins the segments
+//! Splitting a finished track into stems: HT-Demucs 6s or DeFormer on audio.cpp's server
+//! (44.1 kHz stereo, the server cuts and joins the segments
 //! itself), or Mel-Band RoFormer through Dub Studio's separator for the vocals
 //! and the rest.
 
@@ -314,6 +314,99 @@ pub fn separate_htdemucs(
     Ok(Separated { stems, used_gpu: crate::acpp::on_card(build) })
 }
 
+pub const DEFORMER_STEMS: [&str; 12] = [
+    "drums", "bass", "vocals", "piano", "ac_guitar", "e_guitar",
+    "wind", "pitched_perc", "keys", "sitar", "sfx", "strings",
+];
+
+fn deformer_task(
+    model: &Path, variant: &str, mix: &Path, overlap_seconds: f32,
+) -> Result<(acpp_server::ModelEntry, serde_json::Value)> {
+    if !matches!(variant, "deformer_s" | "deformer_m") {
+        bail!("unknown DeFormer variant: {variant}");
+    }
+    if !(0.0..=3.9).contains(&overlap_seconds) {
+        bail!("DeFormer overlap must be between 0 and 3.9 seconds");
+    }
+    let mut session_options = serde_json::Map::new();
+    session_options.insert("weight_type".into(), "f32".into());
+    let entry = acpp_server::ModelEntry {
+        id: variant.into(),
+        family: "deformer".into(),
+        path: model.to_owned(),
+        task: "sep".into(),
+        mode: acpp_server::Mode::Offline,
+        load_options: serde_json::Map::new(),
+        session_options,
+        default_request_options: serde_json::Map::new(),
+        busy_timeout_ms: None,
+        output_rate: None,
+    };
+    let request = serde_json::json!({
+        "audio": mix,
+        "options": { "audio_chunk_overlap_sec": overlap_seconds },
+    });
+    Ok((entry, request))
+}
+
+fn deformer_stems(outputs: Vec<acpp_server::TaskAudio>, expected_samples: usize) -> Result<Vec<Stem>> {
+    if expected_samples == 0 || expected_samples % CHANNELS != 0 {
+        bail!("DeFormer requires complete stereo frames");
+    }
+    let mut ordered: [Option<Stem>; DEFORMER_STEMS.len()] = std::array::from_fn(|_| None);
+    for output in outputs {
+        let id = output.id.as_deref().context("DeFormer returned an unnamed stem")?;
+        let index = DEFORMER_STEMS.iter().position(|&name| name == id)
+            .with_context(|| format!("DeFormer returned unknown stem {id}"))?;
+        if ordered[index].is_some() {
+            bail!("DeFormer returned duplicate stem {id}");
+        }
+        if output.sample_rate != SAMPLE_RATE || usize::from(output.channels) != CHANNELS {
+            bail!("DeFormer returned {id} at {} Hz in {} channels, not {SAMPLE_RATE} Hz stereo", output.sample_rate, output.channels);
+        }
+        if output.samples.len() != expected_samples {
+            bail!("DeFormer returned {} samples for {id}, expected {expected_samples}", output.samples.len());
+        }
+        if !output.samples.iter().all(|sample| sample.is_finite()) {
+            bail!("DeFormer returned non-finite samples for {id}");
+        }
+        ordered[index] = Some(Stem { name: DEFORMER_STEMS[index], samples: output.samples });
+    }
+    ordered.into_iter().zip(DEFORMER_STEMS)
+        .map(|(stem, name)| stem.with_context(|| format!("DeFormer returned no {name}")))
+        .collect()
+}
+
+/// Separate interleaved 44.1 kHz stereo into all twelve DeFormer stems.
+pub(super) fn separate_deformer(
+    acpp: &crate::acpp::Acpp,
+    model: &Path,
+    variant: &str,
+    audio: &[f32],
+    overlap_seconds: f32,
+    build: acpp_server::asset::Build,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Separated> {
+    if stop() {
+        bail!("stopped");
+    }
+    if audio.is_empty() || audio.len() % CHANNELS != 0 || !audio.iter().all(|sample| sample.is_finite()) {
+        bail!("DeFormer requires nonempty, finite interleaved stereo audio");
+    }
+    let work = tempfile::tempdir()?;
+    let mix = work.path().join("mix.wav");
+    let (entry, request) = deformer_task(model, variant, &mix, overlap_seconds)?;
+    write_wav_stereo(&mix, audio)?;
+    let result = crate::acpp::run(acpp, build, entry, request, stop)?;
+    let outputs = acpp_server::task_audio(&result)
+        .map_err(|error| anyhow::anyhow!("DeFormer: {}", crate::acpp::describe(&error)))?;
+    let stems = deformer_stems(outputs, audio.len())?;
+    if stop() {
+        bail!("stopped");
+    }
+    Ok(Separated { stems, used_gpu: crate::acpp::on_card(build) })
+}
+
 /// Writes interleaved stereo samples as a 16-bit WAV, which every player and
 /// every editor reads without being asked twice.
 pub fn write_wav_stereo(path: &Path, samples: &[f32]) -> Result<()> {
@@ -345,6 +438,105 @@ pub fn write_wav_stereo(path: &Path, samples: &[f32]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deformer_serializes_both_offline_models_and_preserves_overlap() {
+        for variant in ["deformer_s", "deformer_m"] {
+            let model = PathBuf::from(format!("{variant}.gguf"));
+            for overlap in [2.0_f32, 0.0, 3.9] {
+                let (entry, request) = deformer_task(&model, variant, Path::new("mix.wav"), overlap).unwrap();
+                assert_eq!(entry.output_rate, None);
+                assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::json!({
+                    "id": variant, "family": "deformer", "path": model,
+                    "task": "sep", "mode": "offline", "session_options": {"weight_type": "f32"}
+                }));
+                assert_eq!(request, serde_json::json!({
+                    "audio": "mix.wav", "options": {"audio_chunk_overlap_sec": overlap}
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn deformer_rejects_invalid_variants_and_overlap() {
+        let model = Path::new("model.gguf");
+        let mix = Path::new("mix.wav");
+        for variant in ["", "deformer", "Deformer_s", "deformer_m ", "deformer_l"] {
+            assert!(deformer_task(model, variant, mix, 2.0).is_err());
+        }
+        for overlap in [-0.1, 3.91, 4.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(deformer_task(model, "deformer_s", mix, overlap).is_err());
+        }
+    }
+
+    #[test]
+    fn deformer_rejects_invalid_audio_and_cancellation_before_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = crate::acpp::Acpp::new(root.path());
+        let run = |audio: &[f32], stopped: bool| {
+            separate_deformer(&acpp, Path::new("model.gguf"), "deformer_s", audio, 2.0,
+                acpp_server::asset::Build::Cpu, &|| stopped).err().unwrap().to_string()
+        };
+        for audio in [&[][..], &[0.0], &[0.0, 0.0, 0.0], &[f32::NAN, 0.0], &[0.0, f32::INFINITY]] {
+            assert!(run(audio, false).contains("interleaved stereo"));
+        }
+        assert_eq!(run(&[0.0, 0.0], true), "stopped");
+    }
+
+    fn deformer_outputs() -> Vec<acpp_server::TaskAudio> {
+        DEFORMER_STEMS.into_iter().enumerate().map(|(index, name)| acpp_server::TaskAudio {
+            id: Some(name.into()),
+            samples: vec![index as f32, 0.0, 0.5, -0.5],
+            sample_rate: 44_100,
+            channels: 2,
+        }).collect()
+    }
+
+    #[test]
+    fn deformer_orders_all_twelve_stems_without_copying_samples() {
+        let mut outputs = deformer_outputs();
+        let buffers: Vec<_> = outputs.iter().map(|output| output.samples.as_ptr()).collect();
+        outputs.reverse();
+        let stems = deformer_stems(outputs, 4).unwrap();
+        assert_eq!(stems.iter().map(|stem| stem.name).collect::<Vec<_>>(), [
+            "drums", "bass", "vocals", "piano", "ac_guitar", "e_guitar",
+            "wind", "pitched_perc", "keys", "sitar", "sfx", "strings",
+        ]);
+        for (index, stem) in stems.iter().enumerate() {
+            assert_eq!(stem.samples[0], index as f32);
+            assert_eq!(stem.samples.as_ptr(), buffers[index]);
+        }
+    }
+
+    #[test]
+    fn deformer_rejects_missing_extra_or_misnamed_stems() {
+        let mut missing = deformer_outputs();
+        missing.pop();
+        assert!(deformer_stems(missing, 4).is_err());
+        let mut extra = deformer_outputs();
+        extra.push(extra[0].clone());
+        assert!(deformer_stems(extra, 4).is_err());
+        for id in [None, Some(""), Some("other"), Some("drums")] {
+            let mut outputs = deformer_outputs();
+            outputs[11].id = id.map(String::from);
+            assert!(deformer_stems(outputs, 4).is_err());
+        }
+    }
+
+    #[test]
+    fn deformer_rejects_a_single_malformed_stem() {
+        let reject = |change: fn(&mut acpp_server::TaskAudio)| {
+            let mut outputs = deformer_outputs();
+            change(&mut outputs[11]);
+            assert!(deformer_stems(outputs, 4).is_err());
+        };
+        reject(|stem| stem.sample_rate = 48_000);
+        reject(|stem| stem.channels = 1);
+        reject(|stem| stem.samples.truncate(2));
+        reject(|stem| stem.samples.extend([0.0, 0.0]));
+        reject(|stem| stem.samples[3] = f32::NAN);
+        reject(|stem| stem.samples[3] = f32::INFINITY);
+    }
 
     #[test]
     fn a_wav_carries_the_header_a_player_expects() {
