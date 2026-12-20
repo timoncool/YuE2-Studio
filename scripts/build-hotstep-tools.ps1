@@ -85,6 +85,48 @@ function Install-HotStepRuntime {
     [System.IO.File]::WriteAllText((Join-Path $Destination 'runtime.json'), ($stamp | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Get-MidiCuda12Dependencies([string]$Setup, [string]$Backend) {
+    # cmd does not rescan the value of a delayed expansion for embedded exclamation marks.
+    $previousBackend = $env:HOTSTEP_MIDI_BACKEND
+    try {
+        $env:HOTSTEP_MIDI_BACKEND = $Backend
+        $inspect = "$Setup && set `"VSLANG=1033`" && dumpbin /NOLOGO /DEPENDENTS `"!HOTSTEP_MIDI_BACKEND!`""
+        $lines = & cmd.exe /d /v:on /s /c $inspect
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin failed for $Backend (exit $LASTEXITCODE)." }
+        return $lines
+    } finally {
+        $env:HOTSTEP_MIDI_BACKEND = $previousBackend
+    }
+}
+
+function Install-MidiCuda12Runtime {
+    param(
+        [string[]]$DependencyLines,
+        [string]$ToolkitRoot,
+        [string]$Destination,
+        [string]$ExpectedHash
+    )
+    $dependencies = foreach ($line in $DependencyLines) {
+        if ($line -match '^\s*([\w.+-]+\.dll)\s*$') { $Matches[1] }
+    }
+    if (-not $dependencies) { throw 'No DLL dependencies recognized in dumpbin output for ggml-cuda.dll.' }
+    $runtime = 'cudart64_12.dll'
+    foreach ($dependency in $dependencies) {
+        if ($dependency -match '^cudart(?:32|64)?(?:_\d+)?\.dll$' -and $dependency -ne $runtime) {
+            throw "Unexpected CUDA Runtime dependency: $dependency"
+        }
+    }
+    if ($dependencies -contains $runtime) {
+        $staged = Join-Path $Destination $runtime
+        Copy-HotStepBinary (Join-Path $ToolkitRoot "bin\$runtime") $staged
+        $actualHash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ne $ExpectedHash) {
+            throw "SHA256 mismatch for $staged (expected $ExpectedHash, got $actualHash)"
+        }
+    }
+    Copy-HotStepBinary (Join-Path $ToolkitRoot 'LICENSE') (Join-Path $Destination 'CUDA-LICENSE.txt')
+}
+
 function Get-VcVars64 {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path $vswhere)) { throw 'vswhere.exe was not found; install Visual Studio C++ Build Tools.' }
@@ -214,6 +256,13 @@ $runtimeParameters = @{
     CudaArchitecture = $CudaArchitecture
 }
 Install-HotStepRuntime @runtimeParameters -Destination $output
+if ($Build -eq 'cuda12') {
+    $backend = Join-Path $output 'ggml-cuda.dll'
+    $dependencies = Get-MidiCuda12Dependencies -Setup $setup -Backend $backend
+    # distribution/components-src/engines.json: windows-x86_64 required.cudart64_12.dll
+    $runtimeHash = '760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1'
+    Install-MidiCuda12Runtime -DependencyLines $dependencies -ToolkitRoot $cuda12Root -Destination $output -ExpectedHash $runtimeHash
+}
 Copy-Item (Join-Path $worktree "$($source.source_dir)\LICENSE") (Join-Path $output 'LICENSE-HOT-Step.txt') -Force
 Copy-Item (Join-Path $ggml 'LICENSE') (Join-Path $output 'LICENSE-ggml.txt') -Force
 if ($Build -eq 'cuda13') {

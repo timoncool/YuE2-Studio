@@ -5,7 +5,7 @@ $errors = $null
 $builder = Join-Path $PSScriptRoot 'build-hotstep-tools.ps1'
 $ast = [Parser]::ParseFile($builder, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "Builder parser errors: $($errors -join '; ')" }
-foreach ($name in 'Copy-HotStepBinary', 'Install-HotStepRuntime') {
+foreach ($name in 'Copy-HotStepBinary', 'Install-HotStepRuntime', 'Get-MidiCuda12Dependencies', 'Install-MidiCuda12Runtime') {
     $definition = $ast.Find({
         param($node)
         $node -is [FunctionDefinitionAst] -and $node.Name -eq $name
@@ -85,6 +85,82 @@ try {
         [System.IO.File]::WriteAllText($path, $file)
         Write-Output "Rejected missing and empty $file"
     }
+
+    $toolkit = Join-Path $root 'CUDA toolkit'
+    $destination = Join-Path $root 'MIDI package!PATH!'
+    New-Item -ItemType Directory -Path (Join-Path $toolkit 'bin'), $destination | Out-Null
+    $runtime = Join-Path $toolkit 'bin\cudart64_12.dll'
+    $license = Join-Path $toolkit 'LICENSE'
+    $stagedRuntime = Join-Path $destination 'cudart64_12.dll'
+    $stagedLicense = Join-Path $destination 'CUDA-LICENSE.txt'
+    $cudaParameters = @{
+        ToolkitRoot = $toolkit
+        Destination = $destination
+        ExpectedHash = '0' * 64
+    }
+    $static = @('Dump of file C:\build output\cudart64_12.dll', '    KERNEL32.dll', '    notcudart64_12.dll')
+    $dynamic = $static + '    CuDaRt64_12.DLL  '
+    & {
+        $expectedBackend = Join-Path $destination 'ggml-cuda.dll'
+        $originalBackend = $env:HOTSTEP_MIDI_BACKEND
+        $LASTEXITCODE = 0
+        function cmd.exe {
+            if ($env:HOTSTEP_MIDI_BACKEND -cne $expectedBackend -or
+                ($args -join ' ') -cne '/d /v:on /s /c setup && set "VSLANG=1033" && dumpbin /NOLOGO /DEPENDENTS "!HOTSTEP_MIDI_BACKEND!"') {
+                throw 'Expected delayed expansion of the backend path only at dumpbin invocation'
+            }
+            return $dynamic
+        }
+        $lines = Get-MidiCuda12Dependencies -Setup 'setup' -Backend $expectedBackend
+        if (($lines -join ',') -cne ($dynamic -join ',') -or $env:HOTSTEP_MIDI_BACKEND -cne $originalBackend) {
+            throw 'Incorrect dumpbin output or leaked backend environment variable'
+        }
+        Write-Output 'Backend path with spaces and exclamation marks passed via environment OK'
+    }
+    foreach ($case in @(
+        @{ Lines = @(); Error = 'No DLL dependencies recognized*' }
+        @{ Lines = @('Dump of file C:\bad\cudart64_12.dll', 'invalid'); Error = 'No DLL dependencies recognized*' }
+        @{ Lines = $dynamic + '    cudart64_13.dll'; Error = 'Unexpected CUDA Runtime dependency: cudart64_13.dll' }
+        @{ Lines = $dynamic; Error = "Missing or empty HOT-Step binary: $runtime" }
+    )) {
+        try {
+            Install-MidiCuda12Runtime @cudaParameters -DependencyLines $case.Lines
+            throw "Expected failure: $($case.Error)"
+        } catch {
+            if ($_.Exception.Message -notlike $case.Error) { throw }
+        }
+    }
+    Write-Output 'Rejected empty and malformed dumpbin output, wrong cudart ABI and missing runtime'
+
+    [System.IO.File]::WriteAllText($license, '')
+    try {
+        Install-MidiCuda12Runtime @cudaParameters -DependencyLines $static
+        throw 'Accepted empty CUDA license'
+    } catch {
+        if ($_.Exception.Message -ne "Missing or empty HOT-Step binary: $license") { throw }
+    }
+    [System.IO.File]::WriteAllText($license, 'fixture license')
+    [System.IO.File]::WriteAllBytes($runtime, [byte[]]@(0, 1, 128, 255))
+    Install-MidiCuda12Runtime @cudaParameters -DependencyLines $static
+    if ((Test-Path -LiteralPath $stagedRuntime) -or [System.IO.File]::ReadAllText($stagedLicense) -cne 'fixture license') {
+        throw 'Static CUDA package must contain the license but not cudart'
+    }
+    Write-Output 'Static CUDA license and exact DLL matching OK'
+    Remove-Item -LiteralPath $stagedLicense
+    try {
+        Install-MidiCuda12Runtime @cudaParameters -DependencyLines $dynamic
+        throw 'Accepted incorrect cudart hash'
+    } catch {
+        if ($_.Exception.Message -notlike 'SHA256 mismatch for *') { throw }
+    }
+    Remove-Item -LiteralPath $stagedRuntime
+    $cudaParameters.ExpectedHash = (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant()
+    Install-MidiCuda12Runtime @cudaParameters -DependencyLines $dynamic
+    if ((Get-FileHash -LiteralPath $stagedRuntime -Algorithm SHA256).Hash -ne $cudaParameters.ExpectedHash -or
+        [System.IO.File]::ReadAllText($stagedLicense) -cne 'fixture license') {
+        throw 'Incorrect dynamic CUDA runtime or license'
+    }
+    Write-Output 'Rejected wrong SHA256; mixed-case cudart import, runtime bytes and license OK'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
