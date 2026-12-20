@@ -107,16 +107,20 @@ fn snapshot(media: &Path, id: &str) -> Result<Vec<String>> {
     let _read = SNAPSHOT.read().expect("stem snapshot lock poisoned");
     let path = manifest_path(media, id)?;
     ensure!(metadata(media)?.is_some_and(|info| info.is_dir()), "invalid media directory");
-    let wav = |name: &str| media.join(format!("{id}-{name}.wav"));
+    let has_stem = |name: &str| -> Result<bool> {
+        let wav = media.join(format!("{id}-{name}.wav"));
+        ensure_backup_free(&wav)?;
+        regular_file(&wav)
+    };
     if let Some(manifest) = read_manifest(&path)? {
         for name in &manifest.names {
-            ensure!(regular_file(&wav(name))?, "missing active stem {name}");
+            ensure!(has_stem(name)?, "missing active stem {name}");
         }
         return Ok(manifest.names);
     }
     let mut names = Vec::new();
     for &name in known_stems() {
-        if regular_file(&wav(name))? {
+        if has_stem(name)? {
             names.push(name.to_owned());
         }
     }
@@ -159,6 +163,9 @@ pub(crate) fn publish(
     let check_target = |target: &Path| -> Result<()> {
         ensure_backup_free(target)?;
         if regular_file(target)? {
+            #[cfg(windows)]
+            ensure!(!target.metadata()?.permissions().readonly(),
+                "cannot replace read-only target {}", target.display());
             let actual = target.canonicalize()?;
             ensure!(actual.parent() == Some(root.as_path()) && !protected.contains(&actual),
                 "cannot replace {}", target.display());
@@ -270,6 +277,25 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_wav_swap_hides_both_manifest_and_legacy_snapshots() {
+        for legacy in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let media = dir.path();
+            let old = stage(media, &["bass", "vocals"], b"old");
+            publish(media, "song", &StemRevisions::default(), &old, &HashSet::new()).unwrap();
+            if legacy {
+                fs::remove_file(manifest_path(media, "song").unwrap()).unwrap();
+            }
+            assert_eq!(names(media, "song"), ["bass", "vocals"]);
+            let vocals = media.join("song-vocals.wav");
+            fs::rename(&vocals, media.join("song-vocals.wav.earlier")).unwrap();
+            assert!(names(media, "song").is_empty());
+            fs::write(&vocals, b"new").unwrap();
+            assert!(names(media, "song").is_empty());
+        }
+    }
+
+    #[test]
     fn interrupted_manifest_swap_never_exposes_a_legacy_mix() {
         let dir = tempfile::tempdir().unwrap();
         let media = dir.path();
@@ -321,12 +347,25 @@ mod tests {
         for path in [&vocals, &manifest, &staged[1].1] {
             reject(&staged, HashSet::from([path.canonicalize().unwrap()]));
         }
+        #[cfg(windows)]
+        for path in [&vocals, &manifest] {
+            let original = path.metadata().unwrap().permissions();
+            let mut readonly = original.clone();
+            readonly.set_readonly(true);
+            fs::set_permissions(path, readonly).unwrap();
+            reject(&staged, HashSet::new());
+            fs::set_permissions(path, original).unwrap();
+        }
         for path in [&vocals, &manifest] {
             let backup = PathBuf::from(format!("{}.earlier", path.display()));
             fs::write(&backup, b"foreign").unwrap();
-            reject(&staged, HashSet::new());
+            assert!(publish(&media, "song", &revisions, &staged, &HashSet::new()).is_err());
             assert_eq!(fs::read(&backup).unwrap(), b"foreign");
             fs::remove_file(backup).unwrap();
+            assert_eq!(names(&media, "song"), ["vocals", "bass"]);
+            assert_eq!(fs::read(&manifest).unwrap(), previous);
+            assert_eq!(fs::read(&vocals).unwrap(), b"old");
+            assert_eq!(fs::read(&bass).unwrap(), b"old");
         }
         reject(&[], HashSet::new());
         for name in ["bass", "instrumental", "unknown", "../vocals"] {
