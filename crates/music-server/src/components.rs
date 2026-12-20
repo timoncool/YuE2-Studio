@@ -1557,6 +1557,106 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires YUE_FLASH_CATALOGUES with previous and candidate signed pairs"]
+    async fn signed_component_generation_roundtrip() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("YUE_FLASH_CATALOGUES").context("YUE_FLASH_CATALOGUES")?);
+        let read = |name: &str| -> Result<_> {
+            let path = root.join(name);
+            let json = std::fs::read(path.join(FILE))?;
+            let signature = std::fs::read(path.join(SIGNATURE))?;
+            let catalogue = verify(&json, &signature).with_context(|| format!("verify {name}"))?;
+            ensure!(catalogue.skipped.is_empty(), "{name}: {:?}", catalogue.skipped);
+            Ok((json, signature, catalogue))
+        };
+        let (old, old_sig, previous) = read("previous")?;
+        let (new, new_sig, candidate) = read("candidate")?;
+        let first = previous.sequence;
+        let next = candidate.sequence;
+        ensure!(next > first, "expected a newer candidate: {first} -> {next}");
+        let before = serde_json::to_value(&previous)?;
+        let after = serde_json::to_value(&candidate)?;
+        let sections = ["files", "sets", "engines", "voices", "adapter_catalog", "community_models", "training_schemas"];
+        let changed: Vec<_> = sections.into_iter().filter(|&key| before[key] != after[key]).collect();
+        println!("components {first} -> {next}: {} changed sections: {}", changed.len(), changed.join(", "));
+        ensure!(!changed.is_empty(), "no component data changed");
+
+        let dir = tempfile::tempdir()?;
+        let directory = || Ok(dir.path().to_owned());
+        let snapshot = dir.path().join(SNAPSHOT);
+        stage_snapshot(dir.path(), &old, &old_sig)?.persist(&snapshot)?;
+        let retired = dir.path().join("retired");
+        let store = CatalogueStore::new();
+        let embedded = built_in();
+        if first < embedded.catalogue.sequence {
+            let startup = CatalogueStore::new();
+            startup.load_cached(dir.path(), &retired)?;
+            assert!(Arc::ptr_eq(&startup.current(), &embedded));
+            println!("built-in {} rejected cache {first}; simulating a running studio at {first}",
+                embedded.catalogue.sequence);
+            // Only the update scenario starts at the signed release's floor.
+            // Both cold starts use the actual binary's embedded catalogue.
+            *store.current.write().unwrap() = Some(Loaded::new(previous, "signed-baseline"));
+        }
+        store.load_cached(dir.path(), &retired)?;
+        let held = store.current();
+        ensure!(held.source == "downloaded" && held.catalogue.sequence == first,
+            "previous snapshot {first} not activated: using {} catalogue {} (built-in {})",
+            held.source, held.catalogue.sequence, built_in().catalogue.sequence);
+        assert_eq!(serde_json::to_value(&held.catalogue)?, before);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let serve = |bytes: Vec<u8>| axum::routing::get(move || async move { bytes });
+        let routes = axum::Router::new()
+            .route("/partial", serve(new.clone()))
+            .route("/partial.sig", serve(old_sig.clone()))
+            .route("/candidate", serve(new))
+            .route("/candidate.sig", serve(new_sig));
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await });
+        let http = reqwest::Client::builder().no_proxy().build()?;
+        let load = |source: &'static str| {
+            let client = http.clone();
+            async move { fetch_signed(&client, &format!("http://{addr}/{source}")).await }
+        };
+        let error = store.refresh_from(&["partial"], load, directory).await.unwrap_err();
+        assert!(error.to_string().contains("signature does not match"), "{error:#}");
+        assert!(Arc::ptr_eq(&held, &store.current()));
+        assert_eq!(store.pending_sequence(), None);
+        store.refresh_from(&["partial", "candidate"], load, directory).await?;
+        server.abort();
+        assert!(Arc::ptr_eq(&held, &store.current()));
+        assert_eq!(store.pending_sequence(), Some(next));
+        assert!(store.accept(first, directory).await.is_err());
+        assert!(Arc::ptr_eq(&held, &store.current()));
+        assert_eq!(store.pending_sequence(), Some(next));
+        let original = std::fs::read(&snapshot)?;
+        assert_eq!(snapshot_parts(&original)?, (old.as_slice(), old_sig.trim_ascii()));
+
+        store.accept(next, directory).await?;
+        assert_eq!(store.pending_sequence(), None);
+        let check_candidate = |loaded: &Loaded| -> Result<()> {
+            assert_eq!(loaded.source, "downloaded");
+            assert!(loaded.catalogue.skipped.is_empty(), "{:?}", loaded.catalogue.skipped);
+            assert_eq!(serde_json::to_value(&loaded.catalogue)?, after);
+            crate::music_recipes::check_catalogue(&loaded.catalogue)?;
+            Ok(())
+        };
+        check_candidate(&store.current())?;
+        assert_eq!(serde_json::to_value(&held.catalogue)?, before);
+        assert_eq!(store.publish(&old, &old_sig, verify(&old, &old_sig)?, directory).await?,
+            Publication::Stale { accepted: next });
+        assert_eq!(store.current().catalogue.sequence, next);
+        let (backup, bytes) = read_snapshot(&dir.path().join(PREVIOUS_SNAPSHOT))?
+            .context("missing or invalid previous snapshot")?;
+        assert_eq!(bytes, original);
+        assert_eq!(serde_json::to_value(&backup)?, before);
+
+        let restarted = CatalogueStore::new();
+        restarted.load_cached(dir.path(), &retired)?;
+        check_candidate(&restarted.current())
+    }
+
     fn analysis_source() -> Result<Arc<Loaded>> {
         let mut source: serde_json::Value = serde_json::from_str(include_str!(
             "../../../distribution/components-src/analysis.json"
