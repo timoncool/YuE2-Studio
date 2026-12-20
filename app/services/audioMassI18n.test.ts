@@ -63,6 +63,33 @@ describe('AudioMass translations', () => {
     expect(tr('audioMass.file.menu')).toBe(fileLabel);
   });
 
+  it.each([
+    {
+      language: 'en',
+      title: 'Replace the track or append to the end?',
+      openNew: 'OPEN NEW',
+      append: 'APPEND TO END',
+      explanation: 'Append the take to the end to copy a section from it and paste it over the selection. ' +
+        'Opening the new file replaces the current track in the editor.',
+    },
+    {
+      language: 'ru',
+      title: 'Заменить трек или добавить в конец?',
+      openNew: 'Открыть отдельно',
+      append: 'Добавить в конец',
+      explanation: 'Добавьте дубль в конец, чтобы скопировать из него фрагмент и вставить вместо выделения. ' +
+        'Если открыть новый файл, он заменит текущий в редакторе.',
+    },
+  ])('distinguishes replacing the track from appending a take in $language', ({
+    language, title, openNew, append, explanation,
+  }) => {
+    const { tr } = loadI18n('?lang=' + language);
+    expect(tr('audioMass.open.openOrAppend')).toBe(title);
+    expect(tr('audioMass.open.openNew')).toBe(openNew);
+    expect(tr('audioMass.open.append')).toBe(append);
+    expect(tr('audioMass.open.appendQuestion')).toBe(explanation);
+  });
+
   it('substitutes values into translated messages', () => {
     const { tr } = loadI18n('?lang=ru');
     expect(tr('audioMass.draft.range', { start: '0:01', end: '0:03' })).toBe('с 0:01 до 0:03');
