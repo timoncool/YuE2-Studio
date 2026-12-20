@@ -51,37 +51,38 @@ def fail(message):
     sys.exit(f"[ERROR] {message}")
 
 
+FLASH_ARCHIVE_PATHS = {
+    "github.com": r"/[^/]+/[^/]+/(?:releases/download/[^/]+/[^/]+|raw/[0-9a-fA-F]{40}/.+)",
+    "raw.githubusercontent.com": r"/[^/]+/[^/]+/[0-9a-fA-F]{40}/.+",
+    "huggingface.co": r"/(?:(?:datasets|spaces)/)?[^/]+/[^/]+/(?:resolve|raw)/[0-9a-fA-F]{40}/.+",
+    "gitlab.com": r"/(?:[^/]+/)+[^/]+/-/archive/[0-9a-fA-F]{40}/[^/]+",
+}
+
+
 def flash_archive_source(file_id, url, suffix):
+    if re.search(r"[\s\x00-\x1f\x7f-\x9f?#\\]|%(?![0-9a-fA-F]{2})|%(?:2[eEfF]|5[cC]|25)", url):
+        fail(f"file {file_id}: invalid archive URL characters or escapes")
     try:
         address = urlsplit(url)
-        host = address.hostname
-        port = address.port
+        remote = unquote(address.path, errors="strict")
     except ValueError as error:
         fail(f"file {file_id}: invalid archive URL: {error}")
-    remote = unquote(address.path)
-    if (not host or port == 0 or "\\" in url or any(char.isspace() for char in url)
-            or not remote.endswith(suffix) or any(part in ("", ".", "..") for part in remote.split("/")[1:])
-            or re.search(r"/(main|master|blob|refs/heads|releases/latest|releases/tag)/", remote)
-            or re.search(r"/(resolve|raw)/(?![0-9a-f]{40}/)", remote)
-            or re.search(r"/(archive|zipball|tarball)/(?![0-9a-f]{40}(?:/|\.zip$|\.tar\.gz$))", remote)):
+    host = address.netloc.lower().removesuffix(":443")
+    if host == "hf.co":
+        host = "huggingface.co"
+    pattern = FLASH_ARCHIVE_PATHS.get(host)
+    if (address.scheme != "https" or not pattern or not re.fullmatch(pattern, remote)
+            or not remote.endswith(suffix) or re.search(r"[\x00-\x1f\x7f-\x9f?#]", remote)
+            or any(part in ("", ".", "..") for part in remote.split("/")[1:])):
         fail(f"file {file_id}: expected pinned HTTPS archive URL ending in {suffix}")
-    domain = host.rstrip(".").removeprefix("www.")
-    if domain in ("huggingface.co", "hf.co") and not re.fullmatch(
-            r"/(?:(?:datasets|spaces)/)?[^/]+/[^/]+/(resolve|raw)/[0-9a-f]{40}/.+", remote):
-        fail(f"file {file_id}: expected Hugging Face archive pinned to a commit")
-    if domain == "github.com" and not re.fullmatch(
-            r"/[^/]+/[^/]+/(releases/download/[^/]+/[^/]+|raw/[0-9a-f]{40}/.+)", remote):
-        fail(f"file {file_id}: expected GitHub release asset or commit-pinned archive")
-    if domain == "raw.githubusercontent.com" and not re.fullmatch(r"/[^/]+/[^/]+/[0-9a-f]{40}/.+", remote):
-        fail(f"file {file_id}: expected GitHub archive pinned to a commit")
-    return host, port or 443, address.path, address.query
+    return host, remote
 
 
 def file_destinations(entry, path_type):
     if isinstance(entry.get("path"), str) and entry["path"]:
         yield "path", path_type(entry["path"])
     folder = entry.get("unzip_into")
-    if entry["kind"] == "runtime" and isinstance(folder, str) and folder:
+    if entry["kind"] == "runtime" and isinstance(folder, str):
         yield "unzip_into", path_type("runtime") / folder
 
 
@@ -211,7 +212,7 @@ def main():
             for url in [entry.get("url"), *mirrors]:
                 if not isinstance(url, str) or not url.startswith("https://"):
                     fail(f"{where}: {url} is not HTTPS")
-                if MOVING.search(url):
+                if file_id not in FLASH_TOOLS and MOVING.search(url):
                     fail(f"{where}: {url} follows a branch; pin a commit")
             files[file_id] = entry
         # Tools use the same release as the music recipes but keep their own

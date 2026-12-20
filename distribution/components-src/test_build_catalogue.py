@@ -212,7 +212,7 @@ class BuildCatalogueTest(unittest.TestCase):
                 files[key] = {
                     "label": key, "kind": "runtime", "marker": marker, "bytes": 42, "sha256": digest,
                     "path": f"runtime/{key}{suffix}",
-                    "url": f"https://example.org/releases/download/v1/{key}{suffix}",
+                    "url": f"https://github.com/org/repo/releases/download/v1/{key}{suffix}",
                     "unzip_into": "flash-training-" + digest[:12],
                 }
         return files
@@ -231,12 +231,19 @@ class BuildCatalogueTest(unittest.TestCase):
         windows = "flash-tools-v1-windows-x86_64-cuda12"
         files[windows]["pick"] = []
         files[windows]["bytes"] = 2**64 - 1
-        files[windows]["url"] = "https://github.com/org/repo/releases/download/v1/trainer.zip"
+        files[windows]["url"] = "https://github.com/org/archive/releases/download/v1/trainer.zip"
+        files["other@linux"] = dict(files[windows])
+        files["without-folder"] = dict(files[windows], path="runtime/standalone.exe")
+        del files["without-folder"]["unzip_into"]
+        files["null-folder"] = dict(files[windows], path="runtime/another.exe", unzip_into=None)
         files[windows]["mirrors"] = [
             f"https://huggingface.co/org/repo/resolve/{'a' * 40}/trainer.zip",
+            f"https://hf.co/datasets/org/repo/raw/{'a' * 40}/bin/trainer.zip",
             f"https://gitlab.com/org/repo/-/archive/{'b' * 40}/trainer.zip",
+            f"https://gitlab.com/org/sub/repo/-/archive/{'b' * 40}/trainer.zip",
+            f"https://github.com/raw/main/raw/{'c' * 40}/bin/trainer.zip",
+            f"https://raw.githubusercontent.com/org/repo/{'d' * 40}/bin/trainer.zip",
         ]
-        files["other@linux"] = dict(files[windows])
         files["flash-tools-v10-test"] = dict(files["yue2-semantic-tokenizer"])
         files["flash-tools-v2-test"] = dict(files["yue2-semantic-tokenizer"])
         old = {key: value for key, value in files.items() if not key.startswith("flash-tools-v1-")}
@@ -307,6 +314,27 @@ class BuildCatalogueTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.reject_flash({**files, linux: {**files[linux], **change}}, linux)
 
+    def test_flash_rejects_ambiguous_or_unsupported_sources(self):
+        files = self.flash_files()
+        key = "flash-tools-v1-windows-x86_64-cuda12"
+        base = "https://github.com/org/repo/releases/download/v1/"
+        for url in (
+            "https://bitbucket.org/org/repo/get/main.zip",
+            "https://example.org/org/repo/releases/download/v1/trainer.zip",
+            "https://gitlab.com/org/repo/releases/download/v1/trainer.zip",
+            base.replace("github.com", "user:password@github.com") + "trainer.zip",
+            base.replace("github.com", "github.com:8443") + "trainer.zip",
+            base + "trainer.zip?x=1", base + "trainer.zip#", base + "/trainer.zip",
+            base + "a%2Fb.zip", base + "a%5cb.zip", base + "a%2ezip",
+            base + "a%252Fb.zip", base + "a%00.zip", base + "a\n.zip", base + "a%ff.zip",
+            base.replace("/v1/", "/../") + "trainer.zip",
+        ):
+            with self.subTest(url=url):
+                self.reject_flash({**files, key: dict(files[key], url=url)}, key)
+        peer = files["flash-tools-v1-windows-x86_64-cuda13"]
+        alias = peer["url"].replace("flash-tools", "%66lash-tools")
+        self.reject_flash({**files, key: dict(files[key], url=alias)}, key)
+
     def test_flash_rejects_foreign_parent_components(self):
         files = self.flash_files()
         for platform in ("windows", "linux"):
@@ -330,6 +358,9 @@ class BuildCatalogueTest(unittest.TestCase):
         collision = dict(files[key], sha256=linux["sha256"][:12] + "b" * 52, unzip_into=linux["unzip_into"])
         self.reject_flash({**files, key: collision}, key)
         for other in ("other", "other@windows"):
+            with self.subTest(other=other, inside="runtime root"):
+                foreign = dict(files[key], path="runtime/other.zip", unzip_into="")
+                self.reject_flash({**files, other: foreign}, key)
             with self.subTest(other=other, inside="trainer"):
                 foreign = dict(files["yue2-semantic-tokenizer"],
                                path=f"runtime/{files[key]['unzip_into']}/music-train.exe")
