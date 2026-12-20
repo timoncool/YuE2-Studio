@@ -107,6 +107,30 @@ it('previews only, imports checked tracks once and retries only failures with th
   expect(host.textContent).toContain('Second');
 });
 
+it('keeps untitled songs selectable alongside named songs', async () => {
+  request.mockResolvedValueOnce(Response.json({ sha256, items: [{ ...items[0], title: '' }, items[1]] }))
+    .mockResolvedValueOnce(Response.json({ results: [{ index: 0, id: 'first' }, { index: 1, id: 'second' }] }));
+  await choose();
+  expect(host.textContent).toContain('Untitled');
+  expect(host.textContent).toContain('Second');
+  await act(async () => button('Import (2)').click());
+  checkRequest(1, [0, 1]);
+  expect(imported).toHaveBeenCalledWith(2);
+});
+
+it.each(['new-copy', items[0].song_id])('rejects a retry reusing a copy or source ID: %s', async id => {
+  request.mockResolvedValueOnce(Response.json({ sha256, items: items.slice(0, 2) }))
+    .mockResolvedValueOnce(Response.json({ results: [{ index: 0, id: 'new-copy' }, { index: 1, error: 'Failed' }] }))
+    .mockResolvedValueOnce(Response.json({ results: [{ index: 1, id }] }));
+  await choose();
+  await act(async () => button('Import (2)').click());
+  await act(async () => button('Retry (1)').click());
+  checkRequest(2, [1]);
+  expect(imported.mock.calls).toEqual([[1]]);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('unknown');
+  expect(button('Retry (1)').disabled).toBe(true);
+});
+
 it('rejects empty and oversized files before upload', async () => {
   const large = new File(['x'], 'large.zip');
   Object.defineProperty(large, 'size', { value: 1024 ** 3 + 1 });
@@ -149,7 +173,7 @@ it('ignores a cancelled late preview even after another file is selected', async
 
 it('locks an uncertain outcome without counting or repeating successes', async () => {
   request.mockResolvedValueOnce(Response.json(preview))
-    .mockResolvedValueOnce(Response.json({ results: [0, 0, 2].map(index => ({ index, id: String(index) })) }));
+    .mockResolvedValueOnce(Response.json({ results: [0, 0, 2].map((index, position) => ({ index, id: `copy-${position}` })) }));
   await choose();
   await act(async () => button('Import (3)').click());
   expect(host.querySelector('[role=alert]')?.textContent).toContain('unknown');

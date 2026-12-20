@@ -2,6 +2,7 @@ type Language = 'en' | 'zh' | 'ja' | 'ko' | 'ru' | 'pt' | 'hu' | 'de' | 'sl';
 
 type ImportText = {
   title: string;
+  untitled: string;
   hint: string;
   choose: string;
   size: string;
@@ -21,6 +22,7 @@ type ImportText = {
 
 export const trackZipImportStrings: Record<Language, ImportText> = {
   en: {
+    untitled: 'Untitled',
     title: 'Import songs from ZIP',
     hint: 'UMS ZIP: music, style and lyrics. Creates new copies.',
     choose: 'Choose ZIP',
@@ -39,6 +41,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: 'Import outcome unknown. Check the library before importing again.',
   },
   ru: {
+    untitled: 'Без названия',
     title: 'Импорт песен из ZIP',
     hint: 'ZIP из UMS: музыка, стиль и слова. Создаются новые копии.',
     choose: 'Выбрать ZIP',
@@ -57,6 +60,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: 'Результат импорта неизвестен. Проверьте библиотеку перед повторным импортом.',
   },
   zh: {
+    untitled: '未命名',
     title: '从 ZIP 导入歌曲',
     hint: 'UMS ZIP：音乐、风格和歌词。将创建新副本。',
     choose: '选择 ZIP',
@@ -75,6 +79,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: '导入结果未知。再次导入前请检查曲库。',
   },
   ja: {
+    untitled: '無題',
     title: 'ZIP から曲をインポート',
     hint: 'UMS ZIP：音楽、スタイル、歌詞。新しいコピーを作成します。',
     choose: 'ZIP を選択',
@@ -93,6 +98,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: '結果が不明です。再インポートの前にライブラリを確認してください。',
   },
   ko: {
+    untitled: '제목 없음',
     title: 'ZIP에서 곡 가져오기',
     hint: 'UMS ZIP: 음악, 스타일, 가사. 새 사본을 만듭니다.',
     choose: 'ZIP 선택',
@@ -111,6 +117,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: '결과를 알 수 없습니다. 다시 가져오기 전에 보관함을 확인하세요.',
   },
   pt: {
+    untitled: 'Sem título',
     title: 'Importar músicas de ZIP',
     hint: 'ZIP do UMS: música, estilo e letra. Serão criadas novas cópias.',
     choose: 'Escolher ZIP',
@@ -129,6 +136,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: 'Resultado desconhecido. Confira a biblioteca antes de importar novamente.',
   },
   hu: {
+    untitled: 'Cím nélkül',
     title: 'Dalok importálása ZIP-ből',
     hint: 'UMS ZIP: zene, stílus és dalszöveg. Új másolatok készülnek.',
     choose: 'ZIP kiválasztása',
@@ -147,6 +155,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: 'Az eredmény ismeretlen. Újabb importálás előtt ellenőrizd a könyvtárat.',
   },
   de: {
+    untitled: 'Ohne Titel',
     title: 'Songs aus ZIP importieren',
     hint: 'UMS-ZIP: Musik, Stil und Liedtext. Es werden neue Kopien erstellt.',
     choose: 'ZIP auswählen',
@@ -165,6 +174,7 @@ export const trackZipImportStrings: Record<Language, ImportText> = {
     unknown: 'Ergebnis unbekannt. Prüfe vor einem erneuten Import die Bibliothek.',
   },
   sl: {
+    untitled: 'Brez naslova',
     title: 'Uvoz pesmi iz ZIP-a',
     hint: 'ZIP iz UMS: glasba, slog in besedilo. Ustvarjene bodo nove kopije.',
     choose: 'Izberi ZIP',

@@ -15,25 +15,25 @@ type Track = {
   song_id: string;
 };
 type Preview = { sha256: string; items: Track[] };
-type Archive = Preview & { file: File };
+type Archive = Preview & { file: File; usedIds: ReadonlySet<string> };
 
 function isPreview(value: unknown): value is Preview {
   if (!value || typeof value !== 'object') return false;
   const { sha256, items } = value as Partial<Preview>;
   return typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256)
     && Array.isArray(items) && items.every((item, index) =>
-      item && item.index === index && typeof item.title === 'string' && !!item.title.trim()
+      item && item.index === index && typeof item.title === 'string'
       && typeof item.caption === 'string' && typeof item.lyrics === 'string'
       && typeof item.extension === 'string' && !!item.extension.trim()
       && Number.isSafeInteger(item.bytes) && item.bytes > 0
       && typeof item.song_id === 'string' && !!item.song_id.trim());
 }
 
-function readFailures(value: unknown, indices: number[]): Map<number, string> | null {
+function readResults(value: unknown, indices: number[], usedIds: ReadonlySet<string>) {
   if (!value || typeof value !== 'object' || !('results' in value)
     || !Array.isArray(value.results) || value.results.length !== indices.length) return null;
   const failures = new Map<number, string>();
-  const ids = new Set<string>();
+  const ids = new Set(usedIds);
   for (const [position, result] of value.results.entries()) {
     if (!result || result.index !== indices[position]) return null;
     if ('error' in result) {
@@ -44,7 +44,7 @@ function readFailures(value: unknown, indices: number[]): Map<number, string> | 
       ids.add(result.id);
     }
   }
-  return failures;
+  return { errors: failures, usedIds: ids };
 }
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500';
@@ -96,7 +96,7 @@ export function TrackZipImport({ onImported }: { onImported?: (count: number) =>
         setProblem({ key: 'unsupported', detail: typeof data?.error === 'string' ? data.error : undefined });
         return;
       }
-      setArchive({ file, sha256: data.sha256, items: data.items });
+      setArchive({ file, sha256: data.sha256, items: data.items, usedIds: new Set(data.items.map(item => item.song_id)) });
       setSelected(new Set(data.items.map(item => item.index)));
     } catch (error) {
       if (!signal.aborted) setProblem({ key: 'unsupported', detail: String(error) });
@@ -122,11 +122,12 @@ export function TrackZipImport({ onImported }: { onImported?: (count: number) =>
         setProblem({ key: 'failed', detail: data.error });
         return;
       }
-      const errors = response.status === 200 ? readFailures(data, indices) : null;
-      if (!errors) {
+      const result = response.status === 200 ? readResults(data, indices, archive.usedIds) : null;
+      if (!result) {
         setProblem({ key: 'unknown' });
         return;
       }
+      const { errors, usedIds } = result;
       count = indices.length - errors.size;
       const remaining = new Map(failures);
       for (const index of indices) {
@@ -136,7 +137,7 @@ export function TrackZipImport({ onImported }: { onImported?: (count: number) =>
       setFailures(remaining);
       setSelected(new Set(errors.keys()));
       setImported(total => total + count);
-      setArchive({ ...archive, items: archive.items.filter(item => !selected.has(item.index) || errors.has(item.index)) });
+      setArchive({ ...archive, usedIds, items: archive.items.filter(item => !selected.has(item.index) || errors.has(item.index)) });
     } catch (error) {
       setProblem({ key: 'unknown', detail: String(error) });
     } finally {
@@ -186,7 +187,7 @@ export function TrackZipImport({ onImported }: { onImported?: (count: number) =>
                 setSelected(next);
               }} />
             <span className="min-w-0 flex-1 break-words">
-              <span className="font-semibold">{item.title}</span>
+              <span className="font-semibold">{item.title.trim() ? item.title : text.untitled}</span>
               <span className="block text-xs">{formatSize(item.bytes, language)}</span>
               <span className="line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400">{item.caption}</span>
               {failures.has(item.index) && <span className="block text-xs text-red-700 dark:text-red-300">{failures.get(item.index)}</span>}
