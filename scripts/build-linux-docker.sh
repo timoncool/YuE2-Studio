@@ -5,7 +5,15 @@
 # The cache keeps Rust, Node, the cargo target and the engine build between runs.
 set -euo pipefail
 
+if [[ -v YUE_BUILD_JOBS && ! $YUE_BUILD_JOBS =~ ^[1-9][0-9]*$ ]]; then
+  echo 'YUE_BUILD_JOBS must be a positive integer' >&2
+  exit 2
+fi
+
 if [ "${1:-}" = "--inside" ]; then
+  if [[ -v YUE_BUILD_JOBS ]]; then
+    export CARGO_BUILD_JOBS="$YUE_BUILD_JOBS" CMAKE_BUILD_PARALLEL_LEVEL="$YUE_BUILD_JOBS"
+  fi
   export DEBIAN_FRONTEND=noninteractive APPIMAGE_EXTRACT_AND_RUN=1 RUSTUP_TOOLCHAIN=stable CARGO_TERM_COLOR=never
   export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup npm_config_cache=/cache/npm PATH=/cache/cargo/bin:/cache/node/bin:$PATH
   export CCACHE_DIR=/cache/ccache CCACHE_MAXSIZE=20G
@@ -111,4 +119,8 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$out" "$cache"
 cp "$repo/scripts/build-linux-docker.sh" "$out/.build-linux-docker.sh"
 case ${3:-studio} in studio|flash) ;; *) echo 'Expected studio or flash' >&2; exit 2 ;; esac
-docker run --rm -v "$repo:/src:ro" -v "$(cd "$out" && pwd):/out" -v "$cache:/cache" ubuntu:22.04 bash /out/.build-linux-docker.sh --inside "${3:-studio}"
+docker_env=()
+if [[ -v YUE_BUILD_JOBS ]]; then
+  docker_env=(-e "YUE_BUILD_JOBS=$YUE_BUILD_JOBS")
+fi
+docker run --rm "${docker_env[@]}" -v "$repo:/src:ro" -v "$(cd "$out" && pwd):/out" -v "$cache:/cache" ubuntu:22.04 bash /out/.build-linux-docker.sh --inside "${3:-studio}"
