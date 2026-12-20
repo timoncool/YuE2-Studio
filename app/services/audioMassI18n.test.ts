@@ -67,7 +67,7 @@ describe('AudioMass translations', () => {
     {
       language: 'en',
       title: 'Replace the track or append to the end?',
-      openNew: 'OPEN NEW',
+      openNew: 'REPLACE TRACK',
       append: 'APPEND TO END',
       explanation: 'Append the take to the end to copy a section from it and paste it over the selection. ' +
         'Opening the new file replaces the current track in the editor.',
@@ -75,7 +75,7 @@ describe('AudioMass translations', () => {
     {
       language: 'ru',
       title: 'Заменить трек или добавить в конец?',
-      openNew: 'Открыть отдельно',
+      openNew: 'Заменить трек',
       append: 'Добавить в конец',
       explanation: 'Добавьте дубль в конец, чтобы скопировать из него фрагмент и вставить вместо выделения. ' +
         'Если открыть новый файл, он заменит текущий в редакторе.',

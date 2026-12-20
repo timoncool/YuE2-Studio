@@ -330,7 +330,7 @@ const audioMassMessages = {
   "audioMass.dialog.on": ["ON", "ВКЛ", "开", "オン", "켜짐", "LIG"],
   "audioMass.dialog.off": ["OFF", "ВЫКЛ", "关", "オフ", "꺼짐", "DESL"],
   "audioMass.open.openOrAppend": ["Replace the track or append to the end?", "Заменить трек или добавить в конец?", "替换当前音轨还是追加到末尾？", "トラックを置き換えますか？ 末尾に追加しますか？", "트랙을 교체할까요, 끝에 추가할까요?", "Substituir a faixa ou adicionar ao final?"],
-  "audioMass.open.openNew": ["OPEN NEW", "Открыть отдельно", "打开新文件", "新しいファイルを開く", "새 파일 열기", "ABRIR NOVO ARQUIVO"],
+  "audioMass.open.openNew": ["REPLACE TRACK", "Заменить трек", "替换音轨", "トラックを置き換える", "트랙 교체", "SUBSTITUIR FAIXA"],
   "audioMass.open.append": ["APPEND TO END", "Добавить в конец", "追加到末尾", "末尾に追加", "끝에 추가", "ADICIONAR AO FINAL"],
   "audioMass.open.appendQuestion": ["Append the take to the end to copy a section from it and paste it over the selection. Opening the new file replaces the current track in the editor.", "Добавьте дубль в конец, чтобы скопировать из него фрагмент и вставить вместо выделения. Если открыть новый файл, он заменит текущий в редакторе.", "将这次录音追加到末尾，就能从中复制片段并粘贴到选区，替换原有内容。直接打开新文件会替换编辑器中的当前音轨。", "テイクを末尾に追加すると、その一部をコピーして選択範囲に上書きできます。新しいファイルを開くと、編集中のトラックが置き換わります。", "테이크를 끝에 추가하면 원하는 부분을 복사해 선택 영역에 덮어쓸 수 있습니다. 새 파일을 열면 편집 중인 트랙이 새 파일로 바뀝니다.", "Adicione a gravação ao final para copiar um trecho dela e colá-lo no lugar da seleção. Ao abrir o novo arquivo, você substitui a faixa atual no editor."],
   "audioMass.open.canceled": ["Canceled Loading", "Загрузка отменена", "已取消加载", "読み込みをキャンセルしました", "불러오기를 취소했습니다", "Carregamento cancelado"],
