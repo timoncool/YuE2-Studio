@@ -485,6 +485,16 @@ Local score, sampling and LoRA controls apply to local generation.
 `ui_navigate` create, `create_form_set` with the fields (the user sees them fill in),
 `create_form_get` to check, and `create_form_submit` to press Create. Set `duration_seconds` to a number for a local YuE2 ceiling or `"auto"` to use the checkpoint budget. With `song_create`, omit `duration_seconds` for Auto.
 
+To choose a project, find the existing playlist or album in `playlist_list`. Use its
+exact string ID, not its name or a path. For example, if the ID is `"7"`, call
+`create_form_set` with `{"fields":{"playlist_id":"7"}}` (not the number `7`).
+This selects the destination for subsequent ordinary songs made on the form. It
+does not switch screens or change how files are saved. Do not create a duplicate.
+To clear the project, send `{"fields":{"playlist_id":""}}`; omit `playlist_id`
+to keep the current choice. Before `create_form_submit`, call `create_form_get`
+and check that `fields.playlist_id` matches the intended ID or `""` after clearing.
+For direct creation, pass `song_create.playlist_id` separately.
+
 **When you are the studio's writing assistant**
 
 The user can pick **Agent (MCP)** as the assistant engine. Then the studio's write buttons,
@@ -570,7 +580,7 @@ move around. Check the result with `ui_screenshot`.
 - **dataset**: `dataset_import_folder`, `dataset_reveal`, `training_own_base_reveal`, `dataset_song_files`, `dataset_prepare_train_after`, `dataset_get`, `dataset_create`, `dataset_add_folder`, `dataset_add_library_songs`, `dataset_update`, `dataset_delete`, `dataset_song_update`, `dataset_song_describe_style` (wait for an active song, then listen and save the style), `dataset_song_delete`, `lyrics_syllables` (each sung line with its syllables, as the score counts them), `lyrics_find`, `dataset_prepare`, `dataset_take_as_is` (no assistant: found lyrics and heard styles kept as they are), `dataset_prepare_cancel`.
 - **training**: `training_pack_cancel`, `training_status`, `training_pack_install`, `training_listen_pack_install`, `training_listen_pack_cancel`, `training_start`, `training_continue`, `training_cancel`, `training_checkpoint_install`, `training_run_delete`.
 - **ui**: `ui_screenshot`, `ui_read_page`, `ui_click`, `ui_type`, `ui_select`, `ui_press_key`, `ui_scroll`, `ui_navigate`, `ui_open_settings`, `ui_notify`, `ui_console`.
-- **create form**: `create_form_get`, `create_form_set`, `create_form_submit`. In native YuE2, `create_form_get.style_hints` lists optional style suggestions with their stable rule IDs and localized text. They never prevent submission.
+- **create form**: `create_form_get`, `create_form_set`, `create_form_submit`. Set and verify `fields.playlist_id` before submitting (exact string ID from `playlist_list`, e.g. `"work"`, or `""` to clear; omit to keep). In native YuE2, `create_form_get.style_hints` lists optional style suggestions with their stable rule IDs and localized text. They never prevent submission.
 - **player**: `player_state`, `player_play`, `player_pause`, `player_seek`, `player_next`, `player_previous`, `player_queue_add`, `player_set` (repeat none, all, one, or stop after the track).
 - **equalizer**: `equalizer_get`, `equalizer_set`, `equalizer_import`, `equalizer_export`.
 - **visualizer**: `visualizer_get`, `visualizer_set`, `visualizer_presets`.

@@ -1659,14 +1659,23 @@ fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- the create page's form
             Tool {
                 name: "create_form_get",
-                description: "The create page's form as the user sees it now: every field, the request it would send, whether the model is ready, and the form's error if it refused. The create page must be open (ui_navigate create).",
+                description: "The create page's form as the user sees it now: every field, the request it would send, whether the model is ready, and the form's error if it refused. Check fields.playlist_id before submitting: the selected project's exact playlist or album ID from playlist_list as a string, or \"\" for no project. The create page must be open (ui_navigate create).",
                 schema: nothing,
                 call: |args| window("create_get", args, 15),
             },
             Tool {
                 name: "create_form_set",
-                description: "Fill the create page's form in the window, as if typed - the user sees every field change; fields not given stay. fields: title, style, lyrics, abc, cot (full|melody|off), duration_seconds (seconds or 'auto'), lm_batch_size, synth_batch_size, steps, cfg_scale, companion_scale, lm_seed, seed, randomize_seed, chord_strength, chord_identity (root|spelling), chord_window, chord_hold_limit, outside_bonus, section_strength, follow_sections, cover_prompt, output_format, mp3_bitrate, adapters, mode (studio|simple|cover). Use it when the user wants to see and adjust the song before it is made; song_create makes one directly.",
-                schema: || object(json!({ "fields": { "type": "object", "description": "field -> value" } }), &["fields"]),
+                description: "Fill the create page's form in the window, as if typed - the user sees every field change; fields not given stay. fields: title, style, lyrics, abc, cot (full|melody|off), duration_seconds (seconds or 'auto'), lm_batch_size, synth_batch_size, steps, cfg_scale, companion_scale, lm_seed, seed, randomize_seed, chord_strength, chord_identity (root|spelling), chord_window, chord_hold_limit, outside_bonus, section_strength, follow_sections, cover_prompt, output_format, mp3_bitrate, adapters, mode (studio|simple|cover), playlist_id. Set fields.playlist_id to the exact string ID of an existing playlist or album from playlist_list to choose the project for subsequent ordinary songs, or \"\" to clear it. This does not change file saving. Use it when the user wants to see and adjust the song before it is made; song_create makes one directly with its own playlist_id.",
+                schema: || object(json!({ "fields": {
+                    "type": "object",
+                    "description": "field -> value",
+                    "properties": {
+                        "playlist_id": {
+                            "type": "string",
+                            "description": "Exact existing playlist or album ID from playlist_list (e.g. \"7\", not a number, name or path). Use \"\" to clear the project; omit to keep it."
+                        }
+                    }
+                } }), &["fields"]),
                 call: |args| window("create_set", args, 15),
             },
             Tool {
@@ -5286,6 +5295,35 @@ mod tests {
         assert!(stale.is_empty(), "these routes of NOT_TOOLS are reached by a tool: drop them from NOT_TOOLS: {stale:?}");
         let missing: Vec<String> = routes.iter().zip(&covered).filter(|(_, done)| !**done).map(|((method, path), _)| format!("{method} {path}")).collect();
         assert!(missing.is_empty(), "these routes have no tool: give each one, or put it into NOT_TOOLS with why: {missing:?}");
+    }
+
+    #[test]
+    fn create_form_playlist_id_reaches_the_window_unchanged_only_when_supplied() {
+        let get = tools().iter().find(|tool| tool.name == "create_form_get").unwrap();
+        let set = tools().iter().find(|tool| tool.name == "create_form_set").unwrap();
+        assert!(get.description.contains("fields.playlist_id"));
+        assert!(set.description.contains("fields.playlist_id"));
+        let schema = (set.schema)();
+        let fields = &schema["properties"]["fields"];
+        assert_eq!(fields["properties"]["playlist_id"]["type"], "string");
+        assert_ne!(fields["additionalProperties"], false);
+        assert!(fields.get("required").is_none());
+        assert!(SKILL.contains("fields.playlist_id"));
+        assert!(SKILL.contains(r#"{"fields":{"playlist_id":"7"}}"#));
+        assert!(SKILL.contains(r#"{"fields":{"playlist_id":""}}"#));
+
+        for (tool, expected, arguments) in [
+            (get, "create_get", json!({})),
+            (set, "create_set", json!({"fields":{"playlist_id":"work"}})),
+            (set, "create_set", json!({"fields":{"playlist_id":"7"}})),
+            (set, "create_set", json!({"fields":{"playlist_id":""}})),
+            (set, "create_set", json!({"fields":{"title":"Demo"}})),
+        ] {
+            let call = (tool.call)(&arguments).unwrap();
+            let Payload::Window { command, args, .. } = call.payload else { panic!("{} works the window", tool.name) };
+            assert_eq!(command, expected);
+            assert_eq!(args, arguments);
+        }
     }
 
     #[test]
