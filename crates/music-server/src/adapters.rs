@@ -679,7 +679,8 @@ impl AdapterLibrary {
             let (download, source, staged) = &files[0];
             let target = self.downloader.path_of(download.asset);
             anyhow::ensure!(!source.is_symlink() && !target.is_symlink(), "Invalid Flash adapter file");
-            let slot = if crate::music_recipes::flash_adapter_is_dit(source)? { "dit" } else { "lm" };
+            let (_, dit) = crate::music_recipes::flash_hub_file(source)?;
+            let slot = if dit { "dit" } else { "lm" };
             anyhow::ensure!(plan.meta.slots == [slot], "Unexpected Flash slot");
             self.downloader.check_cancelled()?;
             if source != &target {
@@ -1293,10 +1294,10 @@ fn hub_file_target(
 ) -> Result<(String, Option<String>, Vec<String>)> {
     if family == FLASH_HUB_FAMILY {
         let tensors = header.tensors.into_iter().collect();
-        let dit = crate::music_recipes::adapter::validate(&tensors, header.payload)
-            .context("not a native Flash LM or DiT adapter")?;
+        let (kind, dit) = crate::music_recipes::flash_hub_header(&tensors, header.payload)
+            .context("invalid or unsupported native Flash LM or DiT adapter")?;
         let slot = if dit { "dit" } else { "lm" };
-        return Ok(("lora".into(), None, vec![slot.into()]));
+        return Ok((kind.into(), None, vec![slot.into()]));
     }
 
     let tensors = &header.tensors;
@@ -1493,7 +1494,7 @@ async fn hub_digest(http: &reqwest::Client, listing: &HubListing, path: &str, by
 
 fn flash_file_matches(local: &Path, hash: &str, dit: bool) -> bool {
     local.symlink_metadata().is_ok_and(|m| m.is_file())
-        && crate::music_recipes::flash_adapter_is_dit(local).is_ok_and(|actual| actual == dit)
+        && crate::music_recipes::flash_hub_file(local).is_ok_and(|(_, actual)| actual == dit)
         && crate::pin_sha::accepts_expected(Some(hash), local)
 }
 
@@ -2090,6 +2091,33 @@ mod tests {
         assert_eq!(slots, ["ar", "nar"]);
     }
 
+    fn flash_hub_fixture(module: &str, kind: &str) -> (BTreeMap<String, Value>, u64) {
+        use serde_json::json;
+        let mut tensors = BTreeMap::from([
+            ("lora.scale".into(), json!({"dtype":"F32","shape":[1],"data_offsets":[0,4]})),
+        ]);
+        let payload = match kind {
+            "lora" | "dora" => {
+                tensors.insert(format!("{module}.lora_a"), json!({"dtype":"F32","shape":[1,2],"data_offsets":[4,12]}));
+                tensors.insert(format!("{module}.lora_b"), json!({"dtype":"F32","shape":[2,1],"data_offsets":[12,20]}));
+                if kind == "dora" {
+                    tensors.insert(format!("{module}.lora_magnitude_vector"), json!({"dtype":"F32","shape":[2],"data_offsets":[20,28]}));
+                    28
+                } else {
+                    20
+                }
+            }
+            "lokr" => {
+                tensors.insert(format!("{module}.lokr_w1"), json!({"dtype":"F32","shape":[1,2],"data_offsets":[4,12]}));
+                tensors.insert(format!("{module}.lokr_w2"), json!({"dtype":"F32","shape":[2,1],"data_offsets":[12,20]}));
+                tensors.insert(format!("{module}.lokr_scale"), json!({"dtype":"F32","shape":[1],"data_offsets":[20,24]}));
+                24
+            }
+            _ => panic!("unknown fixture kind"),
+        };
+        (tensors, payload)
+    }
+
     #[test]
     fn flash_hub_update_checks_the_digest_even_when_size_and_slot_match() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2136,25 +2164,75 @@ mod tests {
         assert!(flash_file_matches(&target, &hash, false));
         assert!(!stage.exists());
         assert!(flash.publish_catalogue_adapter(&plan).unwrap());
+
+        for (kind, scale) in [("dora", 1.0f32), ("lokr", 1.0), ("lora", f32::NAN)] {
+            let (tensors, payload) = flash_hub_fixture("blk.0.attn_q", kind);
+            let allowed = crate::music_recipes::flash_hub_header(&tensors, payload).is_ok();
+            let header = serde_json::to_vec(&tensors).unwrap();
+            let mut candidate = (header.len() as u64).to_le_bytes().to_vec();
+            candidate.extend_from_slice(&header);
+            candidate.extend_from_slice(&scale.to_le_bytes());
+            candidate.resize(8 + header.len() + payload as usize, 0);
+            fs::write(&incoming, &candidate).unwrap();
+            let digest = crate::install_record::sha256_of(&incoming).unwrap();
+            let accepted = allowed && scale.is_finite();
+            assert_eq!(flash_file_matches(&incoming, &digest, false), accepted);
+            let replacement = Box::leak(Box::new(Asset {
+                id: asset.id, label: asset.label, kind: AssetKind::Model, url: asset.url,
+                relative_path: asset.relative_path, bytes: candidate.len() as u64,
+                unzip_into: None, marker: "", pick: &[], vram_gb: None, note: "",
+            }));
+            let update = DownloadAsset::adapter_catalogue(replacement, Some(digest.leak()));
+            let staged = flash.downloader.adapter_staging_path(update);
+            fs::create_dir_all(staged.parent().unwrap()).unwrap();
+            fs::write(&staged, &candidate).unwrap();
+            let proposed = Planned { meta: plan.meta.clone(), assets: vec![update] };
+            let result = flash.publish_catalogue_adapter(&proposed);
+            if accepted {
+                assert!(result.unwrap());
+                assert_eq!(fs::read(&target).unwrap(), candidate);
+            } else {
+                assert!(result.is_err(), "published rejected {kind}");
+                assert_eq!(fs::read(&target).unwrap(), bytes);
+                if scale.is_finite() {
+                    // A once-supported managed file must still be replaceable.
+                    fs::write(&target, &candidate).unwrap();
+                }
+            }
+            fs::write(&stage, &bytes).unwrap();
+            assert!(flash.publish_catalogue_adapter(&plan).unwrap());
+            assert!(flash_file_matches(&target, &hash, false));
+        }
     }
 
     #[test]
     fn hub_flash_only_accepts_the_native_lm_and_dit_names_and_payload() {
         let config = HubConfig::default();
-        for (module, slot, format) in [
-            ("blk.0.attn_q", "lm", "flash-lm-lora-v1"),
-            ("backbone.layer.1.gdn.qkv", "dit", "flash-dit-lora-v1"),
-        ] {
-            let mut tensors = serde_json::Map::new();
-            tensors.insert("__metadata__".into(), serde_json::json!({"format": format}));
-            tensors.insert("lora.scale".into(), serde_json::json!({"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}));
-            tensors.insert(format!("{module}.lora_a"), serde_json::json!({"dtype": "F32", "shape": [1, 2], "data_offsets": [4, 12]}));
-            tensors.insert(format!("{module}.lora_b"), serde_json::json!({"dtype": "F32", "shape": [2, 1], "data_offsets": [12, 20]}));
-            let (weights, slots) = describe_hub_file(Ok(HubHeader { tensors: tensors.clone(), payload: 20 }), FLASH_HUB_FAMILY, &config, None);
-            assert_eq!(weights.format.as_deref(), Some("lora"));
-            assert_eq!(slots, [slot]);
-            let (truncated, slots) = describe_hub_file(Ok(HubHeader { tensors, payload: 19 }), FLASH_HUB_FAMILY, &config, None);
-            assert!(truncated.problem.is_some() && slots.is_empty());
+        for (module, slot) in [("blk.0.attn_q", "lm"), ("backbone.layer.1.gdn.qkv", "dit")] {
+            for kind in ["lora", "dora", "lokr"] {
+                let (mut tensors, payload) = flash_hub_fixture(module, kind);
+                tensors.insert("__metadata__".into(), serde_json::json!({"format": format!("flash-{slot}-{kind}-v1")}));
+                let policy = crate::music_recipes::flash_hub_header(&tensors, payload);
+                let tensors = tensors.into_iter().collect::<serde_json::Map<_, _>>();
+                let header = HubHeader { tensors: tensors.clone(), payload };
+                let (weights, slots) = describe_hub_file(Ok(header), FLASH_HUB_FAMILY, &config, None);
+                match policy {
+                    Ok(result) => {
+                        assert_eq!(result, (kind, slot == "dit"));
+                        assert_eq!(weights.format.as_deref(), Some(kind));
+                        assert!(weights.problem.is_none());
+                        assert_eq!(slots, [slot]);
+                    }
+                    Err(error) => {
+                        assert_ne!(kind, "lora");
+                        assert!(error.to_string().contains("No Flash profile"), "{error}");
+                        assert!(weights.problem.is_some() && slots.is_empty());
+                    }
+                }
+                let short = HubHeader { tensors, payload: payload - 1 };
+                let (truncated, slots) = describe_hub_file(Ok(short), FLASH_HUB_FAMILY, &config, None);
+                assert!(truncated.problem.is_some() && slots.is_empty());
+            }
         }
         // HoppouAI uses the external <layer>/<module>/A|B layout, while
         // LvW DiT applies its own LoRA hook rather than the native Flash layout.
