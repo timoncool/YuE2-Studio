@@ -58,6 +58,20 @@ describe('saved duration in replay', () => {
     expect(html).not.toContain('duration_mode');
   });
 
+  it('distinguishes a saved target equal to the file length from a metadata fallback', () => {
+    const record = { ...migrated, engine_id: 'hotstep', metadata: { duration_seconds: 97 } };
+    const settings = { recipe: flash, parameters: { duration_mode: 'target' } };
+    expect(open({ ...record, generation_settings: settings })).not.toContain('Duration:');
+    expect(open({ ...record, generation_settings: { ...settings, duration_seconds: 97 } })).toContain('Duration: about 97 s');
+  });
+
+  it('does not use replay request seconds to replace an invalid saved limit', () => {
+    expect(open({
+      ...migrated, engine_id: 'audio.cpp', metadata: { duration_seconds: 97 }, replay_request: { duration_seconds: 110 },
+      generation_settings: { recipe: flash, parameters: { duration_mode: 'limit' }, duration_seconds: 0 },
+    })).not.toContain('Duration:');
+  });
+
   it.each([undefined, '120', 0, -1, NaN, Infinity])('omits invalid planned seconds: %s', duration_seconds => {
     expect(open({
       ...migrated, engine_id: 'hotstep',
