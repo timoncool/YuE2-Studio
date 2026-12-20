@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PRODUCT = "yue2-studio"
 KINDS = {"model", "runtime"}
-LANGUAGES = ("en", "ru", "zh", "ja", "ko", "pt")
+LANGUAGES = ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl")
 # A file that differs by platform is listed as <id>@<platform>, the names Rust's std::env::consts::OS gives.
 PLATFORMS = ("windows", "linux", "macos")
 ROLES = {
@@ -256,9 +256,13 @@ def main():
             for role, file_id in model_set["roles"].items():
                 if file_id not in files:
                     fail(f"{where} role {role} names unknown file {file_id}")
+            label = model_set.get("label")
+            if not isinstance(label, dict):
+                fail(f"{where}: label must be an object")
             for language in LANGUAGES:
-                if language not in model_set["label"]:
-                    fail(f"{where} has no {language} name")
+                name = label.get(language)
+                if not isinstance(name, str) or not name.strip():
+                    fail(f"{where}: label.{language} must be a non-empty string")
     previous = json.loads(published.read_text(encoding="utf-8")) if published.exists() else {"sequence": 0}
     catalogue = {"product": PRODUCT, "sequence": previous["sequence"], "published": previous.get("published", ""),
                  "files": files, "sets": sets}

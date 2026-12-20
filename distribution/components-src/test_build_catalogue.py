@@ -202,6 +202,37 @@ class BuildCatalogueTest(unittest.TestCase):
         ):
             build_catalogue.main()
 
+    def test_model_set_requires_names_in_all_studio_languages(self):
+        languages = ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl")
+        names = dict.fromkeys(languages, "  Model X  ")
+        probe = {"id": "probe", "roles": {}}
+        table = self.sources / "probe.json"
+        invalid = [({}, "label must be an object")]
+        for label in (None, "Model X", list(languages)):
+            invalid.append(({"label": label}, "label must be an object"))
+        for language in languages:
+            incomplete = names.copy()
+            del incomplete[language]
+            invalid.append(({"label": incomplete}, f"label.{language}"))
+            for value in ("", "  \t\n", None, 42, True, [], {}):
+                invalid.append(({"label": {**names, language: value}}, f"label.{language}"))
+
+        for fields, message in invalid:
+            with self.subTest(fields=fields):
+                sets = {"audio.cpp": [{**probe, **fields}]}
+                table.write_text(json.dumps({"sets": sets}), encoding="utf-8")
+                with self.assertRaises(SystemExit) as error:
+                    self.assemble([])
+                self.assertIn(f"[ERROR] set audio.cpp/probe: {message}", str(error.exception))
+                self.assertFalse(self.output.exists())
+
+        for label in (names, {**names, "fr": "Modèle X"}):
+            with self.subTest(label=label):
+                sets = {"audio.cpp": [dict(probe, label=label)]}
+                table.write_text(json.dumps({"sets": sets}), encoding="utf-8")
+                self.assemble([])
+                self.assertEqual(json.loads(self.output.read_bytes())["sets"], sets)
+
     def flash_files(self):
         files = json.loads(self.builder.with_name("training.json").read_bytes())["files"]
         for platform, marker, suffix in (("windows", "music-train.exe", ".zip"),
