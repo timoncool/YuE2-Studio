@@ -1109,7 +1109,7 @@ function preparationHint(run: TrainingRun, language: keyof typeof trainingPrepar
   if (reason && /^cannot (?:write dataset manifest|create payload directory|write prepared latent payload)(?:$|[: ])/.test(reason)) {
     return hints.write;
   }
-  return hints.log;
+  return hints.details;
 }
 
 const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, onChanged, onError, onDelete }) => {

@@ -181,16 +181,19 @@ it('uses only the last native reason in each old run and keeps log paths out of 
     { ...stoppedRun, id: 'empty', log: [] },
     { ...stoppedRun, id: 'missing' },
     { ...stoppedRun, id: 'unknown', log: [tooLong, 'YuE2 native preparation: unknown', 'progress ' + writeFailure] },
+    { ...stoppedRun, id: 'no-prefix', log: ['Safetensors ' + tooLong, 'progress ' + writeFailure] },
   ] });
   try {
     await press('Test songs');
     await press('3 · trainingStepResult');
     const notes = host.querySelectorAll('[role="alert"]');
-    expect(notes).toHaveLength(5);
+    expect(notes).toHaveLength(6);
     expect(notes[0].textContent).toContain('Check write permissions and free disk space');
     expect(notes[1].textContent).toContain('Shorten them or split them');
     for (const note of [...notes].slice(2)) {
-      expect(note.textContent).toContain('Open the log for this run below');
+      expect(note.textContent).toContain('Open Details and copy the error message.');
+      expect(note.textContent).not.toContain('YuE2 native preparation:');
+      expect([...note.querySelectorAll('button')].map(button => button.textContent)).toEqual(expect.arrayContaining(['Details', 'Copy']));
     }
     expect(host.querySelector('details')?.open).toBe(false);
     expect(host.querySelector('details')?.textContent).toContain(writeFailure);
@@ -205,7 +208,7 @@ it('uses only the last native reason in each old run and keeps log paths out of 
 it.each([
   ['cannot create payload directory: C:/private', 'Check write permissions'],
   ['YuE2 native preparation: cannot write prepared latent payload C:/private', 'Check write permissions'],
-  ['unknown error C:/private', 'Open the log for this run below'],
+  ['unknown error C:/private', 'Open Details and copy the error message.'],
 ])('prefers the explicit error over conflicting log lines: %s', async (reason, hint) => {
   const run = { ...stoppedRun, error: stoppedRun.error + ': ' + reason, log: [writeFailure, tooLong] };
   const { host, press, unmount } = await mountTraining({ ...baseState, runs: [run] });
