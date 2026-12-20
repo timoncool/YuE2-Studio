@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { TrainingPanel } from './TrainingPanel';
+import { activeTrainingStrings } from '../i18n/activeTraining';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key, songCount: String, language: 'en' }),
@@ -173,6 +175,148 @@ const stoppedRun = {
 };
 const tooLong = 'YuE2 native preparation: every track exceeds the YuE2 context; none can train';
 const writeFailure = 'YuE2 native preparation: cannot write dataset manifest: C:/private/songs.json';
+
+it.each([
+  [tooLong, 'Shorten them or split them'],
+  [writeFailure, 'Check write permissions and free disk space'],
+])('explains native yue2-cpp preparation failures: %s', async (reason, hint) => {
+  const { host, press, unmount } = await mountTraining({
+    ...baseState, runs: [{ ...stoppedRun, engine: 'yue2-cpp', log: [reason] }],
+  });
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(hint);
+  } finally {
+    await unmount();
+  }
+});
+
+const interrupted = {
+  id: 'paused', engine: 'yue2-cpp', dataset_id: 'set', dataset_name: 'Test songs', name: 'Paused run',
+  status: 'interrupted', stage: 'train', stages: ['train'], recipe: { steps: 80 }, steps: [], checkpoints: [], installed: [],
+};
+const resumable = { ...interrupted, resume_step: 20, checkpoints: [20] };
+const activeRun = { ...interrupted, id: 'live', dataset_id: 'a', dataset_name: 'Songs A', name: 'Live run', status: 'running' };
+const twoSets = {
+  ...baseState, active: activeRun.id, runs: [resumable, activeRun],
+  datasets: [{ ...baseState.datasets[0], id: 'a', name: 'Songs A' }, ...baseState.datasets],
+};
+
+async function tryBusyContinuation(host: HTMLElement, press: (text: string) => Promise<void>) {
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="trainingContinueTo"]')!;
+  const button = [...host.querySelectorAll('button')].find(entry => entry.textContent === 'trainingContinue');
+  expect(button?.disabled).toBe(true);
+  expect(host.textContent).toContain('Wait for the current training run or preparation');
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await press('trainingContinue');
+}
+
+it('blocks both ways to continue B and opens the exact active result in A without stopping it', async () => {
+  const { host, press, calls, unmount } = await mountTraining(twoSets);
+  try {
+    expect(host.textContent).toContain('Songs A · Live run');
+    expect(host.textContent).not.toContain('Training interrupted');
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    await tryBusyContinuation(host, press);
+    await press('Open result');
+    expect(document.activeElement?.textContent).toContain('trainingStatus_running');
+    expect(host.textContent).toContain('trainingStop');
+    expect(host.textContent).not.toContain('Paused run');
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  { active: 'unknown', prepare: null },
+  { active: 'live', prepare: null },
+  { active: null, prepare: { dataset: 'a', finished: false, stages: [], pending: [], notices: [], failures: [] } },
+])('blocks continuation without inventing an active link: %j', async ({ active, prepare }) => {
+  const { host, press, calls, unmount } = await mountTraining({ ...baseState, active, prepare, runs: active ? [resumable, activeRun] : [resumable] });
+  try {
+    if (active) expect(host.textContent).not.toContain('Open result');
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    await tryBusyContinuation(host, press);
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it('keeps the selected result on refresh and resumes from 20 to 80 only on request', async () => {
+  let busy = true;
+  const { host, press, calls, unmount } = await mountTraining(() => Response.json(busy ? twoSets : {
+    ...twoSets, active: null, runs: [resumable, { ...activeRun, status: 'done' }],
+  }));
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    await tryBusyContinuation(host, press);
+    busy = false;
+    await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="trainingContinueTo"]')?.placeholder).toBe('80');
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+    await press('trainingContinue');
+    const posts = calls.filter(call => call.init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe('/v1/training/runs/paused/continue');
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ steps: 80 });
+  } finally {
+    await unmount();
+  }
+});
+
+it.each(Object.entries(activeTrainingStrings))('uses the continuation button label in %s recovery instructions', (_language, words) => {
+  expect(words.resume).toContain('{action}');
+});
+
+it.each(['yue2-cpp', 'yue2'])('offers manual recovery alongside songs for %s', async engine => {
+  const { host, press, calls, unmount } = await mountTraining({ ...baseState, active: null, runs: [{ ...resumable, engine }] });
+  try {
+    expect(host.textContent).toContain('After a restart');
+    expect(host.textContent).toContain('select “trainingContinue”');
+    await press('Test songs');
+    expect(host.textContent).toContain('trainingNextTrain');
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="trainingDatasets"]')!.click());
+    await press('Open result');
+    expect(host.textContent).toContain('trainingContinue');
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it.each(['no_checkpoint', 'prepared_gone'])('explains %s even with no checkpoints', async resume_refused => {
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [{ ...interrupted, resume_refused }] });
+  try {
+    expect(host.textContent).not.toContain('After a restart');
+    await press('Open result');
+    expect(host.textContent).toContain(`trainingResume_${resume_refused}`);
+    expect(host.textContent).not.toContain('trainingContinue');
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  { runs: [{ ...resumable, id: 'newer', status: 'done' }, interrupted] },
+  { runs: [{ ...interrupted, engine: 'hotstep' }] },
+  { runs: [{ ...interrupted, engine: 'rvc-burn' }] },
+])('does not advertise recovery for newer success or another engine: %j', async ({ runs }) => {
+  const { host, unmount } = await mountTraining({ ...baseState, runs });
+  try {
+    expect(host.textContent).not.toContain('Training interrupted');
+    expect(host.textContent).not.toContain('Open result');
+  } finally {
+    await unmount();
+  }
+});
 
 it('uses only the last native reason in each old run and keeps log paths out of Details', async () => {
   const { host, press, unmount } = await mountTraining({ ...baseState, runs: [

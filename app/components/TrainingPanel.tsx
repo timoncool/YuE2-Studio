@@ -10,6 +10,7 @@ import { Skeleton } from './kit/Skeleton';
 import { failureStrings } from '../i18n/failures';
 import { trainingPanelStrings } from '../i18n/training';
 import { trainingPreparationStrings } from '../i18n/trainingPreparation';
+import { activeTrainingStrings } from '../i18n/activeTraining';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Play, Plus, RotateCcw, Square, Trash2, Wand2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -1040,22 +1041,25 @@ const LossLine: React.FC<{ steps: TrainingRun['steps'] }> = ({ steps }) => {
   );
 };
 
+const isYue2 = (run: TrainingRun) => run.engine === 'yue2' || run.engine === 'yue2-cpp';
+
 /** Trains a stopped or finished run further: the steps it is to reach in
  *  all, from the checkpoint the server says it can go on from. */
-const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void }> = ({ run, onChanged, onError }) => {
-  const { t, tt } = useStrings();
+const ContinueRun: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => void; onError: (message: string) => void }> = ({ run, busy, onChanged, onError }) => {
+  const { t, tt, language } = useStrings();
   const from = run.resume_step;
   const [steps, setSteps] = useState('');
   const [starting, setStarting] = useState(false);
   if (from === undefined) {
-    return run.resume_refused && run.checkpoints.length > 0 ? <p className="mt-3 text-[11px] leading-4 text-zinc-500">{tt(`trainingResume_${run.resume_refused}`)}</p> : null;
+    const explain = run.checkpoints.length > 0 || (run.status === 'interrupted' && isYue2(run));
+    return run.resume_refused && explain ? <p className="mt-3 text-[11px] leading-4 text-zinc-500">{tt(`trainingResume_${run.resume_refused}`)}</p> : null;
   }
   const suggested = continueTarget(run, from);
   const lastStep = run.steps[run.steps.length - 1]?.step;
   const target = Number(steps || suggested);
   const valid = Number.isInteger(target) && target > from;
   const start = () => {
-    if (!valid || starting) return;
+    if (!valid || starting || busy) return;
     setStarting(true);
     void continueRun(run.id, target)
       .then(onChanged)
@@ -1065,7 +1069,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
   return (
     <div className="mt-3 rounded-lg border border-zinc-200 p-2.5 dark:border-white/10">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={start} disabled={!valid || starting} className={OUTLINE}>
+        <button type="button" onClick={start} disabled={!valid || starting || busy} className={OUTLINE}>
           {starting ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
           {t('trainingContinue')}
         </button>
@@ -1082,6 +1086,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
           />
         </label>
       </div>
+      {busy && <p className={HINT}>{activeTrainingStrings[language].busy}</p>}
       {run.status === 'interrupted' && lastStep !== undefined && (
         <div className="mt-1.5"><Notice variant="plain" text={tt('trainingInterruptedAt').replace('{step}', String(lastStep)).replace('{from}', String(from)).replace('{to}', String(target))} /></div>
       )}
@@ -1091,7 +1096,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
 };
 
 function preparationHint(run: TrainingRun, language: keyof typeof trainingPreparationStrings) {
-  if (run.engine !== 'yue2' || run.status !== 'failed' || !run.error) return;
+  if (!isYue2(run) || run.status !== 'failed' || !run.error) return;
   if (run.stage && run.stage !== 'prepare') return;
   const stopped = /^prepare stopped \(exit (?:code|status): 1\)(?:: (.+))?$/.exec(run.error);
   if (!stopped) return;
@@ -1112,7 +1117,7 @@ function preparationHint(run: TrainingRun, language: keyof typeof trainingPrepar
   return hints.details;
 }
 
-const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, onChanged, onError, onDelete }) => {
+const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, continueBusy, onChanged, onError, onDelete }) => {
   const { t, tt } = useStrings();
   const [preparingTakes, setPreparingTakes] = useState(false);
   const compareCheckpoints = async () => {
@@ -1156,7 +1161,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
   const onCpu = running && run.device === 'CPU';
   const tone = { running: 'text-pink-600 dark:text-pink-300', done: 'text-emerald-600 dark:text-emerald-400', failed: 'text-rose-600 dark:text-rose-300', cancelled: 'text-zinc-500', interrupted: 'text-amber-600 dark:text-amber-300' }[run.status];
   return (
-    <section className={CARD}>
+    <section id={`training-run-${run.id}`} tabIndex={-1} className={CARD}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{run.name}</p>
@@ -1283,7 +1288,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
         </p>
       )}
 
-      {!running && <ContinueRun run={run} onChanged={onChanged} onError={onError} />}
+      {!running && <ContinueRun run={run} busy={continueBusy} onChanged={onChanged} onError={onError} />}
 
       {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} hint={preparationHint(run, language)} /></div>}
       {run.log && run.log.length > 0 && (
@@ -1314,6 +1319,12 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const [recordingError, setRecordingError] = useState<{ take: SoundPick; detail: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('songs');
+  const [focusRunId, setFocusRunId] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusRunId === null) return;
+    document.getElementById(`training-run-${focusRunId}`)?.focus();
+    setFocusRunId(null);
+  }, [focusRunId]);
   const [recipes, setRecipes] = useState<Record<string, Recipe>>({});
   const [extensionDrafts, setExtensionDrafts] = useState<Record<string, TrainerRecipeSubmission>>({});
   const [bases, setBases] = useState<Record<string, string>>({});
@@ -1361,9 +1372,11 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
     return () => window.removeEventListener(MUSIC_CATALOGUE_CHANGED, catalogueChanged);
   }, [refresh]);
 
-  // a run that starts by itself after preparation is shown where it runs
+  // Only a new automatic start should switch tabs, not reopening the dataset.
+  const previousAutoRun = useRef(job?.run);
   useEffect(() => {
-    if (job?.run && job.dataset === openId) setStep('result');
+    if (job?.run && job.run !== previousAutoRun.current && job.dataset === openId) setStep('result');
+    previousAutoRun.current = job?.run;
   }, [job?.run, job?.dataset, openId]);
 
   const dataset = state?.datasets.find(entry => entry.id === openId) ?? null;
@@ -1480,6 +1493,15 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
       && state.training_bases?.some(base => base.id === selectedBase && base.installed
         && (!base.requires_native_bases || selectedTrainer?.supports_native_bases)));
   const runs = dataset ? state.runs.filter(run => run.dataset_id === dataset.id) : [];
+  const continueBusy = Boolean(state.active || (job && !job.finished));
+  const activeWords = activeTrainingStrings[language];
+  const activeRun = state.active ? state.runs.find(run => run.id === state.active && run.status === 'running') : undefined;
+  const shortcuts = state.datasets.flatMap(set => {
+    const run = state.active ? activeRun : !dataset ? state.runs.find(entry => entry.dataset_id === set.id) : undefined;
+    if (!run || run.dataset_id !== set.id) return [];
+    if (!state.active && (run.status !== 'interrupted' || !isYue2(run))) return [];
+    return [{ set, run }];
+  });
   // one step after another: training once there are songs, the result once there was a run
   const steps: { id: Step; label: string; open: boolean }[] = [
     { id: 'songs', label: t('trainingStepSongs'), open: true },
@@ -1531,6 +1553,22 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
         )}
       </div>
       {guideOpen && <TrainingGuide onClose={() => setGuideOpen(false)} />}
+      {shortcuts.map(({ set, run }) => (
+        <section key={run.id} className={`${CARD} flex flex-wrap items-center justify-between gap-3`}>
+          <div className="min-w-0 flex-auto basis-60 [overflow-wrap:anywhere]">
+            <p className="text-sm font-semibold text-pink-600 dark:text-pink-300">
+              {state.active ? activeWords.active : activeWords.interrupted}
+            </p>
+            <p id={`training-shortcut-${run.id}`} className="text-sm text-zinc-900 dark:text-white">{set.name} · {run.name}</p>
+            {!state.active && run.resume_step !== undefined && <p className={HINT}>{activeWords.resume.replace('{action}', t('trainingContinue'))}</p>}
+          </div>
+          <SecondaryButton type="button" aria-describedby={`training-shortcut-${run.id}`} onClick={() => {
+            setOpenId(set.id);
+            setStep('result');
+            setFocusRunId(run.id);
+          }}>{activeWords.open}<ChevronRight size={15} /></SecondaryButton>
+        </section>
+      ))}
 
       {!dataset && <DatasetList state={state} busy={Boolean(adding) || loadingRecording} onOpen={id => { setOpenId(id); setStep(state.runs.some(run => run.dataset_id === id && run.status === 'running') ? 'result' : 'songs'); }} onNew={files => void createFrom(files)} onRecording={take => void createFromRecording(take)} onImport={files => void importFolder(files)} importing={importing} />}
 
@@ -1570,7 +1608,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
       {dataset && step === 'result' && (
         <div className="space-y-3">
           {runs.length === 0 && <p className="text-sm text-zinc-500">{t('trainingNoRuns')}</p>}
-          {runs.map(run => <RunCard key={run.id} run={run} onChanged={() => void refresh()} onError={setError} onDelete={() => setDeleting({ kind: 'run', id: run.id })} />)}
+          {runs.map(run => <RunCard key={run.id} run={run} continueBusy={continueBusy} onChanged={refresh} onError={setError} onDelete={() => setDeleting({ kind: 'run', id: run.id })} />)}
         </div>
       )}
 
