@@ -843,6 +843,14 @@ fn versioned_pack(build: Option<crate::hardware::CudaBuild>, package: BuiltinPac
     })
 }
 
+fn stage_cuda_build(build: Option<crate::hardware::CudaBuild>, compute: (u32, u32), windows: bool) -> Option<crate::hardware::CudaBuild> {
+    if windows {
+        crate::trainer_build_for(build, Some(compute), true)
+    } else {
+        build
+    }
+}
+
 fn trainer_asset(package: BuiltinPackage, linux_build: Option<crate::hardware::CudaBuild>) -> Asset {
     use crate::hardware::CudaBuild;
     let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
@@ -2628,8 +2636,10 @@ impl Training {
                     && self.downloader.is_selected_verified(asset), "Reinstall the original signed trainer package before training.");
             }
             let managed_linux_trainer = cfg!(target_os = "linux") && builtin_package.is_some();
+            let build = if cfg!(windows) { card.build } else { gpu.cuda_build() };
+            let stage_build = stage_cuda_build(build, card.compute, cfg!(windows));
             if let Some(package) = builtin_package {
-                let build = gpu.cuda_build().context("the selected NVIDIA card has no compatible CUDA training package")?;
+                let build = stage_build.context("the selected NVIDIA card has no compatible CUDA training package")?;
                 let asset = &versioned_pack(Some(build), package)[0];
                 anyhow::ensure!(trainer == self.downloader.picked_into(asset).join(asset.marker)
                     && self.downloader.is_verified_install(asset),
@@ -2641,7 +2651,7 @@ impl Training {
             let program = companion.as_deref().unwrap_or(trainer);
             let cuda12_runtime = (cfg!(windows) && !signed_trainer
                 && self.trainer_backend_for(trainer).is_some()
-                && crate::trainer_build_for(card.build, Some(card.compute), cfg!(windows)) == Some(crate::hardware::CudaBuild::Cuda12))
+                && stage_build == Some(crate::hardware::CudaBuild::Cuda12))
                 .then(|| -> Result<_> {
                     let asset = self.trainer_backend_for(trainer).context("unknown CUDA 12 training package")?;
                     if !self.downloader.is_verified_install(asset) {
@@ -3343,6 +3353,18 @@ mod tests {
         for folder in folders {
             assert!(folder.is_dir(), "{}", folder.display());
         }
+    }
+
+    #[test]
+    fn builtin_stage_rechecks_cuda_build() {
+        use crate::hardware::CudaBuild::{Cuda12, Cuda13};
+
+        assert_eq!(stage_cuda_build(Some(Cuda13), (8, 6), true), Some(Cuda13));
+        assert_eq!(stage_cuda_build(Some(Cuda12), (6, 1), true), None);
+        assert_eq!(stage_cuda_build(Some(Cuda12), (7, 5), true), Some(Cuda12));
+        assert_eq!(stage_cuda_build(None, (7, 5), true), None);
+        assert_eq!(stage_cuda_build(Some(Cuda12), (6, 1), false), Some(Cuda12));
+        assert_eq!(stage_cuda_build(Some(Cuda13), (8, 6), false), Some(Cuda13));
     }
 
     #[cfg(windows)]
