@@ -649,8 +649,8 @@ fn flash_slots_use_tensor_headers_and_an_offline_profile_can_replay() {
         std::fs::write(dir.join(format!("{name}.safetensors")), data).unwrap();
     }
     std::fs::write(dir.join("fake-lm.safetensors"), b"bad").unwrap();
-    assert_eq!(plan.adapter_slots(false), BTreeMap::from([("one".into(), "lm")]));
-    assert_eq!(plan.adapter_slots(true), BTreeMap::from([("one".into(), "lm"), ("two".into(), "dit")]));
+    assert_eq!(plan.adapter_slots(false, &[]), BTreeMap::from([("one".into(), "lm")]));
+    assert_eq!(plan.adapter_slots(true, &[]), BTreeMap::from([("one".into(), "lm"), ("two".into(), "dit")]));
     let mut request = song();
     request.parameters.insert("adapter".into(), json!("one"));
     let original_fields = p.recipe.fields.clone();
@@ -675,6 +675,181 @@ fn flash_slots_use_tensor_headers_and_an_offline_profile_can_replay() {
         let replay = p.payload(&mut request, &plan).unwrap();
         assert_eq!(first.body, replay.body);
     }
+}
+
+fn flash_bytes(base: &str, factors: adapter::fixtures::Factors<'_>, scale: f32, site_scale: f32) -> Vec<u8> {
+    let (tensors, size) = adapter::fixtures::header(&[(base, factors)]);
+    let header = serde_json::to_vec(&tensors).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    let start = bytes.len();
+    bytes.resize(start + size as usize, 0);
+    for (key, value) in tensors {
+        let scalar = if key == "lora.scale" {
+            scale
+        } else if key.ends_with(".lokr_scale") {
+            site_scale
+        } else {
+            continue;
+        };
+        let offset = start + value["data_offsets"][0].as_u64().unwrap() as usize;
+        bytes[offset..offset + 4].copy_from_slice(&scalar.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn flash_hub_requires_one_profile_to_support_both_kind_and_slot() {
+    use adapter::fixtures::*;
+    let engine = hotstep_cover::ENGINE;
+    let sets = components::ModelSets::fixture(engine, table());
+    let make = |dit: bool, kinds: &[&str]| {
+        let mut set = sets.sets().unwrap()[0].clone();
+        let recipe = set.recipe.as_mut().unwrap();
+        if !dit {
+            recipe["dit_adapter_format"] = Value::Null;
+        }
+        recipe["adapter_kinds"] = json!(kinds);
+        profile(&sets, engine, &set)
+    };
+    let legacy = [make(true, &[])];
+    let separate = [make(true, &[]), make(false, &["dora", "lokr"])];
+    let together = [make(true, &["dora", "lokr"])];
+    let mut disabled = make(true, &[]);
+    disabled.recipe.adapters = false;
+    let mut other = make(true, &[]);
+    other.recipe.route = "other".into();
+    let unrelated = [disabled, other];
+    for (base, dit) in [("blk.0.attn_q", false), ("backbone.layer.1.gdn.qkv", true)] {
+        for (factors, kind) in [(LORA, "lora"), (DORA, "dora"), (LOKR, "lokr"), (SPLIT, "lokr")] {
+            let (tensors, size) = header(&[(base, factors)]);
+            let adapter = adapter::classify(&tensors, size).unwrap();
+            let expected = (kind, dit);
+            assert!(adapter.for_hub(&[]).is_err());
+            assert!(adapter.for_hub(&unrelated).is_err());
+            assert_eq!(adapter.for_hub(&legacy).ok(), (kind == "lora").then_some(expected));
+            assert_eq!(adapter.for_hub(&separate).ok(), (!dit || kind == "lora").then_some(expected));
+            assert_eq!(adapter.for_hub(&together).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn flash_hub_header_and_file_enforce_catalogue_without_restricting_local_inspection() {
+    use adapter::fixtures::*;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("choice.safetensors");
+    for (base, dit) in [("blk.0.attn_q", false), ("backbone.layer.1.gdn.qkv", true)] {
+        for (factors, kind) in [(LORA, "lora"), (DORA, "dora"), (LOKR, "lokr"), (SPLIT, "lokr")] {
+            let (tensors, size) = header(&[(base, factors)]);
+            std::fs::write(&file, flash_bytes(base, factors, 1.0, 1.0)).unwrap();
+            assert_eq!(adapter::validate(&tensors, size).unwrap(), dit);
+            assert_eq!(flash_adapter_is_dit(&file).unwrap(), dit);
+            let expected = (kind == "lora").then_some((kind, dit));
+            assert_eq!(flash_hub_header(&tensors, size).ok(), expected);
+            assert_eq!(flash_hub_file(&file).ok(), expected);
+        }
+    }
+    let base = "blk.0.attn_q";
+    let (mut tensors, size) = header(&[(base, LORA)]);
+    tensors.remove("blk.0.attn_q.lora_b");
+    assert!(flash_hub_header(&tensors, size).is_err());
+    let mut broken = flash_bytes(base, LORA, 1.0, 1.0);
+    broken[8] = b'!';
+    std::fs::write(&file, broken).unwrap();
+    assert!(flash_hub_file(&file).is_err());
+    std::fs::write(&file, flash_bytes(base, LORA, f32::NAN, 1.0)).unwrap();
+    assert!(flash_hub_file(&file).is_err());
+}
+
+#[test]
+fn flash_local_checks_read_only_scalars_and_reject_truncation() {
+    use adapter::fixtures::*;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("adapter.safetensors");
+    let base = "blk.0.attn_q";
+    for factors in [LORA, DORA, LOKR, SPLIT] {
+        let bytes = flash_bytes(base, factors, 1.0, -1.0);
+        std::fs::write(&file, &bytes).unwrap();
+        assert!(!flash_adapter_is_dit(&file).unwrap());
+        for end in [7, 10, bytes.len() - 1] {
+            std::fs::write(&file, &bytes[..end]).unwrap();
+            assert!(adapter::check(&file).is_err());
+        }
+        for scale in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            std::fs::write(&file, flash_bytes(base, factors, scale, 1.0)).unwrap();
+            assert_eq!(adapter::check(&file).is_ok(), scale.is_finite() && factors != DORA);
+            if factors == LOKR || factors == SPLIT {
+                std::fs::write(&file, flash_bytes(base, factors, 1.0, scale)).unwrap();
+                assert_eq!(adapter::check(&file).is_ok(), scale.is_finite());
+            }
+        }
+    }
+}
+
+#[test]
+fn flash_discovery_and_submission_require_catalogue_opt_in_for_each_kind_and_slot() {
+    use adapter::fixtures::*;
+    let engine = hotstep_cover::ENGINE;
+    let sets = components::ModelSets::fixture(engine, table());
+    let mut p = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    assert!(serde_json::to_value(&p.recipe).unwrap().get("adapter_kinds").is_none());
+    let root = tempfile::tempdir().unwrap();
+    let plan = p.resolve(&Downloader::new(root.path().to_owned()), Build::Cuda13).unwrap();
+    let dir = plan.model_dir.join("adapters");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dit_format = p.recipe.dit_adapter_format.clone().unwrap();
+    for (base, slot) in [("blk.0.attn_q", "lm"), ("backbone.layer.1.gdn.qkv", "dit")] {
+        for (factors, kind) in [(LORA, "lora"), (DORA, "dora"), (LOKR, "lokr"), (SPLIT, "lokr")] {
+            let file = dir.join("choice.safetensors");
+            std::fs::write(&file, flash_bytes(base, factors, 1.0, 1.0)).unwrap();
+            assert_eq!(flash_adapter_is_dit(&file).unwrap(), slot == "dit");
+            for allow_dit in [false, true] {
+                p.recipe.dit_adapter_format = allow_dit.then(|| dit_format.clone());
+                for kinds in [vec![], vec!["dora"], vec!["lokr"], vec!["lokr", "dora"]] {
+                    p.recipe.adapter_kinds = kinds.iter().map(|kind| kind.to_string()).collect();
+                    p.recipe.validate(engine, &p.set).unwrap();
+                    let allowed = (kind == "lora" || kinds.contains(&kind)) && (slot == "lm" || allow_dit);
+                    let slots = plan.adapter_slots(allow_dit, &p.recipe.adapter_kinds);
+                    assert_eq!(slots.get("choice").copied(), allowed.then_some(slot));
+                    let mut request = song();
+                    request.parameters.insert("adapter".into(), json!("choice"));
+                    let result = p.payload(&mut request, &plan);
+                    assert_eq!(result.is_ok(), allowed, "{slot} {kind} with {kinds:?}");
+                    if let Ok(payload) = result {
+                        assert!(!payload.stream);
+                        assert_eq!(payload.body["adapter"], "choice");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn flash_rejects_malformed_adapter_capabilities() {
+    let engine = hotstep_cover::ENGINE;
+    let sets = components::ModelSets::fixture(engine, table());
+    let set = &sets.sets().unwrap()[0];
+    for kinds in [
+        json!(null), json!("dora"), json!([1]), json!([{"dora":null}]), json!(["lora"]),
+        json!(["dora", "dora"]), json!(["lokr", "lokr"]), json!(["DoRA"]), json!(["unknown"]),
+    ] {
+        let mut invalid = set.clone();
+        invalid.recipe.as_mut().unwrap()["adapter_kinds"] = kinds;
+        assert!(validate_set(engine, &invalid).is_err());
+    }
+    let mut recipe = profile(&sets, engine, set).recipe;
+    recipe.adapter_kinds = vec!["dora".into(), "lokr".into()];
+    let raw = serde_json::to_value(&recipe).unwrap();
+    assert_eq!(raw["adapter_kinds"], json!(["dora", "lokr"]));
+    serde_json::from_value::<Recipe>(raw).unwrap().validate(engine, set).unwrap();
+    recipe.dit_adapter_format = None;
+    recipe.adapter_runtime = None;
+    assert!(recipe.validate(engine, set).is_err());
+    recipe.adapter_runtime = Some("flash-corpus".into());
+    recipe.adapters = false;
+    assert!(recipe.validate(engine, set).is_err());
 }
 
 #[test]

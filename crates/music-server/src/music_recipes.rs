@@ -128,6 +128,8 @@ struct Recipe {
     dit_adapter_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adapter_runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    adapter_kinds: Vec<String>,
     min_seconds: u32,
     max_seconds: u32,
     default_seconds: u32,
@@ -269,6 +271,11 @@ impl Recipe {
                 && self.route == "flash" && !self.abc && self.trainer.as_deref() == Some("flash-lm-train")
                 && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)),
                 "Invalid adapter runtime");
+        }
+        for (index, kind) in self.adapter_kinds.iter().enumerate() {
+            ensure!(self.adapter_runtime.as_deref() == Some("flash-corpus")
+                && matches!(kind.as_str(), "dora" | "lokr")
+                && !self.adapter_kinds[..index].contains(kind), "Invalid additional adapter kind: {kind}");
         }
         ensure!(
             self.runtimes
@@ -495,6 +502,17 @@ pub(super) fn flash_hub_root(state: &AppState) -> anyhow::Result<PathBuf> {
     Ok(roots.pop_first().unwrap())
 }
 
+pub(crate) fn flash_hub_header(
+    tensors: &BTreeMap<String, Value>,
+    payload: u64,
+) -> anyhow::Result<(&'static str, bool)> {
+    adapter::classify(tensors, payload)?.for_hub(&candidates(hotstep_cover::ENGINE))
+}
+
+pub(crate) fn flash_hub_file(path: &FsPath) -> anyhow::Result<(&'static str, bool)> {
+    adapter::inspect(path)?.for_hub(&candidates(hotstep_cover::ENGINE))
+}
+
 pub(crate) fn flash_adapter_is_dit(file: &FsPath) -> anyhow::Result<bool> {
     adapter::check(file)
 }
@@ -534,7 +552,7 @@ struct Plan {
 }
 
 impl Plan {
-    fn adapter_slots(&self, allow_dit: bool) -> BTreeMap<String, &'static str> {
+    fn adapter_slots(&self, allow_dit: bool, kinds: &[String]) -> BTreeMap<String, &'static str> {
         let dir = self.model_dir.join("adapters");
         if dir.is_symlink() {
             return BTreeMap::new();
@@ -548,8 +566,8 @@ impl Plan {
                 let name = f.file_name();
                 let id = name.to_str()?.strip_suffix(".safetensors")?;
                 if !identifier(id) { return None; }
-                let dit = adapter::check(&f.path()).ok()?;
-                (!dit || allow_dit).then(|| (id.to_owned(), if dit { "dit" } else { "lm" }))
+                let slot = adapter::compatible(&f.path(), allow_dit, kinds).ok()?;
+                Some((id.to_owned(), slot))
             })
             .collect()
     }
@@ -825,6 +843,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         let shared = state.engine_runtime.missing(plan.shared_cuda);
         let shared_bytes = shared.iter().map(|asset| asset.bytes).sum::<u64>();
         let allow_dit = p.recipe.dit_adapter_format.is_some();
+        let adapter_kinds = p.recipe.adapter_kinds.clone();
         let adapters = p.recipe.adapters && (p.recipe.adapter_runtime.is_none()
             || jobs::corpus_available(state, &plan));
         let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed)) = tokio::task::spawn_blocking(move || {
@@ -843,7 +862,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
                     bytes += asset.bytes;
                 }
             }
-            let names = if adapters { plan.adapter_slots(allow_dit) } else { BTreeMap::new() };
+            let names = if adapters { plan.adapter_slots(allow_dit, &adapter_kinds) } else { BTreeMap::new() };
             (plan, missing, bytes, names, runtime_installed, weights_installed)
         })
         .await

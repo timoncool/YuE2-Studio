@@ -171,13 +171,15 @@ impl Profile {
             .unwrap_or("")
             .to_string();
         ensure!(
-            adapter.is_empty() || (recipe.adapters && plan.adapter_slots(recipe.dit_adapter_format.is_some()).contains_key(&adapter)),
+            adapter.is_empty() || (recipe.adapters && plan
+                .adapter_slots(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds)
+                .contains_key(&adapter)),
             "Select a local adapter compatible with this profile"
         );
         let offline_adapter = !adapter.is_empty() && recipe.adapter_runtime.is_some();
         if offline_adapter {
             ensure!(request.parameters.get("stream").is_none_or(|value| value == false),
-                "Flash LoRA produces a complete song; turn off streaming.");
+                "Flash adapters produce a complete song; turn off streaming.");
         }
         let stream = if let Some(field) = recipe.fields.iter().find(|field| field.key == "stream")
             .filter(|field| recipe.field_enabled(field, &request.parameters))
@@ -423,7 +425,7 @@ pub(crate) async fn submit(
     let corpus = profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some();
     if corpus && !corpus_available(&state, &plan) {
         return reject(&request, StatusCode::CONFLICT,
-            "Flash LoRA needs the HOT-Step Flash training tools and a compatible CUDA device.".into());
+            "Flash adapters need the HOT-Step Flash training tools and a compatible CUDA device.".into());
     }
     let derived = match (source, request.cover_of.as_ref()) {
         (Some(song), _) => Some(derivation(
@@ -608,17 +610,22 @@ async fn render(
         .await?;
     }
     let run = async {
-        if profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some() {
-            let name = payload.body["adapter"].as_str().context("Invalid adapter")?;
+        if let Some(selected) = payload.body.get("adapter") {
+            let name = selected.as_str().context("Invalid adapter")?;
             ensure!(identifier(name), "Invalid adapter name");
             let file = plan.model_dir.join("adapters").join(format!("{name}.safetensors"));
-            ensure!(!file.is_symlink() && !plan.model_dir.join("adapters").is_symlink()
-                && adapter::compatible(&file, profile.recipe.dit_adapter_format.is_some()), "Flash adapter changed or disappeared");
-            let (audio, details) = state.training.render_flash_adapter(
-                &plan.paths, &file, payload.body, state.engine_runtime.library_dir()
-            ).await?;
-            Ok((audio, details, None))
-        } else if profile.engine == ACEMUSIC {
+            ensure!(file.is_file() && !file.is_symlink() && !plan.model_dir.join("adapters").is_symlink(),
+                "Flash adapter changed or disappeared");
+            adapter::compatible(&file, profile.recipe.dit_adapter_format.is_some(), &profile.recipe.adapter_kinds)
+                .context("Flash adapter changed or disappeared")?;
+            if profile.recipe.adapter_runtime.is_some() {
+                let (audio, details) = state.training.render_flash_adapter(
+                    &plan.paths, &file, payload.body, state.engine_runtime.library_dir()
+                ).await?;
+                return Ok((audio, details, None));
+            }
+        }
+        if profile.engine == ACEMUSIC {
             acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body, preview.as_ref(), stop).await
         } else {
             hotstep(&exe, &plan.model_dir, &profile.recipe,
