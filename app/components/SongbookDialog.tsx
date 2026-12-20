@@ -65,7 +65,7 @@ export function SongbookDialog({ abc, title, lyrics, onClose }: {
   const [capo, setCapo] = useState(0);
   const [instrument, setInstrument] = useState<ChordInstrument>('guitar');
   const [numbered, setNumbered] = useState(language === 'zh');
-  const [lyricLanguage, setLyricLanguage] = useState(language);
+  const [lyricLanguage, setLyricLanguage] = useState<Language | 'sl'>(language);
   useEffect(() => {
     const frame = dialog.current;
     frame?.showModal();
@@ -118,9 +118,15 @@ export function SongbookDialog({ abc, title, lyrics, onClose }: {
           <div className="grid gap-1"><span className="font-semibold text-zinc-600 dark:text-zinc-300">{text.instrument}</span>
             <CatalogSegments<ChordInstrument> label={text.instrument} value={instrument} onChange={setInstrument}
               options={[{ value: 'guitar', label: text.guitar }, { value: 'ukulele', label: text.ukulele }]} /></div>
-          {lyrics?.trim() && <div className="grid gap-1"><span className="font-semibold text-zinc-600 dark:text-zinc-300">{text.lyricLanguage}</span>
-            <CatalogSegments<Language> label={text.lyricLanguage} value={lyricLanguage} onChange={setLyricLanguage}
-              options={[{ value: 'en', label: 'EN' }, { value: 'pt', label: 'PT' }, { value: 'ru', label: 'RU' }, { value: 'zh', label: 'ZH' }, { value: 'ja', label: 'JA' }, { value: 'ko', label: 'KO' }]} /></div>}
+          {lyrics?.trim() && <div className="grid min-w-0 max-w-full gap-1 [&>[role=radiogroup]]:flex-wrap">
+            <span className="font-semibold text-zinc-600 dark:text-zinc-300">{text.lyricLanguage}</span>
+            <CatalogSegments<Language | 'sl'> label={text.lyricLanguage} value={lyricLanguage} onChange={setLyricLanguage}
+              options={[
+                { value: 'en', label: 'EN' }, { value: 'pt', label: 'PT' }, { value: 'ru', label: 'RU' },
+                { value: 'zh', label: 'ZH' }, { value: 'ja', label: 'JA' }, { value: 'ko', label: 'KO' },
+                { value: 'de', label: 'DE' }, { value: 'hu', label: 'HU' }, { value: 'sl', label: 'SL' },
+              ]} />
+          </div>}
           <div className="flex min-h-9 cursor-pointer items-center" onClick={event => {
             if (event.target instanceof Element && !event.target.closest('button')) {
               setNumbered(value => !value);

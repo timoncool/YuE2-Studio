@@ -51,6 +51,8 @@ it('places estimated plain lyrics only when every sung note has one syllable', (
 
 it('uses language-specific splitting while leaving Japanese readings of kanji unaligned', () => {
   expect(estimateLyricSyllables('beautiful', 'en')).toEqual(['beau-', 'ti-', 'ful']);
+  expect(estimateLyricSyllables('ljubezen', 'en')).toEqual(['ljubezen']);
+  expect(estimateLyricSyllables('ljubezen', 'sl')).toEqual(['lju-', 'be-', 'zen']);
   expect(estimateLyricSyllables('природа', 'ru')).toEqual(['при-', 'ро-', 'да']);
   expect(estimateLyricSyllables('caminho', 'pt')).toEqual(['ca-', 'mi-', 'nho']);
   expect(estimateLyricSyllables('학교', 'ko')).toEqual(['학', '교']);

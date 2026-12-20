@@ -8,7 +8,7 @@ const en = {
   unaligned: 'Lyrics without score alignment', noShape: 'No supported chord shape for',
 };
 
-export const songbookStrings: Record<Language, typeof en> = {
+export const songbookStrings: Record<Language | 'sl', typeof en> = {
   en,
   ru: {
     title: 'Песенник', transpose: 'Транспозиция (полутоны)', capo: 'Лад каподастра', instrument: 'Аппликатуры',
@@ -58,5 +58,12 @@ export const songbookStrings: Record<Language, typeof en> = {
     close: 'Liederbuch schließen', key: 'Tonart', unavailable: 'Diese Partitur konnte nicht geöffnet werden.',
     lyricLanguage: 'Sprache des Songtexts', approximate: 'Geschätzte Zuordnung von Text zu Noten',
     unaligned: 'Songtext ohne Zuordnung zu den Noten', noShape: 'Kein unterstütztes Griffbild für',
+  },
+  sl: {
+    title: 'Pesmarica', transpose: 'Transponiraj (poltoni)', capo: 'Prečka kapodastra', instrument: 'Prijemi',
+    guitar: 'Kitara', ukulele: 'Ukulele', numbered: 'Številčni zapis (Jianpu)', print: 'Natisni A4',
+    close: 'Zapri pesmarico', key: 'Tonaliteta', unavailable: 'Tega notnega zapisa ni bilo mogoče odpreti.',
+    lyricLanguage: 'Jezik besedila', approximate: 'Ocenjena uskladitev besedila z notami',
+    unaligned: 'Besedilo brez uskladitve z notami', noShape: 'Ni podprtega prijema za',
   },
 };
