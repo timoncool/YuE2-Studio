@@ -1325,6 +1325,83 @@ describe('where each part runs', () => {
   });
 });
 
+it.each([0.9, 1, 1.2])('reveals only the clipped part of the current settings button across layout changes and reopening at zoom %s', async zoom => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const render = (isOpen: boolean, target = 'about') => act(async () => root.render(
+    <QueryClientProvider client={client}>
+      <SettingsModal isOpen={isOpen} target={target} onNavigate={vi.fn()} onClose={vi.fn()} theme="light" onToggleTheme={vi.fn()} />
+    </QueryClientProvider>
+  ));
+  let height = 300;
+  let width = 0;
+  const sidebar = 'nav [role="group"]';
+  const chips = '.overflow-x-auto';
+  const pageScroll = vi.spyOn(window, 'scrollTo');
+  const scrollIntoView = vi.fn();
+  const originalScroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrollIntoView;
+  const originalZoom = document.documentElement.style.zoom;
+  const screenRect = (x: number, y: number, w: number, h: number) =>
+    new DOMRect(x * zoom, y * zoom, w * zoom, h * zoom);
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches(sidebar)) return screenRect(20, 80, height ? 200 : 0, height);
+    if (this.matches(chips)) return screenRect(20, 80, width, width ? 30 : 0);
+    const parent = this.parentElement;
+    const last = this.matches(':last-child');
+    if (parent?.matches(sidebar)) return screenRect(20, 80 + (last ? 500 : 0) - parent.scrollTop, 200, 50);
+    if (parent?.matches(chips)) return screenRect(20 + (last ? 800 : 0) - parent.scrollLeft, 80, 100, 30);
+    return new DOMRect();
+  });
+  try {
+    document.documentElement.style.zoom = String(zoom);
+    await render(true);
+    const list = host.querySelector<HTMLElement>(sidebar)!;
+    const row = host.querySelector<HTMLElement>(chips)!;
+    const close = host.querySelector<HTMLButtonElement>('button[aria-label="close"]')!;
+    close.focus();
+    expect(list.scrollTop).toBe(250);
+    expect(row.scrollLeft).toBe(0);
+    expect(row.querySelector('[aria-current="page"]')?.textContent).toBe('about');
+
+    height = 0;
+    width = 350;
+    window.dispatchEvent(new Event('resize'));
+    expect(row.scrollLeft).toBe(550);
+    expect(list.scrollTop).toBe(250);
+    row.scrollLeft = 580;
+    window.dispatchEvent(new Event('resize'));
+    expect(row.scrollLeft).toBe(580);
+    row.scrollLeft = 100;
+    await render(true);
+    expect(row.scrollLeft).toBe(100);
+    await render(true, 'account');
+    expect(row.scrollLeft).toBe(0);
+    expect(list.scrollTop).toBe(250);
+
+    width = 0;
+    height = 220;
+    window.dispatchEvent(new Event('resize'));
+    expect(list.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(close);
+    await render(false);
+    await render(true);
+    expect(host.querySelector<HTMLElement>(sidebar)!.scrollTop).toBe(330);
+    expect(pageScroll).not.toHaveBeenCalled();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  } finally {
+    document.documentElement.style.zoom = originalZoom;
+    bounds.mockRestore();
+    pageScroll.mockRestore();
+    if (originalScroll) Element.prototype.scrollIntoView = originalScroll;
+    else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    client.clear();
+  }
+});
+
 it('opens the settings after they were closed and closes them on Escape', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
   const host = document.createElement('div');

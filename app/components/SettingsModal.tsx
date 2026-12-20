@@ -36,7 +36,7 @@ import { useSetupStatus, useStudioHealth } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
 import { djStrings } from '../i18n/dj';
 import { ruFixSettings } from '../i18n/ruFixSettings';
-import { setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../services/uiScale';
+import { pageZoom, setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../services/uiScale';
 
 /**
  * Settings.
@@ -91,6 +91,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
   const [requested, focus] = target.split(':');
   // engines live in the models section now; their old addresses still lead there
   const section = requested === 'engines' ? 'models' : requested;
+  const sidebarList = useRef<HTMLDivElement>(null);
+  const chipRow = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const sidebar = sidebarList.current;
+    const chips = chipRow.current;
+    if (!isOpen || !sidebar || !chips) return;
+
+    const revealCurrent = () => {
+      for (const container of [sidebar, chips]) {
+        const vertical = container === sidebar;
+        const bounds = container.getBoundingClientRect();
+        const size = vertical ? bounds.height : bounds.width;
+        if (!size) continue;
+        const button = container.querySelector('button[aria-current="page"]');
+        if (!button) continue;
+        const item = button.getBoundingClientRect();
+        const start = vertical ? item.top - bounds.top : item.left - bounds.left;
+        const endOverflow = start + (vertical ? item.height : item.width) - size;
+        // Leave a fully visible button or one spanning the whole viewport in place.
+        if (start * endOverflow <= 0) continue;
+        const delta = (Math.abs(start) < Math.abs(endOverflow) ? start : endOverflow) / pageZoom();
+        if (vertical) container.scrollTop += delta;
+        else container.scrollLeft += delta;
+      }
+    };
+    revealCurrent();
+    window.addEventListener('resize', revealCurrent);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(revealCurrent) : null;
+    observer?.observe(sidebar);
+    observer?.observe(chips);
+    return () => {
+      window.removeEventListener('resize', revealCurrent);
+      observer?.disconnect();
+    };
+  }, [isOpen, section, language]);
   const sectionText = engineCardText[language].sections;
   const [modelsVisited, setModelsVisited] = useState(false);
   const modelSelection = useRef<SetupSelection>(null);
@@ -177,11 +212,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
       >
         <nav className="hidden min-h-0 w-60 shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-zinc-50 p-3 dark:border-white/5 dark:bg-black/20 sm:flex">
           <h2 id="settings-nav-title" className="shrink-0 px-2 pb-3 pt-2 text-lg font-bold text-zinc-900 dark:text-white">{t('settings')}</h2>
-          <div role="group" aria-labelledby="settings-nav-title" tabIndex={0} className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+          <div ref={sidebarList} role="group" aria-labelledby="settings-nav-title" tabIndex={0} className="min-h-0 flex-1 space-y-1 overflow-y-auto">
             {sections.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
+                aria-current={section === entry.id ? 'page' : undefined}
                 onClick={() => onNavigate(entry.id)}
                 className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                   section === entry.id
@@ -205,17 +241,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
               <h3 id="settings-page-title" className="truncate text-lg font-bold text-zinc-900 dark:text-white">{active.label}</h3>
               <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{active.hint}</p>
             </div>
-            <button onClick={close} disabled={savingModels} className="rounded-full p-2 transition-colors hover:bg-zinc-100 dark:hover:bg-white/5">
+            <button aria-label={t('close')} onClick={close} disabled={savingModels} className="rounded-full p-2 transition-colors hover:bg-zinc-100 dark:hover:bg-white/5">
               <X size={20} className="text-zinc-500" />
             </button>
           </div>
 
           {/* On a narrow window the sections become a row of chips. */}
-          <div className="flex gap-1 overflow-x-auto border-b border-zinc-200 px-3 py-2 dark:border-white/5 sm:hidden">
+          <div ref={chipRow} className="flex gap-1 overflow-x-auto border-b border-zinc-200 px-3 py-2 dark:border-white/5 sm:hidden">
             {sections.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
+                aria-current={section === entry.id ? 'page' : undefined}
                 onClick={() => onNavigate(entry.id)}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${section === entry.id ? 'bg-zinc-900 text-white dark:bg-white dark:text-black' : 'bg-zinc-100 text-zinc-600 dark:bg-white/5 dark:text-zinc-300'}`}
               >
