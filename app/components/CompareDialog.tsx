@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../context/I18nContext';
-import { selectNativePlaylistPreferredTake } from '../services/nativeLibrary';
+import { selectNativePlaylistPreferredTake, setNativeSongNote } from '../services/nativeLibrary';
 import { orderSongs } from '../services/songOrder';
-import { updateLibraryPlaylists } from '../services/studioQueries';
+import { updateLibraryPlaylists, updateLibrarySongs } from '../services/studioQueries';
 import type { Playlist, Song } from '../types';
 import { AudioCompare } from './kit/AudioCompare';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import Combobox, { type ComboOption } from './kit/Combobox';
 import { Dialog } from './kit/Dialog';
-import { ErrorNote } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { SongHeart } from './SongHeart';
 
@@ -32,6 +32,7 @@ interface CompareDialogProps {
 
 type Side = 'A' | 'B';
 type Save = { kind: 'keep' | 'trash'; run: () => Promise<void> };
+type NoteDraft = { text: string; expanded: boolean; saving?: boolean; failure?: Failure };
 
 export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onRate, onTrash, onOpenLibrary, onClose }: CompareDialogProps) {
   const { t, language } = useI18n();
@@ -47,6 +48,8 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
   const [saveError, setSaveError] = useState<{ action: Save; detail: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
+  const [noteDrafts, setNoteDrafts] = useState(new Map<string, NoteDraft>());
+  const pendingNotes = useRef(new Set<string>());
   const fields = useRef<Partial<Record<Side, HTMLDivElement | null>>>({});
 
   const focus = (side: Side) => fields.current[side]?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus();
@@ -112,6 +115,30 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
     } finally {
       pending.current = false;
       setSaving(false);
+    }
+  };
+
+  const changeDraft = (id: string, draft: NoteDraft | null) => {
+    setNoteDrafts(previous => {
+      const next = new Map(previous);
+      if (draft) next.set(id, draft);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const saveNote = async (id: string, text: string) => {
+    if (pendingNotes.current.has(id)) return;
+    pendingNotes.current.add(id);
+    changeDraft(id, { text, expanded: true, saving: true });
+    try {
+      const saved = await setNativeSongNote(id, text);
+      updateLibrarySongs(current => current.map(song => song.id === id ? { ...song, note: saved.note } : song));
+      changeDraft(id, null);
+    } catch (error) {
+      changeDraft(id, { text, expanded: true, failure: failureOf('songNote', error) });
+    } finally {
+      pendingNotes.current.delete(id);
     }
   };
 
@@ -209,8 +236,36 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
               const [active, other, activeSide, otherSide] = side === 'before'
                 ? [liveA, liveB, 'A', 'B'] as const
                 : [liveB, liveA, 'B', 'A'] as const;
+              const draft = noteDrafts.get(active.id);
+              const noteLabel = `${activeSide} · ${t('songNote')}`;
               return (
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <div key={active.id} className="min-w-0 basis-full space-y-2">
+                    <SecondaryButton aria-expanded={Boolean(draft?.expanded)} disabled={draft?.saving}
+                      onClick={() => changeDraft(active.id, draft
+                        ? { ...draft, expanded: !draft.expanded }
+                        : { text: active.note ?? '', expanded: true })}>
+                      {noteLabel}
+                    </SecondaryButton>
+                    {draft?.expanded && <>
+                      <label className="block text-xs">
+                        <span className="sr-only">{noteLabel}: </span>
+                        <span className="block [overflow-wrap:anywhere]">{active.title}</span>
+                        <textarea rows={2} className={`${FIELD_CONTROL} mt-1 w-full resize-y`}
+                          placeholder={t('songNotePlaceholder')} value={draft.text} disabled={draft.saving}
+                          onChange={event => changeDraft(active.id, { text: event.target.value, expanded: true })} />
+                      </label>
+                      {draft.failure && <FailureNote compact failure={draft.failure} />}
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <SecondaryButton disabled={draft.saving} onClick={() => changeDraft(active.id, null)}>
+                          {t('cancel')}
+                        </SecondaryButton>
+                        <PrimaryButton disabled={draft.saving} onClick={() => void saveNote(active.id, draft.text)}>
+                          {t('save')}
+                        </PrimaryButton>
+                      </div>
+                    </>}
+                  </div>
                   <SecondaryButton disabled={saving} onClick={() => { onOpenLibrary(active); onClose(); }}>
                     {t('compareOpenLibrary')}
                   </SecondaryButton>

@@ -24,9 +24,17 @@ vi.mock('./kit/AudioCompare', () => ({
   },
 }));
 const prefer = vi.fn(async (_list: string, song: string) => song);
-vi.mock('../services/nativeLibrary', () => ({ selectNativePlaylistPreferredTake: (list: string, song: string) => prefer(list, song) }));
+const writeNote = vi.fn<(id: string, note: string) => Promise<Song>>();
+vi.mock('../services/nativeLibrary', () => ({
+  selectNativePlaylistPreferredTake: (list: string, song: string) => prefer(list, song),
+  setNativeSongNote: (id: string, note: string) => writeNote(id, note),
+}));
 const patchLists = vi.fn();
-vi.mock('../services/studioQueries', () => ({ updateLibraryPlaylists: (update: unknown) => patchLists(update) }));
+const patchSongs = vi.fn<(update: (songs: Song[]) => Song[]) => void>();
+vi.mock('../services/studioQueries', () => ({
+  updateLibraryPlaylists: (update: unknown) => patchLists(update),
+  updateLibrarySongs: (update: (songs: Song[]) => Song[]) => patchSongs(update),
+}));
 
 const { CompareDialog } = await import('./CompareDialog');
 
@@ -39,6 +47,8 @@ beforeEach(() => {
   heard = 'before';
   prefer.mockClear();
   patchLists.mockClear();
+  writeNote.mockReset();
+  patchSongs.mockClear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -93,6 +103,88 @@ const listedTakes = () => {
   act(() => field.focus());
   return [...document.querySelectorAll('[role="option"]')].map(option => option.textContent!);
 };
+
+const listen = (side: 'before' | 'after') => act(() => {
+  heard = side;
+  compare!.onSideChange(side);
+});
+const editor = () => document.querySelector('textarea')!;
+const typeNote = (text: string) => act(() => {
+  const field = editor();
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+it('keeps drafts with the song across sides and B replacements without saving or rating typed digits', () => {
+  const handlers = mount({ songs: songs.map(song => ({ ...song, note: `note ${song.id}` })) });
+  press('A · songNote');
+  expect(editor().value).toBe('note a');
+  expect(editor().placeholder).toBe('songNotePlaceholder');
+  expect(editor().labels![0].textContent).toContain('Song a');
+  typeNote('draft A');
+  listen('after');
+  press('B · songNote');
+  expect(editor().value).toBe('note c');
+  typeNote('draft C');
+  for (const digit of '012345') expect(key(digit, editor()).defaultPrevented).toBe(false);
+  expect(handlers.onRate).not.toHaveBeenCalled();
+  key('4');
+  expect(compare?.processed).toBe('/b.flac');
+  press('B · songNote');
+  expect(editor().value).toBe('note b');
+  listedTakes();
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === 'Song c')!.click());
+  expect(editor().value).toBe('draft C');
+  listen('before');
+  expect(editor().value).toBe('draft A');
+  press('cancel');
+  press('A · songNote');
+  expect(editor().value).toBe('note a');
+  expect(writeNote).not.toHaveBeenCalled();
+});
+
+it('submits once and patches only the original note when a delayed save finishes on another side', async () => {
+  let finish!: (song: Song) => void;
+  writeNote.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  mount();
+  press('A · songNote');
+  typeNote('  chorus  ');
+  act(() => { press('save'); press('save'); });
+  expect(writeNote).toHaveBeenCalledExactlyOnceWith('a', '  chorus  ');
+  expect(editor().disabled).toBe(true);
+  listen('after');
+  press('B · songNote');
+  typeNote('other draft');
+  await act(async () => finish(take('a', 5, { note: 'chorus', title: 'old title' })));
+  expect(editor().value).toBe('other draft');
+  const updated = patchSongs.mock.calls[0][0](songs);
+  expect(updated[0]).toEqual({ ...songs[0], note: 'chorus' });
+  expect(updated[3]).toBe(songs[3]);
+});
+
+it('keeps a late failure on B and retries clearing its note with empty text', async () => {
+  let fail!: (reason: Error) => void;
+  writeNote.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; })).mockResolvedValueOnce(songs[3]);
+  const current = songs.map(song => ({ ...song, note: 'old' }));
+  mount({ songs: current });
+  listen('after');
+  press('B · songNote');
+  typeNote('');
+  press('save');
+  listen('before');
+  press('A · songNote');
+  await act(async () => fail(new Error('disk full')));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(editor().value).toBe('old');
+  expect(patchSongs).not.toHaveBeenCalled();
+  listen('after');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not save the note');
+  expect(editor().value).toBe('');
+  await act(async () => { press('save'); });
+  expect(writeNote.mock.calls).toEqual([['c', ''], ['c', '']]);
+  expect(patchSongs.mock.calls[0][0](current)[3].note).toBeUndefined();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
 
 it('is a dialog titled by the comparison, with A on the song it came from and the first variant of its job on B', () => {
   mount();
