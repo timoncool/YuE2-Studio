@@ -9,13 +9,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 case "$target" in
   ace-server)
     engine=hotstep
-    repo=scragnog/HOT-Step-CPP
-    commit=aefd85d1076823a7954127d37cf547401164bc5c
+    repo=timoncool/HOT-Step-CPP
+    commit=b31997c16c465af2a1209a70c418b386e22ecf0a
     ggml=dde444ea49fc4345722f44aaec85252f88b00e68 ;;
   am-server)
     engine=acemusic
-    repo=ServeurpersoCom/acemusic.cpp
-    commit=ab43306b20b3304f848fa60936d5a9abc70483e6
+    repo=timoncool/acemusic.cpp
+    commit=bec15d1a593320d754fc6e9d919b3f5202c1d254
     ggml=9b044a1dabb929ba14444fab3fdff5ddebe067ee ;;
   *) exit 2 ;;
 esac

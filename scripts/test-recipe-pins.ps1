@@ -34,12 +34,21 @@ $pins = $assignment.Right.Find({ param($node) $node -is [HashtableAst] }, $false
 if ($pins.Count -ne 2) { throw 'Expected exactly two server recipes.' }
 
 $recipes = @(
-    @{ target = 'ace-server'; source = $HotSource; repo = 'scragnog/HOT-Step-CPP' }
-    @{ target = 'am-server'; source = $AmSource; repo = 'ServeurpersoCom/acemusic.cpp' }
+    @{
+        target = 'ace-server'; source = $HotSource; repo = 'timoncool/HOT-Step-CPP'
+        commit = 'b31997c16c465af2a1209a70c418b386e22ecf0a'
+    }
+    @{
+        target = 'am-server'; source = $AmSource; repo = 'timoncool/acemusic.cpp'
+        commit = 'bec15d1a593320d754fc6e9d919b3f5202c1d254'
+    }
 )
 foreach ($recipe in $recipes) {
     $target = $recipe.target
     $commit = Get-Revision $recipe.source 'HEAD'
+    if ($commit -cne $recipe.commit) {
+        throw "$target checkout is $commit, expected $($recipe.commit)"
+    }
     $link = Get-Revision $recipe.source 'HEAD:./ggml'
     $ggml = Get-Revision (Join-Path $recipe.source 'ggml') 'HEAD'
     if ($link -cne $ggml) { throw "$target gitlink $link differs from ggml HEAD $ggml" }

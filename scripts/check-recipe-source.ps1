@@ -8,11 +8,11 @@ $ErrorActionPreference = 'Stop'
 $Source = (Resolve-Path -LiteralPath $Source).Path
 $pins = @{
     'ace-server' = @{
-        commit = 'aefd85d1076823a7954127d37cf547401164bc5c'
+        commit = 'b31997c16c465af2a1209a70c418b386e22ecf0a'
         ggml = 'dde444ea49fc4345722f44aaec85252f88b00e68'
     }
     'am-server' = @{
-        commit = 'ab43306b20b3304f848fa60936d5a9abc70483e6'
+        commit = 'bec15d1a593320d754fc6e9d919b3f5202c1d254'
         ggml = '9b044a1dabb929ba14444fab3fdff5ddebe067ee'
     }
 }
