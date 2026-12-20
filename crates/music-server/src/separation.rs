@@ -1,4 +1,4 @@
-//! Splitting a finished track into stems: HT-Demucs 6s or DeFormer on audio.cpp's server
+//! Splitting a finished track into stems: HT-Demucs 6s, BS-RoFormer-SW or DeFormer on audio.cpp's server
 //! (44.1 kHz stereo, the server cuts and joins the segments
 //! itself), or Mel-Band RoFormer through Dub Studio's separator for the vocals
 //! and the rest.
@@ -367,30 +367,39 @@ fn deformer_task(
 }
 
 fn deformer_stems(outputs: Vec<acpp_server::TaskAudio>, expected_samples: usize) -> Result<Vec<Stem>> {
+    named_stems("DeFormer", DEFORMER_STEMS, outputs, expected_samples)
+}
+
+fn named_stems<const N: usize>(
+    engine: &str,
+    names: [&'static str; N],
+    outputs: Vec<acpp_server::TaskAudio>,
+    expected_samples: usize,
+) -> Result<Vec<Stem>> {
     if expected_samples == 0 || expected_samples % CHANNELS != 0 {
-        bail!("DeFormer requires complete stereo frames");
+        bail!("{engine} requires complete stereo frames");
     }
-    let mut ordered: [Option<Stem>; DEFORMER_STEMS.len()] = std::array::from_fn(|_| None);
+    let mut ordered: [Option<Stem>; N] = std::array::from_fn(|_| None);
     for output in outputs {
-        let id = output.id.as_deref().context("DeFormer returned an unnamed stem")?;
-        let index = DEFORMER_STEMS.iter().position(|&name| name == id)
-            .with_context(|| format!("DeFormer returned unknown stem {id}"))?;
+        let id = output.id.as_deref().with_context(|| format!("{engine} returned an unnamed stem"))?;
+        let index = names.iter().position(|&name| name == id)
+            .with_context(|| format!("{engine} returned unknown stem {id}"))?;
         if ordered[index].is_some() {
-            bail!("DeFormer returned duplicate stem {id}");
+            bail!("{engine} returned duplicate stem {id}");
         }
         if output.sample_rate != SAMPLE_RATE || usize::from(output.channels) != CHANNELS {
-            bail!("DeFormer returned {id} at {} Hz in {} channels, not {SAMPLE_RATE} Hz stereo", output.sample_rate, output.channels);
+            bail!("{engine} returned {id} at {} Hz in {} channels, not {SAMPLE_RATE} Hz stereo", output.sample_rate, output.channels);
         }
         if output.samples.len() != expected_samples {
-            bail!("DeFormer returned {} samples for {id}, expected {expected_samples}", output.samples.len());
+            bail!("{engine} returned {} samples for {id}, expected {expected_samples}", output.samples.len());
         }
         if !output.samples.iter().all(|sample| sample.is_finite()) {
-            bail!("DeFormer returned non-finite samples for {id}");
+            bail!("{engine} returned non-finite samples for {id}");
         }
-        ordered[index] = Some(Stem { name: DEFORMER_STEMS[index], samples: output.samples });
+        ordered[index] = Some(Stem { name: names[index], samples: output.samples });
     }
-    ordered.into_iter().zip(DEFORMER_STEMS)
-        .map(|(stem, name)| stem.with_context(|| format!("DeFormer returned no {name}")))
+    ordered.into_iter().zip(names)
+        .map(|(stem, name)| stem.with_context(|| format!("{engine} returned no {name}")))
         .collect()
 }
 
@@ -418,6 +427,91 @@ pub(super) fn separate_deformer(
     let outputs = acpp_server::task_audio(&result)
         .map_err(|error| anyhow::anyhow!("DeFormer: {}", crate::acpp::describe(&error)))?;
     let stems = deformer_stems(outputs, audio.len())?;
+    if stop() {
+        bail!("stopped");
+    }
+    Ok(Separated { stems, used_gpu: crate::acpp::on_card(build) })
+}
+
+pub(super) const SW_STEMS: [&str; 6] = ["bass", "drums", "other", "vocals", "guitar", "piano"];
+
+fn sw_task(
+    model: &Path, mix: &Path, num_overlap: u32,
+) -> Result<(acpp_server::ModelEntry, serde_json::Value)> {
+    if !matches!(num_overlap, 1 | 2 | 4 | 8) {
+        bail!("BS-RoFormer-SW num_overlap must be 1, 2, 4 or 8");
+    }
+    let mut session_options = serde_json::Map::new();
+    session_options.insert("num_overlap".into(), num_overlap.to_string().into());
+    let entry = acpp_server::ModelEntry {
+        id: "bs_roformer_sw".into(),
+        family: "bs_roformer".into(),
+        path: model.to_owned(),
+        task: "sep".into(),
+        mode: acpp_server::Mode::Offline,
+        load_options: serde_json::Map::new(),
+        session_options,
+        default_request_options: serde_json::Map::new(),
+        busy_timeout_ms: None,
+        output_rate: None,
+    };
+    Ok((entry, serde_json::json!({ "audio": mix })))
+}
+
+fn run_if_sw_session_matches(
+    models: &[acpp_server::ModelEntry],
+    requested: &acpp_server::ModelEntry,
+    run: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<Option<serde_json::Value>> {
+    if !models.iter().any(|model| model.id == requested.id
+        && model.path == requested.path && model.session_options == requested.session_options)
+    {
+        return Ok(None);
+    }
+    run().map(Some)
+}
+
+/// Separate interleaved 44.1 kHz stereo into the six BS-RoFormer-SW stems.
+pub(super) fn separate_bs_roformer_sw(
+    acpp: &crate::acpp::Acpp,
+    model: &Path,
+    audio: &[f32],
+    num_overlap: u32,
+    build: acpp_server::asset::Build,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Separated> {
+    if stop() {
+        bail!("stopped");
+    }
+    if audio.is_empty() || audio.len() % CHANNELS != 0 || !audio.iter().all(|sample| sample.is_finite()) {
+        bail!("BS-RoFormer-SW requires nonempty, finite interleaved stereo audio");
+    }
+    let work = tempfile::tempdir()?;
+    let mix = work.path().join("mix.wav");
+    let (entry, request) = sw_task(model, &mix, num_overlap)?;
+    write_wav_stereo(&mix, audio)?;
+    let result = loop {
+        if stop() {
+            bail!("stopped");
+        }
+        // A busy server is claimed by id and path only. Keep the matching session
+        // claimed through run, but release a different profile before waiting.
+        let reply = acpp.with_server(build, entry.clone(), stop, |server| {
+            run_if_sw_session_matches(&server.config().models, &entry, || {
+                if stop() {
+                    bail!("stopped");
+                }
+                crate::acpp::run(acpp, build, entry.clone(), request.clone(), stop)
+            })
+        })?;
+        if let Some(reply) = reply {
+            break reply;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let outputs = acpp_server::task_audio(&result)
+        .map_err(|error| anyhow::anyhow!("BS-RoFormer-SW: {}", crate::acpp::describe(&error)))?;
+    let stems = named_stems("BS-RoFormer-SW", SW_STEMS, outputs, audio.len())?;
     if stop() {
         bail!("stopped");
     }
@@ -554,6 +648,114 @@ mod tests {
             let mut outputs = deformer_outputs();
             change(&mut outputs[11]);
             assert!(deformer_stems(outputs, 4).is_err());
+        };
+        reject(|stem| stem.sample_rate = 48_000);
+        reject(|stem| stem.channels = 1);
+        reject(|stem| stem.samples.truncate(2));
+        reject(|stem| stem.samples.extend([0.0, 0.0]));
+        reject(|stem| stem.samples[3] = f32::NAN);
+        reject(|stem| stem.samples[3] = f32::INFINITY);
+    }
+
+    #[test]
+    fn sw_serializes_overlap_as_a_session_string_and_only_audio_in_the_request() {
+        let model = Path::new("Мои модели/BS Roformer SW.gguf");
+        let mix = Path::new("Временные файлы/мой микс.wav");
+        for overlap in [1, 2, 4, 8] {
+            let (entry, request) = sw_task(model, mix, overlap).unwrap();
+            assert_eq!(entry.output_rate, None);
+            assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::json!({
+                "id": "bs_roformer_sw", "family": "bs_roformer", "path": model,
+                "task": "sep", "mode": "offline", "session_options": {"num_overlap": overlap.to_string()}
+            }));
+            assert_eq!(request, serde_json::json!({ "audio": mix }));
+        }
+    }
+
+    #[test]
+    fn sw_waits_for_the_requested_session_even_when_id_and_path_match() {
+        let model = Path::new("shared.gguf");
+        let mix = Path::new("mix.wav");
+        let (busy, _) = sw_task(model, mix, 2).unwrap();
+        let (requested, _) = sw_task(model, mix, 8).unwrap();
+        assert_eq!(busy.id, requested.id);
+        assert_eq!(busy.path, requested.path);
+        let waiting = run_if_sw_session_matches(&[busy], &requested, || {
+            panic!("must not submit an overlap 8 request to the overlap 2 session")
+        }).unwrap();
+        assert!(waiting.is_none());
+
+        let (ready, _) = sw_task(model, mix, 8).unwrap();
+        let reply = run_if_sw_session_matches(&[ready], &requested, || Ok(serde_json::json!("done"))).unwrap();
+        assert_eq!(reply, Some(serde_json::json!("done")));
+        let error = run_if_sw_session_matches(std::slice::from_ref(&requested), &requested, || {
+            bail!("stopped")
+        }).unwrap_err();
+        assert_eq!(error.to_string(), "stopped");
+    }
+
+    #[test]
+    fn sw_rejects_invalid_audio_overlap_and_cancellation_before_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = crate::acpp::Acpp::new(root.path());
+        let run = |audio: &[f32], overlap, stopped: bool| {
+            separate_bs_roformer_sw(&acpp, Path::new("model.gguf"), audio, overlap,
+                acpp_server::asset::Build::Cpu, &|| stopped).err().unwrap().to_string()
+        };
+        for audio in [&[][..], &[0.0], &[0.0, 0.0, 0.0], &[f32::NAN, 0.0], &[0.0, f32::INFINITY]] {
+            assert!(run(audio, 2, false).contains("interleaved stereo"));
+        }
+        for overlap in [0, 3, 5, 6, 7, 9, 16, u32::MAX] {
+            assert!(run(&[0.0, 0.0], overlap, false).contains("num_overlap"));
+        }
+        assert_eq!(run(&[0.0, 0.0], 2, true), "stopped");
+    }
+
+    fn sw_outputs() -> Vec<acpp_server::TaskAudio> {
+        SW_STEMS.into_iter().enumerate().map(|(index, name)| acpp_server::TaskAudio {
+            id: Some(name.into()),
+            samples: vec![index as f32, 0.0, 0.5, -0.5],
+            sample_rate: 44_100,
+            channels: 2,
+        }).collect()
+    }
+
+    #[test]
+    fn sw_orders_all_six_stems_without_copying_samples() {
+        let mut outputs = sw_outputs();
+        let buffers: Vec<_> = outputs.iter().map(|output| output.samples.as_ptr()).collect();
+        outputs.reverse();
+        let stems = named_stems("BS-RoFormer-SW", SW_STEMS, outputs, 4).unwrap();
+        assert_eq!(stems.iter().map(|stem| stem.name).collect::<Vec<_>>(),
+            ["bass", "drums", "other", "vocals", "guitar", "piano"]);
+        for (index, stem) in stems.iter().enumerate() {
+            assert_eq!(stem.samples, [index as f32, 0.0, 0.5, -0.5]);
+            assert_eq!(stem.samples.as_ptr(), buffers[index]);
+        }
+    }
+
+    #[test]
+    fn sw_rejects_missing_extra_or_misnamed_stems() {
+        let reject = |outputs| assert!(named_stems("BS-RoFormer-SW", SW_STEMS, outputs, 4).is_err());
+        let mut missing = sw_outputs();
+        missing.pop();
+        reject(missing);
+        let mut extra = sw_outputs();
+        extra.push(extra[0].clone());
+        reject(extra);
+        for id in [None, Some(""), Some("instrumental"), Some("strings"), Some("bass")] {
+            let mut outputs = sw_outputs();
+            outputs[5].id = id.map(String::from);
+            reject(outputs);
+        }
+    }
+
+    #[test]
+    fn sw_rejects_a_single_malformed_stem() {
+        let reject = |change: fn(&mut acpp_server::TaskAudio)| {
+            let mut outputs = sw_outputs();
+            change(&mut outputs[5]);
+            assert!(named_stems("BS-RoFormer-SW", SW_STEMS, outputs, 4).is_err());
         };
         reject(|stem| stem.sample_rate = 48_000);
         reject(|stem| stem.channels = 1);
