@@ -304,4 +304,42 @@ const de: typeof en = {
   songTitleEmpty: 'Der Titel darf nicht leer sein.',
 };
 
-export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt, hu, de };
+const sl: typeof en = {
+  failureReason_httpStatus: 'Storitev je odgovorila s stanjem {status}.',
+  card_busy_training: 'Grafično kartico zaseda treniranje. Poskusite znova, ko se treniranje konča ali je ustavljeno.',
+  failureReason_technical: 'Tehnične podrobnosti',
+  studioOfflineElapsed: '{seconds} s',
+  trashReadFailed: 'Koša ni bilo mogoče prebrati.',
+  trashRestoreFailed: 'Pesmi ni bilo mogoče obnoviti.',
+  trashDeleteFailed: 'Pesmi ni bilo mogoče dokončno izbrisati.',
+  trashEmptyFailed: 'Koša ni bilo mogoče izprazniti.',
+  toolDeviceSaveFailed: 'Izbire naprave ni bilo mogoče shraniti.',
+  foleyGenerateFailed: 'Ustvarjanja zvoka za video ni bilo mogoče začeti.',
+  coverLookProblemSummary: 'Najnovejše fotografije ni bilo mogoče naložiti. Taki posnetki zaenkrat dobijo vzorec.',
+  coverNoImageData: 'OpenRouter ni vrnil slikovnih podatkov.',
+  recordingSongMissing: 'Posnetka ni bilo mogoče dodati v knjižnico.',
+  recordingFailed: 'Mikrofon ni snemal.',
+  microphoneStatusFailed: 'Stanja mikrofona ni bilo mogoče prebrati.',
+  soundUploadFailed: 'Zvočne datoteke ni bilo mogoče uvoziti.',
+  trainingActionFailed: 'Treniranja ni bilo mogoče začeti.',
+  trainingInstallFailed: 'Paketa za treniranje ni bilo mogoče namestiti.',
+  rvcVoiceReason_offline: 'Strežnik za prenos ni bil dosegljiv.',
+  nativeRuntimeReason_invalidStart: 'Storitev ni potrdila začetka namestitve.',
+  modelDownloadStateInvalid: 'Storitev je vrnila neveljavne podatke o prenosu modela.',
+  agentCliUnknownFailure: 'Preizkus pomočnika CLI ni uspel.',
+  problemReportReason_unreachable: 'Studio ni mogel doseči središča. Odprite obrazec na GitHubu.',
+  problemPreviewFailed: 'Predogleda poročila ni bilo mogoče prikazati.',
+  engineRejectedRequest: 'Pogon je zavrnil to zahtevo ({status}).',
+  queueChangeFailed: 'Čakalne vrste za ustvarjanje ni bilo mogoče posodobiti.',
+  generationStageDetail_steps: '{done}/{total}',
+  generationLostDevice: 'Pri tej pesmi je grafična kartica odpovedala in pogon se je ponovno zagnal. Pesem je izgubljena. Dnevnik je pod Nastavitve → Lokalni pogon.',
+  generationEngineUnreachable: 'Pogon se za to pesem ne odziva več.',
+  generationImportFailed: 'Pogon je pesem dokončal, studio pa je ni mogel dodati v knjižnico.',
+  generationSeparatorUnavailable: 'Ločevanje na steze na tem računalniku ne teče.',
+  generationEngineRefused: 'Pogon te pesmi ni sprejel.',
+  generationNotAudio: 'Pogon je pesem ustavil, namesto da bi shranil tišino. Poskusite jo ustvariti znova.',
+  generationUnsingable: 'Notnega zapisa ni mogoče zapeti. Poskusite drugo seme ali znižajte moč LoRA za kompozicijo.',
+  songTitleEmpty: 'Naslov ne sme biti prazen.',
+};
+
+export const serviceErrorStrings: Record<Language | 'sl', typeof en> = { en, ru, zh, ja, ko, pt, hu, de, sl };

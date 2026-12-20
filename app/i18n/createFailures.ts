@@ -22,8 +22,28 @@ const en = {
   profiles: 'Could not read the models of this engine',
 };
 
-export const createFailureStrings: Record<Language, typeof en> = {
+export const createFailureStrings: Record<Language | 'sl', typeof en> = {
   en,
+  sl: {
+    planAce: 'Pesmi ni bilo mogoče načrtovati',
+    listenAce: 'Posnetka ni bilo mogoče prebrati',
+    songMidi: 'MIDI pesmi ni bilo mogoče prebrati',
+    transcribe: 'Posnetka ni bilo mogoče prepisati v notni zapis',
+    compose: 'Notnega zapisa ni bilo mogoče napisati',
+    hearLyrics: 'Besedila ni bilo mogoče razpoznati',
+    describeByEar: 'Sloga ni bilo mogoče opisati po posluhu',
+    syllables: 'Zlogov ni bilo mogoče primerjati',
+    instrumentalLora: 'Instrumentala ni bilo mogoče pripraviti',
+    instrumental: 'Instrumentala ni bilo mogoče ustvariti',
+    incompleteScore: 'Notni zapis se prekine sredi glasu. Zvišajte omejitev žetonov ABC ali izberite krajši aranžma.',
+    midiFile: 'Datoteke MIDI ni bilo mogoče prebrati',
+    sections: 'Delov ni bilo mogoče uskladiti',
+    chordBed: 'Akordne podlage ni bilo mogoče ustvariti',
+    enginePause: 'Stanja pogona YuE2 ni bilo mogoče spremeniti',
+    voices: 'Glasov ni bilo mogoče naložiti',
+    catalog: 'Glasbenih modelov OpenRouter ni bilo mogoče naložiti',
+    profiles: 'Modelov tega pogona ni bilo mogoče prebrati',
+  },
   de: {
     planAce: 'Der Song konnte nicht geplant werden',
     listenAce: 'Die Aufnahme konnte nicht gelesen werden',
