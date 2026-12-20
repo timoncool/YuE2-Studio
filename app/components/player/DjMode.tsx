@@ -287,8 +287,12 @@ const DjDeckPanel: React.FC<{
       <div className="mb-3 flex flex-wrap items-center gap-3 lg:mb-1 lg:flex-nowrap">
         <span className="rounded px-2 py-1 text-sm font-black text-white" style={{ background: color }}>{side}</span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-bold text-white lg:truncate">{state.song?.title ?? s.dragSong(side)}</div>
-          <div className="text-[11px] text-zinc-400 lg:truncate">{state.song ? state.song.style : libraryOpen ? s.dropHint : s.myLibrary}</div>
+          <div className={`text-sm font-bold text-white ${state.song ? 'lg:truncate' : 'whitespace-normal'}`} title={state.song?.title}>
+            {state.song ? state.song.title : s.dragSong(side)}
+          </div>
+          <div className={`text-[11px] text-zinc-400 ${state.song ? 'lg:truncate' : 'whitespace-normal'}`} title={state.song?.style}>
+            {state.song ? state.song.style : libraryOpen ? s.dropHint : s.myLibrary}
+          </div>
         </div>
         <span className="font-mono text-xs tabular-nums text-zinc-300">{TIME(state.time)} / {TIME(state.duration)}</span>
         <MixerMeter deck={deck} color={color} />

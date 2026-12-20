@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DjMode } from './DjMode';
 import { I18nProvider } from '../../context/I18nContext';
+import { djStrings } from '../../i18n/dj';
 import { apiUrl } from '../../services/apiBase';
 import { readDjNativeStems } from '../../services/djSeparation';
 import { djModeOn, queueDjLoad, rememberDjDecks, setDjModeOn, takeDjLoad } from '../../services/djMode';
@@ -359,17 +360,21 @@ describe('DJ deck requests', () => {
     const decks = host.querySelectorAll('[data-testid="dj-deck-rack"] section');
     expect(decks).toHaveLength(2);
     const hint = 'Drop from your library below, or use LOAD A / B';
-    for (const deck of decks) expect(deck.textContent).toContain(hint);
+    const checkEmptyHeaders = (subtitle: string) => {
+      decks.forEach((deck, index) => {
+        const lines = deck.querySelectorAll(':scope > div:first-child > div > div');
+        expect([...lines].map(line => line.textContent)).toEqual([djStrings.en.dragSong(index === 0 ? 'A' : 'B'), subtitle]);
+        for (const line of lines) {
+          expect(line.className).not.toContain('truncate');
+          expect(line.hasAttribute('title')).toBe(false);
+        }
+      });
+    };
+    checkEmptyHeaders(hint);
     await act(async () => toggle.click());
-    for (const deck of decks) {
-      expect(deck.textContent).not.toContain(hint);
-      expect(deck.textContent).toContain('MY LIBRARY');
-    }
+    checkEmptyHeaders('MY LIBRARY');
     await act(async () => toggle.click());
-    for (const deck of decks) {
-      expect(deck.textContent).toContain(hint);
-      expect(deck.textContent).not.toContain('MY LIBRARY');
-    }
+    checkEmptyHeaders(hint);
   });
 
   it('hides and restores the library without losing the search, selection or deck session', async () => {
@@ -423,11 +428,18 @@ describe('DJ deck requests', () => {
   });
 
   it('loads the current song into A on ordinary entry', async () => {
-    const library = [currentSong];
-    await act(async () => root.render(view(library)));
+    const song = { ...currentSong, title: 'Extended live recording from the summer festival', style: 'Ambient techno with strings and layered vocals' };
+    const library = [song];
+    await act(async () => root.render(view(library, song)));
 
-    expect(deckA.load.mock.calls).toEqual([[currentSong, library]]);
+    expect(deckA.load.mock.calls).toEqual([[song, library]]);
     expect(deckB.load).not.toHaveBeenCalled();
+    const lines = host.querySelectorAll<HTMLElement>('[aria-label="DJ deck A"] > div:first-child > div > div');
+    expect([...lines].map(line => line.textContent)).toEqual([song.title, song.style]);
+    for (const line of lines) {
+      expect(line.classList.contains('lg:truncate')).toBe(true);
+      expect(line.title).toBe(line.textContent);
+    }
   });
 
   it.each(['A', 'B'] as const)('restores deck %s by ID and position when the other deck is sent from the library', async side => {
