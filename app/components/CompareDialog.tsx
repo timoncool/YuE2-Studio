@@ -135,6 +135,7 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
         noResults={side === 'B' ? t('compareNeedsSecond') : undefined} />
       {song && playable.has(song.id) && (
         <SongHeart
+          key={song.id}
           liked={Boolean(playable.get(song.id)?.liked)}
           rating={playable.get(song.id)?.rating}
           onLike={() => void save({ kind: 'keep', run: () => onLike(song.id) })}

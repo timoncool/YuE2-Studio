@@ -2399,6 +2399,8 @@ function AppContent() {
     queue: (songs, next) => songActionsLatest.current.queue(songs, next),
   }), []);
 
+  const playerSong = currentSong || selectedSong;
+
   return (
     <SongActionsProvider value={songActions}>
     <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
@@ -2489,8 +2491,8 @@ function AppContent() {
         </Activity>
       </div>
 
-      {(currentSong || selectedSong) && <Player
-        currentSong={currentSong || selectedSong}
+      {playerSong && <Player
+        currentSong={playerSong}
         isPlaying={isPlaying}
         onTogglePlay={togglePlay}
         currentTime={currentTime}
@@ -2507,11 +2509,11 @@ function AppContent() {
         onToggleShuffle={() => setIsShuffle(!isShuffle)}
         repeatMode={repeatMode}
         onToggleRepeat={() => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none')}
-        isLiked={currentSong ? likedSongIds.has(currentSong.id) : false}
-        rating={currentSong ? librarySongs.find(song => song.id === currentSong.id)?.rating : undefined}
-        onToggleLike={() => currentSong && toggleLike(currentSong.id)}
-        onUnlike={() => currentSong && unlikeSongs([currentSong.id])}
-        onRate={rating => currentSong && setSongRating(currentSong.id, rating)}
+        isLiked={likedSongIds.has(playerSong.id)}
+        rating={librarySongs.find(song => song.id === playerSong.id)?.rating}
+        onToggleLike={() => toggleLike(playerSong.id)}
+        onUnlike={() => unlikeSongs([playerSong.id])}
+        onRate={rating => setSongRating(playerSong.id, rating)}
         onPlayFirst={playFirst}
       />}
 

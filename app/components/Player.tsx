@@ -377,6 +377,7 @@ export const Player: React.FC<PlayerProps> = ({
                                 {lyricsControl}
                             </div>
                             <SongHeart
+                                key={currentSong.id}
                                 liked={isLiked}
                                 rating={rating}
                                 onLike={onToggleLike}
@@ -548,6 +549,7 @@ export const Player: React.FC<PlayerProps> = ({
                     {/* Mobile Controls - compact */}
                     <div className="flex items-center gap-1 shrink-0">
                         <SongHeart
+                            key={currentSong.id}
                             liked={isLiked}
                             rating={rating}
                             onLike={onToggleLike}
@@ -727,6 +729,7 @@ export const Player: React.FC<PlayerProps> = ({
                             {/* Extra Actions */}
                             <div className="flex items-center justify-center gap-4 text-zinc-400 dark:text-white/50">
                                 <SongHeart
+                                    key={currentSong.id}
                                     liked={isLiked}
                                     rating={rating}
                                     onLike={onToggleLike}
@@ -805,6 +808,7 @@ export const Player: React.FC<PlayerProps> = ({
                         )}
                     </div>
                     <SongHeart
+                        key={currentSong.id}
                         liked={isLiked}
                         rating={rating}
                         onLike={onToggleLike}

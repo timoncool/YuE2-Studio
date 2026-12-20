@@ -33,6 +33,7 @@ let currentSrc: string;
 let seekableLength: number;
 const seek = vi.fn();
 const togglePlay = vi.fn();
+const rate = vi.fn();
 const noAction = () => undefined;
 
 function lyricsTrigger() {
@@ -54,13 +55,15 @@ function renderPlayer(displayedSong = song, currentTime = 3.5) {
       currentTime={currentTime} duration={currentTime ? 10 : 0} onSeek={seek} onNext={noAction} onPrevious={noAction}
       volume={1} onVolumeChange={noAction} playbackRate={1} onPlaybackRateChange={noAction}
       audioRef={{ current: audio }} isShuffle={false} onToggleShuffle={noAction}
-      repeatMode="none" onToggleRepeat={noAction} isLiked={false} onToggleLike={noAction} onUnlike={noAction} onRate={noAction} />,
+      repeatMode="none" onToggleRepeat={noAction} isLiked={Boolean(displayedSong.liked)} rating={displayedSong.rating}
+      onToggleLike={noAction} onUnlike={noAction} onRate={rate} />,
   ));
 }
 
 beforeEach(() => {
   seek.mockClear();
   togglePlay.mockClear();
+  rate.mockClear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -78,6 +81,24 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+});
+
+it('keeps the open rating menu for a rating update but closes it when switching liked songs', () => {
+  const likedSong = { ...song, liked: true, rating: 3 };
+  renderPlayer(likedSong);
+  const heart = host.querySelector<HTMLButtonElement>('button[aria-label^="like"]')!;
+  act(() => heart.click());
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+  renderPlayer({ ...likedSong, rating: 4 });
+  expect(heart.isConnected).toBe(true);
+  expect(heart.getAttribute('aria-expanded')).toBe('true');
+
+  renderPlayer({ ...likedSong, id: 'another-liked-song', rating: 4 });
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(host.querySelector('button[aria-label^="like"]')?.getAttribute('aria-expanded')).toBe('false');
+  expect(rate).not.toHaveBeenCalled();
+  expect(togglePlay).not.toHaveBeenCalled();
 });
 
 it('seeks to the start of the third line without toggling playback', () => {

@@ -86,6 +86,66 @@ const showResult = () => act(async () => {
 });
 
 describe('r7 app shell', () => {
+  it('likes and rates the displayed selection before playback and prioritizes the playing track over details', async () => {
+    window.history.replaceState({}, '', '/library');
+    const liked = { ...track, metadata: { liked: true, liked_at: '10' } };
+    const playing = { ...liked, id: 'playing', title: 'Playing track', metadata: { ...liked.metadata, rating: 2 } };
+    const audio = new Audio();
+    const load = vi.spyOn(audio, 'load').mockImplementation(() => undefined);
+    const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined);
+    vi.spyOn(audio, 'pause').mockImplementation(() => undefined);
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    const request = studioRequests(url => {
+      if (url === '/v1/library/songs') return Response.json([track, playing]);
+      if (url === `/v1/library/songs/${track.id}/liked`) return Response.json(liked);
+      if (url === `/v1/library/songs/${track.id}/rating`) return Response.json({ ...liked, metadata: { ...liked.metadata, rating: 4 } });
+      if (url === `/v1/library/songs/${playing.id}/rating`) return Response.json({ ...playing, metadata: { ...playing.metadata, rating: 5 } });
+    });
+    await renderStudio();
+    // The hidden Create view can render the same songs before the active Library view.
+    const library = `main[aria-label="${en.library}"] > div:last-child`;
+    const details = `${library} [data-mcp-context^="song ${track.id}:"] button[aria-label="${en.songDetails}"]`;
+    const expand = `button[aria-label="${en.expandPlayer}"]`;
+    await act(async () => vi.waitFor(() => expect(host.querySelector(details)).not.toBeNull()));
+    expect(host.querySelector(expand)).toBeNull();
+    await click(details);
+    expect(host.querySelector(details)?.getAttribute('aria-pressed')).toBe('true');
+
+    const player = host.querySelector(expand)!.parentElement!.parentElement!;
+    const heart = () => player.querySelector<HTMLButtonElement>(`button[aria-label^="${en.like}"]`)!;
+    const rate = async (level: number) => {
+      await act(async () => heart().click());
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+        .find(button => button.textContent === en.ratingLevel.replace('{n}', String(level)));
+      expect(item).toBeDefined();
+      await act(async () => item!.click());
+    };
+
+    expect(player.querySelector('h4')?.textContent).toBe(track.title);
+    await act(async () => heart().click());
+    await act(async () => vi.waitFor(() => expect(heart().getAttribute('aria-haspopup')).toBe('menu')));
+    await rate(4);
+    await act(async () => vi.waitFor(() => expect(heart().textContent).toBe('4')));
+    expect(load).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+
+    await click(details);
+    expect(host.querySelector(details)?.getAttribute('aria-pressed')).toBe('false');
+    await click(`${library} button[aria-label="${en.play}: ${playing.title}"]`);
+    await click(details);
+    expect(host.querySelector(details)?.getAttribute('aria-pressed')).toBe('true');
+    expect(player.querySelector('h4')?.textContent).toBe(playing.title);
+    expect(heart().textContent).toBe('2');
+    await rate(5);
+    expect(play).toHaveBeenCalledOnce();
+    expect(request.mock.calls.filter(([url]) => /\/(liked|rating)$/.test(url))
+      .map(([url, init]) => [init?.method, url, JSON.parse(String(init?.body))])).toEqual([
+      ['PUT', `/v1/library/songs/${track.id}/liked`, { liked: true }],
+      ['PUT', `/v1/library/songs/${track.id}/rating`, { rating: 4 }],
+      ['PUT', `/v1/library/songs/${playing.id}/rating`, { rating: 5 }],
+    ]);
+  });
+
   it('retries the failed Like with the same payload after a new rating likes the track', async () => {
     const rated = { ...track, metadata: { liked: true, rating: 4, liked_at: '10' } };
     const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()

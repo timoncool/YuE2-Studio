@@ -495,6 +495,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     <div className="flex items-center justify-between px-2 py-2">
                         <div className="flex items-center gap-6">
                             <SongHeart
+                                key={song.id}
                                 liked={Boolean(isLiked)}
                                 rating={song.rating}
                                 onLike={() => onToggleLike?.(song.id)}
