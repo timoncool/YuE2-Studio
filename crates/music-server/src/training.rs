@@ -4076,6 +4076,14 @@ mod tests {
         assert!(meta.is_empty());
     }
     #[test]
+    fn flash_language_accepts_assigned_codes_without_rewriting_case() {
+        for language in ["", "ru", "RU", "rus", "en", "fre", "fra", "fil"] {
+            let meta = super::FlashMeta { language: language.into(), ..Default::default() };
+            meta.validate().unwrap();
+            assert_eq!(meta.language, language);
+        }
+    }
+    #[test]
     fn invalid_flash_metadata_cannot_replace_the_previous_annotation() {
         use serde_json::json;
         assert!(serde_json::from_value::<super::ItemPatch>(json!({"flash_meta":{"path":"song.abc"}})).is_err());
@@ -4083,6 +4091,7 @@ mod tests {
         let mut meta = original.clone();
         for invalid in [
             json!({"bpm":0}), json!({"language":"рус"}), json!({"language":"a".repeat(17)}),
+            json!({"language":"zz"}), json!({"language":"ZZZ"}), json!({"language":"qaa"}),
             json!({"keyscale":"♭".repeat(14)}), json!({"timesignature":"4".repeat(13)}),
             json!({"abc":"x".repeat(65537)}), json!({"abc":"a\u{0}b"}), json!({"keyscale":"C\n"}),
             json!({"abc":"<|end"}), json!({"abc":"<abc>"}), json!({"abc":"</abc>"}),
