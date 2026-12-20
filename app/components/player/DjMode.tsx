@@ -79,7 +79,7 @@ function DjDeckRack({ children }: { children: React.ReactNode }) {
     className="min-w-0 lg:relative lg:min-h-0 lg:shrink lg:h-[var(--rack-preferred-height)] lg:overflow-hidden"
     style={{ '--rack-preferred-height': layout.preferredHeight + 'px', '--rack-width': layout.width + 'px', '--rack-scale': layout.scale } as React.CSSProperties}>
     <div ref={content}
-      className="flex items-stretch gap-3 overflow-x-auto lg:absolute lg:left-1/2 lg:top-0 lg:w-[var(--rack-width)] lg:origin-top lg:overflow-visible lg:[transform:translateX(-50%)_scale(var(--rack-scale))]">
+      className="grid min-w-0 grid-cols-1 items-stretch gap-3 md:grid-cols-2 lg:absolute lg:left-1/2 lg:top-0 lg:flex lg:w-[var(--rack-width)] lg:origin-top lg:overflow-visible lg:[transform:translateX(-50%)_scale(var(--rack-scale))]">
       {children}
     </div>
   </div>;
@@ -147,8 +147,8 @@ const JogWheel: React.FC<{ deck: DjDeck; side: 'A' | 'B'; color: string }> = ({ 
     return () => cancelAnimationFrame(frame);
   }, [deck]);
   return (
-    <div className="flex flex-col items-center gap-1.5">
-      <div className="relative h-[344px] w-[360px] shrink-0 rounded-xl border border-zinc-600/70 bg-[linear-gradient(145deg,#34363b,#141519_52%,#2b2d33)] p-3 shadow-[inset_0_2px_2px_#ffffff18,0_9px_25px_#000a]">
+    <div className="flex w-full min-w-0 flex-col items-center gap-1.5 lg:w-auto lg:min-w-[360px]">
+      <div className="relative aspect-[360/344] w-full max-w-[360px] shrink-0 rounded-xl border border-zinc-600/70 bg-[linear-gradient(145deg,#34363b,#141519_52%,#2b2d33)] p-3 shadow-[inset_0_2px_2px_#ffffff18,0_9px_25px_#000a] lg:h-[344px] lg:w-[360px]">
         <span className="absolute left-4 top-2 text-[11px] font-bold tracking-[0.22em] text-zinc-400">{s.turntable(side)}</span>
         <span className="absolute bottom-3 left-3 h-2 w-2 rounded-full border border-zinc-600 bg-zinc-900 shadow-[0_0_2px_#fff5]" />
         <span className="absolute right-3 top-3 h-2 w-2 rounded-full border border-zinc-600 bg-zinc-900 shadow-[0_0_2px_#fff5]" />
@@ -184,9 +184,9 @@ const JogWheel: React.FC<{ deck: DjDeck; side: 'A' | 'B'; color: string }> = ({ 
           }}
           onPointerCancel={() => { previous.current = null; deck.endScratch(); }}
           onLostPointerCapture={() => { previous.current = null; deck.endScratch(); }}
-          className="absolute left-3 top-7 grid h-[306px] w-[306px] touch-none cursor-grab select-none place-items-center rounded-full border-[3px] border-zinc-500 bg-zinc-950 shadow-[0_0_0_3px_#0b0c0f,0_0_0_5px_#444650,0_9px_18px_#000c] active:cursor-grabbing"
+          className="absolute left-[3.35%] top-[8.2%] grid aspect-square w-[85.5%] touch-none cursor-grab select-none place-items-center rounded-full border-[3px] border-zinc-500 bg-zinc-950 shadow-[0_0_0_3px_#0b0c0f,0_0_0_5px_#444650,0_9px_18px_#000c] active:cursor-grabbing lg:left-3 lg:top-7 lg:h-[306px] lg:w-[306px]"
         >
-          <div ref={record} className="pointer-events-none relative h-[294px] w-[294px] rounded-full border-[6px] border-[#202125] shadow-[inset_0_0_12px_#000,0_2px_5px_#000]" style={{
+          <div ref={record} className="pointer-events-none relative aspect-square w-[98%] rounded-full border-[6px] border-[#202125] shadow-[inset_0_0_12px_#000,0_2px_5px_#000] lg:h-[294px] lg:w-[294px]" style={{
             background: 'repeating-radial-gradient(circle at center,#26282c 0px,#141518 2px,#222428 3px,#101114 5px,#191a1d 6px)'
           }}>
             <div className="absolute inset-0 rounded-full" style={{
@@ -203,7 +203,7 @@ const JogWheel: React.FC<{ deck: DjDeck; side: 'A' | 'B'; color: string }> = ({ 
           </div>
         </div>
         {/* Tonearm and cartridge stay fixed while the record spins. */}
-        <svg className="pointer-events-none absolute right-1 top-9 h-[252px] w-[118px] drop-shadow-[1px_2px_2px_#000]" viewBox="0 0 84 180" aria-hidden="true">
+        <svg className="pointer-events-none absolute right-[1.1%] top-[10.5%] h-[73.7%] w-[33%] drop-shadow-[1px_2px_2px_#000] lg:right-1 lg:top-9 lg:h-[252px] lg:w-[118px]" viewBox="0 0 84 180" aria-hidden="true">
           <circle cx="66" cy="15" r="14" fill="#1b1e23" stroke="#7a7d83" strokeWidth="3"/>
           <circle cx="66" cy="15" r="5" fill="#a1a5ae"/>
           <path d="M66 15 L69 61 Q69 74 62 89 L22 143" fill="none" stroke="#25272e" strokeWidth="10" strokeLinecap="round"/>
@@ -222,7 +222,7 @@ const EqSlider: React.FC<{ label: string; value: number; onChange: (value: numbe
   const s = useDj();
   return (
     <div className="flex min-w-0 flex-col gap-1 text-[10px] font-semibold uppercase text-zinc-400">
-      <div className="flex items-center justify-between gap-2"><span>{label}</span>
+      <div className="flex items-center justify-between gap-2 max-lg:flex-wrap"><span>{label}</span>
         <div className="flex items-center gap-2"><span className="tabular-nums text-zinc-200">{value > 0 ? '+' : ''}{value} dB</span>
           <button type="button" onClick={() => onChange(0)} className="rounded border border-white/10 px-1 text-zinc-400 hover:bg-white/10 hover:text-white" title={s.resetEq(label)} aria-label={s.resetEq(label)}>↺</button>
         </div>
@@ -240,11 +240,12 @@ const DjDeckPanel: React.FC<{
   installingEngine: DjSeparationEngine | null;
   actionBusy: boolean;
   requestedTrackUnavailable?: boolean;
+  libraryOpen: boolean;
   stemError: DjStemError | null;
   onInstall: (engine: DjSeparationEngine) => void;
   onSeparate: (index: DeckIndex, engine: DjSeparationEngine) => void;
   onCancel: (songId: string) => void;
-}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, requestedTrackUnavailable, stemError, onInstall, onSeparate, onCancel }) => {
+}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, requestedTrackUnavailable, libraryOpen, stemError, onInstall, onSeparate, onCancel }) => {
   const s = useDj();
   const { t } = useI18n();
   const deck = mixer.decks[index];
@@ -268,14 +269,14 @@ const DjDeckPanel: React.FC<{
       onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropHover(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropHover(false); }}
       onDrop={drag}
-      className={`min-w-[345px] flex-1 rounded-xl border p-3 transition-all ${dropHover ? 'border-fuchsia-500 bg-fuchsia-500/10' : 'border-white/10 bg-zinc-900/80'}`}
+      className={`min-w-0 flex-1 rounded-xl border p-3 transition-all max-lg:[overflow-wrap:anywhere] lg:min-w-[345px] ${dropHover ? 'border-fuchsia-500 bg-fuchsia-500/10' : 'border-white/10 bg-zinc-900/80'}`}
       aria-label={s.deck(side)}
     >
       <div className="mb-3 flex items-center gap-3">
         <span className="rounded px-2 py-1 text-sm font-black text-white" style={{ background: color }}>{side}</span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-bold text-white">{state.song?.title ?? s.dragSong(side)}</div>
-          <div className="truncate text-[11px] text-zinc-400">{state.song ? state.song.style : s.dropHint}</div>
+          <div className="text-sm font-bold text-white lg:truncate">{state.song?.title ?? s.dragSong(side)}</div>
+          <div className="text-[11px] text-zinc-400 lg:truncate">{state.song ? state.song.style : libraryOpen ? s.dropHint : s.myLibrary}</div>
         </div>
         <span className="font-mono text-xs tabular-nums text-zinc-300">{TIME(state.time)} / {TIME(state.duration)}</span>
       </div>
@@ -301,7 +302,7 @@ const DjDeckPanel: React.FC<{
         <button type="button" disabled={!state.song} onClick={() => { if (!mixer.sync(index)) onTap(index); }} className={button} title={s.syncHint}>{s.sync}</button>
         <button type="button" disabled={!state.song} onClick={() => deck.seek(0)} className={button} title={s.backToStart} aria-label={s.backToStart}><RotateCcw size={14} /></button>
       </div>
-      <div className="mt-2 grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <div className="mt-2 grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
       <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-white/5 bg-black/20 p-2 lg:flex-nowrap lg:[zoom:0.65]">
         <JogWheel deck={deck} side={side} color={color} />
         <DjPitchFader deck={deck} side={side} color={color} />
@@ -313,7 +314,7 @@ const DjDeckPanel: React.FC<{
             <span className="text-[10px] leading-4 text-zinc-500">{s.semitones(semitonesFromPlaybackRate(state.rate).toFixed(1))}</span>
           </div>
           <div className="rounded-md border border-white/10 bg-black/25 p-2">
-            <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-semibold text-zinc-400">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-semibold text-zinc-400 max-lg:flex-wrap">
               <span>{s.deckGain}</span>
               <button type="button" className="text-sky-300 hover:text-white" onClick={() => mixer.gain(index, 1)}>{s.reset}</button>
             </div>
@@ -322,11 +323,11 @@ const DjDeckPanel: React.FC<{
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-3 content-center gap-2 rounded-lg bg-black/30 p-2 lg:grid-cols-1">
+      <div className="grid min-w-0 grid-cols-1 content-center gap-2 rounded-lg bg-black/30 p-2 max-lg:[&>label>span]:flex-wrap">
         <EqSlider label={s.low} value={state.eq[0]} onChange={value => deck.equalizer(0, value)} />
         <EqSlider label={s.mid} value={state.eq[1]} onChange={value => deck.equalizer(1, value)} />
         <EqSlider label={s.high} value={state.eq[2]} onChange={value => deck.equalizer(2, value)} />
-        <label className="col-span-2 text-[10px] text-zinc-400 lg:col-span-1"><span className="flex justify-between">{s.filter} · {Math.round(state.filter * 100)} <button type="button" className="text-sky-300 hover:text-white" onClick={() => deck.filter(0)}>{s.reset}</button></span>
+        <label className="text-[10px] text-zinc-400"><span className="flex justify-between">{s.filter} · {Math.round(state.filter * 100)} <button type="button" className="text-sky-300 hover:text-white" onClick={() => deck.filter(0)}>{s.reset}</button></span>
           <input className={slider} type="range" min="-1" max="1" step="0.01" value={state.filter}
             onChange={event => deck.filter(Number(event.target.value))} onDoubleClick={() => deck.filter(0)} aria-label={s.filterOf(side)} />
         </label>
@@ -911,27 +912,23 @@ export const DjMode: React.FC<{
         </Dialog>
       )}
       {error && <p role="alert" className="bg-rose-900/30 px-4 py-1.5 text-xs text-rose-200">{error}</p>}
-      {statusError && !mixer?.decks.some(deck => deck.state.song) && <div className="px-4 py-1.5">
-        <ErrorNote compact text={s.separationFailed} detail={statusError}
-          action={{ label: s.retry, run: () => { void refreshSeparation(); } }} />
-      </div>}
       <div ref={workspace} className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
         {mixer ? (
           <div className="mx-auto flex max-w-[2200px] flex-col gap-2 px-3 py-2 lg:h-full lg:min-h-0">
             <DjDeckRack>
               <DjDeckPanel mixer={mixer} index={0} library={libraryPlayable} onSelect={selectSong} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(0)}
-                requestedTrackUnavailable={unavailableDecks[0]}
+                libraryOpen={libraryOpen} requestedTrackUnavailable={unavailableDecks[0]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
-              <div className="flex w-24 shrink-0 flex-col items-center justify-center gap-5 rounded-xl border border-white/10 bg-zinc-900 px-2">
+              <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-center gap-5 rounded-xl border border-white/10 bg-zinc-900 p-2 md:max-lg:order-last md:max-lg:col-span-2 lg:w-24 lg:flex-col lg:flex-nowrap lg:py-0">
                 <Headphones className="text-zinc-400" size={24} aria-hidden />
                 <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">{s.mix}</span>
-                <div className="h-32 w-1 rounded-full bg-linear-to-b from-blue-500 via-fuchsia-500 to-rose-500" aria-hidden />
+                <div className="h-1 w-24 rounded-full bg-linear-to-r from-blue-500 via-fuchsia-500 to-rose-500 lg:h-32 lg:w-1 lg:bg-linear-to-b" aria-hidden />
                 <button type="button" className={button} onClick={() => mixer.setCrossfade(0.5)}>{s.center}</button>
               </div>
               <DjDeckPanel mixer={mixer} index={1} library={libraryPlayable} onSelect={selectSong} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(1)}
-                requestedTrackUnavailable={unavailableDecks[1]}
+                libraryOpen={libraryOpen} requestedTrackUnavailable={unavailableDecks[1]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
             </DjDeckRack>
             <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 rounded-lg border border-white/10 bg-[#202126] px-3 py-1.5">

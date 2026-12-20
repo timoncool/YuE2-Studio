@@ -66,7 +66,7 @@ describe('DJ deck requests', () => {
     title: `${currentSong.title} · vocals`,
     audioUrl: apiUrl(`/v1/library/songs/${currentSong.id}/stems/vocals`),
   };
-  const view = (library: Song[], initialSong = currentSong) => (
+  const view = (library: Song[], initialSong: Song | null = currentSong) => (
     <I18nProvider><DjMode library={library} playlists={[]} initialSong={initialSong} onClose={() => setDjModeOn(false)} /></I18nProvider>
   );
   let root: Root;
@@ -330,6 +330,46 @@ describe('DJ deck requests', () => {
     expect(deckA.attachNativeStems).toHaveBeenLastCalledWith(requestedSong.id, ['vocals']);
     expect(deckB.load).not.toHaveBeenCalled();
     expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it('shows a failed status check only after loading a deck and lets it retry', async () => {
+    const status = vi.fn()
+      .mockRejectedValueOnce(new Error('Status unavailable'))
+      .mockResolvedValueOnce(Response.json({ run: null }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/v1/separation/status') return status();
+      return Response.json({ stems: [] });
+    }));
+    await act(async () => root.render(view([currentSong], null)));
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain('Could not separate into tracks.');
+
+    await act(async () => queueDjLoad(currentSong.id, 'B'));
+    const alert = host.querySelector('[data-testid="dj-stems-B"] [role="alert"]')!;
+    const retry = [...alert.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry')!;
+    await act(async () => retry.click());
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('points empty decks to the library button only while the library is hidden', async () => {
+    await act(async () => root.render(view([], null)));
+    const toggle = host.querySelector<HTMLButtonElement>('header button[aria-controls]')!;
+    const decks = host.querySelectorAll('[data-testid="dj-deck-rack"] section');
+    expect(decks).toHaveLength(2);
+    const hint = 'Drop from your library below, or use LOAD A / B';
+    for (const deck of decks) expect(deck.textContent).toContain(hint);
+    await act(async () => toggle.click());
+    for (const deck of decks) {
+      expect(deck.textContent).not.toContain(hint);
+      expect(deck.textContent).toContain('MY LIBRARY');
+    }
+    await act(async () => toggle.click());
+    for (const deck of decks) {
+      expect(deck.textContent).toContain(hint);
+      expect(deck.textContent).not.toContain('MY LIBRARY');
+    }
   });
 
   it('hides and restores the library without losing the search, selection or deck session', async () => {
