@@ -872,6 +872,13 @@ fn trainer_asset(package: BuiltinPackage, linux_build: Option<crate::hardware::C
 }
 
 pub(super) fn linux_trainer_sha256(asset: &Asset) -> Option<&'static str> {
+    // Downloader uses this pin for both archive selection and the verified
+    // receipt check when deciding whether to skip a queued installation.
+    if cfg!(windows) && asset.kind == AssetKind::Runtime
+        && matches!(asset.id, "music-train" | "music-train-cuda12")
+    {
+        return crate::pin_sha::sha256(asset.url);
+    }
     if !cfg!(target_os = "linux") || asset.id != "music-train" || asset.kind != AssetKind::Runtime {
         return None;
     }
@@ -3340,13 +3347,43 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
+    async fn windows_trainer_reinstall_does_not_skip_an_unverified_receipt() {
+        let data = tempfile::tempdir().unwrap();
+        let training = Training::new(data.path(), "yue2");
+        let downloader = training.downloader();
+        for package in BuiltinPackage::ALL {
+            for asset in [&selected_version(package)[0], trainer_backend(package)] {
+                let program = downloader.picked_into(asset).join(asset.marker);
+                let record = downloader.record_of(asset);
+                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+                std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+                std::fs::write(&program, b"fixture").unwrap();
+                let files = std::slice::from_ref(&program);
+                for digest in ["", &"0".repeat(64)] {
+                    crate::install_record::write(&record, asset.url, digest, files, downloader.root()).unwrap();
+                    assert_eq!(crate::install_record::matches(&record, asset.url, downloader.root()), Some(true));
+                    assert!(!downloader.is_verified_install(asset));
+                    assert!(!downloader.is_installed(asset));
+                    let attempt = downloader.install_all_with_cancel(SCOPE, &[asset], Some(&|| true)).await;
+                    assert_eq!(attempt.unwrap_err().to_string(), "cancelled");
+                }
+                let digest = crate::pin_sha::sha256(asset.url).unwrap();
+                crate::install_record::write(&record, asset.url, digest, files, downloader.root()).unwrap();
+                assert!(downloader.is_verified_install(asset));
+                downloader.install_all_with_cancel(SCOPE, &[asset], Some(&|| true)).await.unwrap();
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
     async fn incomplete_retained_install_cannot_resume_or_switch_trainers() {
         let data = tempfile::tempdir().unwrap();
         let training = Training::new(data.path(), "yue2");
         let downloader = training.downloader();
         for package in [BuiltinPackage::V60, BuiltinPackage::V55] {
             let asset = &selected_version(package)[0];
-            let program = training.trainer(asset);
+            let program = downloader.picked_into(asset).join(asset.marker);
             let record = downloader.record_of(asset);
             let saved = TrainerIdentity {
                 id: BUILTIN_TRAINER.into(),
@@ -3358,6 +3395,10 @@ mod tests {
             std::fs::create_dir_all(program.parent().unwrap()).unwrap();
             crate::install_record::begin(&record).unwrap();
             std::fs::write(&program, b"incomplete").unwrap();
+            if std::env::var_os("YUE_TRAIN_BIN").is_some() {
+                assert!(training.select_trainer(None, Some(&saved), true).await.is_err());
+                continue;
+            }
             assert!(training.select_builtin_trainer(Some(&saved), true, package).is_err());
             assert!(training.select_trainer(None, Some(&saved), true).await.unwrap_err()
                 .to_string().contains("no completed installation"));
@@ -3451,7 +3492,7 @@ mod tests {
         std::fs::write(&broken, b"the wrong archive").unwrap();
         let attempt = downloader.install_local_archive(SCOPE, current, &broken).await;
         assert!(format!("{:#}", attempt.unwrap_err()).contains("differs from the pinned"));
-        let program = training.trainer(current);
+        let program = downloader.picked_into(current).join(current.marker);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         crate::install_record::begin(&record).unwrap();
         std::fs::write(&program, b"partially extracted trainer").unwrap();
@@ -3476,7 +3517,7 @@ mod tests {
             assert_eq!(executable, previous);
             assert_eq!(identity.version, PREVIOUS_BUILTIN_VERSION);
             let old = &selected_version(BuiltinPackage::V55)[0];
-            let retained = restarted.trainer(old);
+            let retained = downloader.picked_into(old).join(old.marker);
             assert_ne!(retained, program);
             assert_ne!(downloader.record_of(old), record);
             std::fs::create_dir_all(retained.parent().unwrap()).unwrap();
@@ -3505,7 +3546,8 @@ mod tests {
         assert!(restarted.downloader().is_verified_install(&PREVIOUS_TRAINER));
         if trainer_source().commit != BuiltinPackage::V55.source().commit {
             std::fs::remove_file(&previous).unwrap();
-            std::fs::remove_file(restarted.trainer(&selected_version(BuiltinPackage::V55)[0])).unwrap();
+            let old = &selected_version(BuiltinPackage::V55)[0];
+            std::fs::remove_file(downloader.picked_into(old).join(old.marker)).unwrap();
             let unavailable = restarted.select_trainer(None, None, true).await.unwrap_err();
             assert!(unavailable.to_string().contains("install the retained YuE2 5.5 trainer"));
             assert_eq!(restarted.select_trainer(None, None, false).await.unwrap().0, program);
