@@ -657,6 +657,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn complete_yue_replays_private_codes_with_the_exact_frame_duration() {
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("songs.db"), root.path().join("media")).unwrap();
+        let csv = format!("{}32767", "7,".repeat(750));
+        let request = CreateMusicJobRequest {
+            style: "rock".into(),
+            lyrics: "one line".into(),
+            parameters: [("semantic_mode".into(), Value::from("complete"))].into(),
+            semantic_tokens: Some(csv.clone()),
+            duration_seconds: Some(1.0),
+            cfg_scale: Some(2.5),
+            seed: Some(99),
+            steps: Some(12),
+            ..Default::default()
+        };
+        let body = audio_cpp_yue2::task(&request).unwrap();
+        assert_eq!(body["options"]["semantic_codes"], format!("[{csv}]"));
+        let mut settings = serde_json::json!({"family":audio_cpp_yue2::FAMILY,"output_format":"mp3"});
+        let codes = yue_settings(&mut settings, &request, &body);
+        assert!(!settings.to_string().contains("32767"));
+        let mut job = failed_request_job(request, ENGINE.into(), String::new());
+        job.generation_settings = settings;
+        let output = native_music_jobs::ShapedOutput {
+            audio: b"ID3".to_vec(), extension: "mp3", duration: 30.04, fades: (0.0, 0.0),
+        };
+        let imported = save(&library, &job, audio_cpp_yue2::PROFILE, output, codes).unwrap();
+        let mut song = library.get_song(&imported.song.id).unwrap().unwrap();
+        assert_eq!(song.audio_codes, Some(Value::String(csv)));
+        let settings = &song.generation_settings;
+        assert_eq!(settings["duration_seconds"], 30.04);
+        assert_eq!(settings["parameters"], serde_json::json!({"semantic_mode":"complete"}));
+        assert_eq!(settings["cot"], "off");
+        assert!(settings.get("semantic_tokens").is_none());
+        assert!(!settings.to_string().contains("32767"));
+        let options: ReplayMusicJobRequest = serde_json::from_str("{}").unwrap();
+        let replay = saved_replay_request(&song, options.clone(), Family::Yue).unwrap();
+        assert_eq!(audio_cpp_yue2::task(&replay).unwrap(), body);
+        let overrides = serde_json::json!({"seed":42,"steps":9});
+        let replay = saved_replay_request(&song, serde_json::from_value(overrides).unwrap(), Family::Yue).unwrap();
+        assert_eq!((replay.seed, replay.steps, replay.cfg_scale), (Some(42), Some(9), Some(2.5)));
+        for bad in [None, Some(Value::from("1,,2")), Some(serde_json::json!([1,2]))] {
+            song.audio_codes = bad;
+            assert!(saved_replay_request(&song, options.clone(), Family::Yue).is_err());
+        }
+    }
+
+    #[test]
     fn acpp_generated_tool_audio_uses_a_tool_plan() {
         let root = tempfile::tempdir().unwrap();
         let acpp = acpp::Acpp::new(root.path());
@@ -826,6 +873,12 @@ fn saved_replay_request(
     if matches!(family, Family::HeartMuLa) {
         request.cfg_scale = song.generation_settings["guidance_scale"].as_f64();
     }
+    if matches!(family, Family::Yue) && request.parameters.get("semantic_mode").is_some_and(|mode| mode == "complete") {
+        let tokens = song.audio_codes.as_ref().and_then(Value::as_str)
+            .ok_or("Saved complete YuE2 codes are missing or not CSV.")?;
+        audio_cpp_yue2::complete_codes(tokens).map_err(|error| error.to_string())?;
+        request.semantic_tokens = Some(tokens.to_owned());
+    }
     request.cover_prompt = song.metadata["cover_prompt"].as_str().map(str::to_owned);
     request.steps = options.steps.or(request.steps);
     request.seed = options.seed.or(request.seed);
@@ -856,6 +909,25 @@ pub(super) async fn submit(
     submit_with_source(state, request, model, attempt, None).await
 }
 
+fn yue_settings(settings: &mut Value, request: &CreateMusicJobRequest, body: &Value) -> Option<String> {
+    settings["steps"] = body["num_inference_steps"].clone();
+    settings["seed"] = body["seed"].clone();
+    settings["cfg_scale"] = body["guidance_scale"].clone();
+    if body["options"].get("semantic_codes").is_some() {
+        settings["parameters"] = serde_json::json!({"semantic_mode":"complete"});
+        settings["duration_seconds"] = body["duration_seconds"].clone();
+        settings["cot"] = body["options"]["cot"].clone();
+        request.semantic_tokens.clone()
+    } else {
+        settings["duration_seconds"] = Value::from(request.duration_seconds.unwrap_or(30.0));
+        settings["abc"] = serde_json::json!(request.abc);
+        settings["cot"] = serde_json::json!(request.cot);
+        settings["semantic_sampling"] = serde_json::json!(request.semantic_sampling);
+        settings["semantic_tokens"] = serde_json::json!(request.semantic_tokens);
+        None
+    }
+}
+
 async fn submit_with_source(
     state: AppState,
     request: CreateMusicJobRequest,
@@ -876,6 +948,9 @@ async fn submit_with_source(
             format!("Unknown audio.cpp music model {model}."),
         );
     };
+    if request.parameters.contains_key("semantic_mode") && !matches!(family, Family::Yue) {
+        return reject(StatusCode::BAD_REQUEST, "semantic_mode is only supported by YuE2.".into());
+    }
     if managed_model(family).is_some_and(|managed| managed.lease.try_lock().is_err()) {
         return reject(
             StatusCode::CONFLICT,
@@ -974,6 +1049,7 @@ async fn submit_with_source(
         "fade_in": request.fade_in.unwrap_or_default().max(0.0),
         "fade_out": request.fade_out.unwrap_or_default().max(0.0)
     });
+    let mut yue_codes = None;
     match (&family, &task) {
         (Family::Ace, PreparedTask::Json(body)) => {
             settings["duration_seconds"] = body["duration_seconds"].clone();
@@ -981,16 +1057,7 @@ async fn submit_with_source(
             settings["seed"] = body["seed"].clone();
             settings["cfg_scale"] = Value::from(request.cfg_scale.unwrap_or(1.0));
         }
-        (Family::Yue, PreparedTask::Json(body)) => {
-            settings["duration_seconds"] = Value::from(request.duration_seconds.unwrap_or(30.0));
-            settings["steps"] = body["num_inference_steps"].clone();
-            settings["seed"] = body["seed"].clone();
-            settings["cfg_scale"] = body["guidance_scale"].clone();
-            settings["abc"] = serde_json::json!(request.abc);
-            settings["cot"] = serde_json::json!(request.cot);
-            settings["semantic_sampling"] = serde_json::json!(request.semantic_sampling);
-            settings["semantic_tokens"] = serde_json::json!(request.semantic_tokens);
-        }
+        (Family::Yue, PreparedTask::Json(body)) => yue_codes = yue_settings(&mut settings, &request, body),
         (Family::MiniMax, PreparedTask::Json(body)) => {
             settings["weight_files"] = serde_json::json!(weights());
             settings["shared_weight_files"] = serde_json::json!(SHARED_WEIGHTS);
@@ -1134,6 +1201,7 @@ async fn submit_with_source(
             LocalRun::AudioCpp(family, build, submitted),
             outcome,
             Some(&cancel),
+            yue_codes,
         )
         .await;
         state.audio_cpp_music_stops.write().await.remove(&job.id);
@@ -1161,6 +1229,7 @@ fn save(
     job: &MusicJob,
     profile: &str,
     output: native_music_jobs::ShapedOutput,
+    yue_codes: Option<String>,
 ) -> anyhow::Result<library::ImportedSong> {
     let mut settings = job.generation_settings.clone();
     // Re-render codes belong in the dedicated private column. The list and
@@ -1171,7 +1240,7 @@ fn save(
         }
         settings.as_object_mut().and_then(|o| o.remove("audio_codes"))
     } else {
-        None
+        yue_codes.map(Value::String)
     };
     settings["fade_in"] = Value::from(output.fades.0);
     settings["fade_out"] = Value::from(output.fades.1);
@@ -1215,7 +1284,7 @@ pub(super) async fn complete_local(
     submitted: std::time::Instant,
     outcome: anyhow::Result<native_music_jobs::ShapedOutput>,
 ) {
-    complete(state, id, name, profile, LocalRun::HotStep(set, submitted), outcome, None).await;
+    complete(state, id, name, profile, LocalRun::HotStep(set, submitted), outcome, None, None).await;
 }
 
 pub(super) async fn complete_recipe(
@@ -1224,7 +1293,7 @@ pub(super) async fn complete_recipe(
 ) {
     // The one render task owns completion. The cancel route only requests stop
     // and updates UI state; it never records a second outcome.
-    complete(state, id, name, profile, LocalRun::Recipe(run), outcome, Some(stop)).await;
+    complete(state, id, name, profile, LocalRun::Recipe(run), outcome, Some(stop), None).await;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1262,6 +1331,7 @@ async fn complete(
     telemetry: LocalRun,
     outcome: anyhow::Result<native_music_jobs::ShapedOutput>,
     stop: Option<&AtomicBool>,
+    yue_codes: Option<String>,
 ) {
     let mut jobs = state.jobs.write().await;
     let Some(job) = jobs.get_mut(id) else { return };
@@ -1285,8 +1355,9 @@ async fn complete(
         LocalCompletion::Finish => {}
     }
     use native_music_jobs::RecipeFailure;
+    let fixed_frame_duration = yue_codes.is_some();
     let (outcome, failure) = match outcome {
-        Ok(output) => (save(&state.library, job, profile, output), RecipeFailure::Import),
+        Ok(output) => (save(&state.library, job, profile, output, yue_codes), RecipeFailure::Import),
         Err(error) => {
             let reason = RecipeFailure::from_error(&error);
             (Err(error), reason)
@@ -1301,9 +1372,11 @@ async fn complete(
             {
                 studio_log!("[ERROR] adding audio.cpp song to playlist: {error:#}");
             }
-            job.duration_seconds = imported.song.metadata["duration_seconds"]
-                .as_f64()
-                .unwrap_or(job.duration_seconds);
+            if !fixed_frame_duration {
+                job.duration_seconds = imported.song.metadata["duration_seconds"]
+                    .as_f64()
+                    .unwrap_or(job.duration_seconds);
+            }
             job.generation_settings = imported.song.generation_settings.clone();
             let song = CompletedSong {
                 audio_url: format!("/v1/library/media/{id}"),

@@ -35,6 +35,68 @@ fn matches_pin(path: &FsPath, size: u64, sha: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn complete_request() -> CreateMusicJobRequest {
+        CreateMusicJobRequest {
+            style: "rock".into(),
+            lyrics: "one line".into(),
+            parameters: [("semantic_mode".into(), Value::from("complete"))].into(),
+            semantic_tokens: Some("0, 32767".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn complete_renders_only_supplied_frames_while_prefix_continues() {
+        let mut request = complete_request();
+        let body = task(&request).unwrap();
+        assert_eq!(body["options"], serde_json::json!({
+            "style":"rock", "cot":"off", "semantic_codes":"[0,32767]"
+        }));
+        assert_eq!(body["lyrics"], "one line");
+        assert_eq!(body["duration_seconds"], 0.08);
+        request.parameters.clear();
+        let prefix = task(&request).unwrap();
+        assert_eq!(prefix["options"], serde_json::json!({
+            "style":"rock", "cot":"full", "semantic_prefix":"[0,32767]", "semantic_max_tokens":"750"
+        }));
+    }
+
+    #[test]
+    fn complete_requires_valid_csv_and_at_most_7500_frames() {
+        let mut request = complete_request();
+        request.semantic_tokens = None;
+        assert!(task(&request).is_err());
+        for invalid in ["", " ", ",0", "0,", "0, ,1", "0,,1", "-1", "+1", "32768", "65536", "1.5"] {
+            request.semantic_tokens = Some(invalid.into());
+            assert!(task(&request).is_err(), "{invalid:?}");
+        }
+        request.semantic_tokens = Some(vec!["0"; 7500].join(","));
+        assert_eq!(task(&request).unwrap()["duration_seconds"], 300.0);
+        request.semantic_tokens.as_mut().unwrap().push_str(",0");
+        assert!(task(&request).is_err());
+    }
+
+    #[test]
+    fn complete_rejects_composition_and_unknown_modes() {
+        for request in [
+            CreateMusicJobRequest { abc: Some("X:1".into()), ..complete_request() },
+            CreateMusicJobRequest { abc_continue: true, ..complete_request() },
+            CreateMusicJobRequest { abc_sampling: Some(Default::default()), ..complete_request() },
+            CreateMusicJobRequest { semantic_sampling: Some(Default::default()), ..complete_request() },
+            CreateMusicJobRequest { cot: Some("melody".into()), ..complete_request() },
+            CreateMusicJobRequest { cfg_scale: Some(21.0), ..complete_request() },
+            CreateMusicJobRequest { steps: Some(0), ..complete_request() },
+            CreateMusicJobRequest { seed: Some(-1), ..complete_request() },
+        ] {
+            assert!(task(&request).is_err());
+        }
+        for mode in [Value::Null, Value::from("prefix"), Value::from(true)] {
+            let mut request = complete_request();
+            request.parameters.insert("semantic_mode".into(), mode);
+            assert!(task(&request).is_err());
+        }
+    }
+
     #[test]
     fn right_size_and_gguf_magic_do_not_adopt_corrupt_weights() {
         let directory = tempfile::tempdir().unwrap();
@@ -90,6 +152,19 @@ pub(super) fn entry(path: PathBuf) -> ModelEntry {
     }
 }
 
+pub(super) fn complete_codes(tokens: &str) -> anyhow::Result<Vec<u16>> {
+    let mut codes = Vec::new();
+    for token in tokens.split(',') {
+        ensure!(codes.len() < 7500, "YuE2 accepts at most 7500 complete frames.");
+        let token = token.trim();
+        let code = token.parse::<u16>().ok()
+            .filter(|&code| code < 32768 && !token.starts_with('+'))
+            .context("Enter comma-separated YuE2 codes from 0 to 32767 without gaps.")?;
+        codes.push(code);
+    }
+    Ok(codes)
+}
+
 pub(super) fn task(request: &CreateMusicJobRequest) -> anyhow::Result<Value> {
     ensure!(
         !request.style.trim().is_empty(),
@@ -97,16 +172,41 @@ pub(super) fn task(request: &CreateMusicJobRequest) -> anyhow::Result<Value> {
     );
     ensure!(
         request.adapters.is_empty() && request.cover_of.is_none() && !request.abc_continue,
-        "This YuE2 audio.cpp profile accepts style, lyrics and a complete ABC score or semantic prefix."
+        "This YuE2 audio.cpp profile does not support adapters, covers or ABC continuation."
     );
     let seed = request.seed.unwrap_or(1234);
     let steps = request.steps.unwrap_or(8);
-    let duration = request.duration_seconds.unwrap_or(30.0);
-    let cot = request.cot.as_deref().unwrap_or("full");
     ensure!(
-        seed >= 0 && (1..=100).contains(&steps) && (1.0..=300.0).contains(&duration),
-        "Enter a nonnegative seed, 1–100 steps and a duration between 1 and 300 seconds."
+        seed >= 0 && (1..=100).contains(&steps),
+        "Enter a nonnegative seed and 1–100 steps."
     );
+    let mut body = serde_json::json!({"lyrics":request.lyrics,"seed":seed,"num_inference_steps":steps});
+    if let Some(cfg) = request.cfg_scale {
+        ensure!(
+            (0.0..=20.0).contains(&cfg),
+            "YuE2 guidance must be between 0 and 20."
+        );
+        body["guidance_scale"] = serde_json::json!(cfg);
+    }
+    if let Some(mode) = request.parameters.get("semantic_mode") {
+        ensure!(mode == "complete", "Unknown YuE2 semantic_mode.");
+        ensure!(
+            request.abc.is_none() && request.abc_sampling.is_none()
+                && request.semantic_sampling.is_none()
+                && request.cot.as_deref().is_none_or(|cot| cot == "off"),
+            "Complete YuE2 codes require cot=off and no ABC or sampling settings."
+        );
+        let codes = complete_codes(request.semantic_tokens.as_deref()
+            .context("Complete YuE2 rendering requires semantic tokens.")?)?;
+        body["duration_seconds"] = Value::from(codes.len() as f64 / SEMANTIC_FRAMES_PER_SECOND);
+        body["options"] = serde_json::json!({
+            "style": request.style, "cot": "off", "semantic_codes": serde_json::to_string(&codes)?
+        });
+        return Ok(body);
+    }
+    let duration = request.duration_seconds.unwrap_or(30.0);
+    ensure!((1.0..=300.0).contains(&duration), "Enter a duration between 1 and 300 seconds.");
+    let cot = request.cot.as_deref().unwrap_or("full");
     ensure!(
         matches!(cot, "off" | "melody" | "full"),
         "Choose a valid YuE2 planning mode."
@@ -167,13 +267,6 @@ pub(super) fn task(request: &CreateMusicJobRequest) -> anyhow::Result<Value> {
         options["semantic_min_tokens"] = serde_json::json!(minimum.to_string());
         options["semantic_max_tokens"] = serde_json::json!(maximum.to_string());
     }
-    let mut body = serde_json::json!({"lyrics":request.lyrics,"seed":seed,"num_inference_steps":steps,"options":options});
-    if let Some(cfg) = request.cfg_scale {
-        ensure!(
-            (0.0..=20.0).contains(&cfg),
-            "YuE2 guidance must be between 0 and 20."
-        );
-        body["guidance_scale"] = serde_json::json!(cfg);
-    }
+    body["options"] = options;
     Ok(body)
 }
