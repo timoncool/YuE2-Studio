@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/timoncool/HOT-Step-CPP.git",
+  "commit": "60b27f5ca0b176d5ee20c98f28058e4dc89761db",
+  "license": "MIT",
+  "source_dir": "engine",
+  "target": "ace-train",
+  "shipped_as": "music-train.exe",
+  "release_tag": "hotstep-tools-60b27f5c-xcr0",
+  "asset": "hotstep-tools-60b27f5c-xcr0-cuda-windows-x64.zip",
+  "bytes": 126977945,
+  "linux_asset": "hotstep-tools-60b27f5c-xcr0-cuda-linux-x64.tar.gz",
+  "linux_bytes": 540593201,
+  "linux_sha256": "355602bc00ab0090aa658e1e82de6ebbdcdd695299e623daa724551003e453cb",
+  "linux_cuda12_asset": "hotstep-tools-60b27f5c-xcr0-cuda12-linux-x64.tar.gz",
+  "linux_cuda12_bytes": 760942674,
+  "linux_cuda12_sha256": "7ad320086ffb49b352cf8b96f07defdba22e0b4cb6484f9d543444385d998ae5",
+  "caption_asset": "ace-caption-60b27f5c-xcr0-windows-x64.zip",
+  "caption_bytes": 4133847,
+  "cuda12_backend_tag": "hotstep-trainer-60b27f5c-cuda12",
+  "cuda12_backend_asset": "hotstep-trainer-cuda12-backend-windows-x64.zip",
+  "cuda12_backend_bytes": 116442585,
+  "cuda_architectures": "75-real;80-real;86-real;89-real;90-real;120a-real"
+}

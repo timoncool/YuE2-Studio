@@ -680,7 +680,7 @@ impl Training {
     }
 
     pub(crate) fn flash_trainer(&self) -> Result<(PathBuf, super::TrainerIdentity)> {
-        let (trainer, identity) = self.select_builtin_trainer(None, false, false)?;
+        let (trainer, identity) = self.select_builtin_trainer(None, false, super::BuiltinPackage::Current)?;
         ensure!(
             identity.supports_native_bases() && corpus_program(&trainer).is_file(),
             "Install the HOT-Step training pack with Flash support."

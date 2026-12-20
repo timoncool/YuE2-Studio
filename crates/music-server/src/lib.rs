@@ -5027,15 +5027,15 @@ async fn install_training_base(State(state): State<AppState>, Path(id): Path<Str
         }
         return Ok(Json(serde_json::json!({ "started": started || needed })));
     }
-    let retained = training::retained_choice(query.trainer_id.as_deref()).map_err(training_error)?;
-    state.training.validate_version_install(retained, &id).map_err(training_error)?;
+    let package = training::builtin_choice(query.trainer_id.as_deref()).map_err(training_error)?;
+    state.training.validate_version_install(package, &id).map_err(training_error)?;
     let background = state.clone();
     tokio::spawn(async move {
-        if let Err(error) = background.training.install_base(&id, retained).await {
+        if let Err(error) = background.training.install_base(&id, package).await {
             eprintln!("[ERROR] training base: {error:#}");
             return;
         }
-        finish_training_install(&background, training::BASE_SCOPE, retained, true).await;
+        finish_training_install(&background, training::BASE_SCOPE, package, true).await;
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
@@ -5063,7 +5063,7 @@ async fn install_flash_training(State(state): State<AppState>) -> Result<Json<Va
             state.training.downloader().fail_attempt(training::SCOPE, attempt, format!("Flash training tools: {error:#}"));
             return;
         }
-        finish_training_install(&state, training::SCOPE, false, false).await;
+        finish_training_install(&state, training::SCOPE, training::BuiltinPackage::Current, false).await;
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
@@ -5080,16 +5080,16 @@ async fn install_training_pack(State(state): State<AppState>) -> Result<Json<Val
             eprintln!("[ERROR] training pack: {error:#}");
             return;
         }
-        finish_training_install(&background, training::SCOPE, false, true).await;
+        finish_training_install(&background, training::SCOPE, training::BuiltinPackage::Current, true).await;
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
 
-async fn finish_training_install(state: &AppState, scope: &str, retained: bool, separator: bool) {
+async fn finish_training_install(state: &AppState, scope: &str, package: training::BuiltinPackage, separator: bool) {
     if cfg!(windows) {
         let build = trainer_cuda_build();
         if build == Some(hardware::CudaBuild::Cuda12)
-            && let Err(error) = state.training.downloader().install_all(scope, &[training::trainer_backend(retained)]).await
+            && let Err(error) = state.training.downloader().install_all(scope, &[training::trainer_backend(package)]).await
         {
             eprintln!("[ERROR] HOT-Step CUDA 12 backend: {error:#}");
             return;
