@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SoundEffectsTool } from './SoundEffectsTool';
 import { queryClient } from '../services/studioQueries';
 
+let language = 'en';
 vi.mock('../context/I18nContext', () => ({
-  useI18n: () => ({ language: 'en', t: (key: string) => key }),
+  useI18n: () => ({ language, t: (key: string) => key }),
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,11 +44,26 @@ function edit(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 }
 
 afterEach(() => {
+  language = 'en';
   act(() => root?.unmount());
   host?.remove();
   queryClient.removeQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('shows the Slovenian effect description and supported prompt languages', async () => {
+  language = 'sl';
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/tools/devices'
+    ? { tools: devices } : { ...model, ready: true, missing: [], missing_bytes: 0 })));
+  await renderTool();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(host.textContent).toContain('Zvočni učinki');
+  expect(host.textContent).toContain('Iz opisa ustvari kratek zvok, na primer korake, dež ali loputanje vrat.');
+  expect(host.textContent).toContain('Opis zvoka');
+  expect(host.textContent).toContain('Model razume angleščino in kitajščino.');
+  expect(button('Ustvari zvočni učinek').disabled).toBe(true);
 });
 
 it('keeps Create disabled until the effect model is ready, then sends the description', async () => {

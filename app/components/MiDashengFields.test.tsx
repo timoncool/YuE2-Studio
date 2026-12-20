@@ -3,7 +3,30 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { MiDashengFields, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }) }));
+let language = 'en';
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language }) }));
+
+it('shows Slovenian scene labels, examples and advice for omitting speech', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  language = 'sl';
+  try {
+    act(() => root.render(<MiDashengFields value={restoreMiDashengPrompt({})} controlClassName="" onChange={vi.fn()} />));
+    const fields = [...host.querySelectorAll('textarea')];
+    expect(fields.map(field => field.placeholder)).toEqual([
+      'npr. Deževna ulica ponoči', 'npr. Počasna bluesovska kitara', 'npr. Hvala, da ste se oglasili',
+      'npr. Topel, utrujen moški glas', 'npr. Kovanci v kovčku za kitaro', 'npr. Dež, promet v daljavi',
+    ]);
+    const labels = ['Opis prizora', 'Glasba', 'Izgovorjene besede', 'Glas in podajanje', 'Zvočni učinki', 'Vzdušje'];
+    fields.forEach((field, index) => expect(field.closest('label')?.textContent).toContain(labels[index]));
+    expect(host.textContent).toContain('Izgovorjene besede pustite prazne, da izpustite govor.');
+  } finally {
+    language = 'en';
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it('restores each layer and lets music, effects and ambience submit without speech', () => {
   const host = document.createElement('div');

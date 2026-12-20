@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ControlFoleyTool } from './ControlFoleyTool';
 import { queryClient } from '../services/studioQueries';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+let language = 'en';
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language, t: (key: string) => key }) }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -29,12 +30,26 @@ async function renderTool() {
 }
 
 afterEach(() => {
+  language = 'en';
   act(() => root?.unmount());
   host?.remove();
   queryClient.removeQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
   queryClient.removeQueries({ queryKey: ['audio-install-attempt', catalogueUrl], exact: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('shows Slovenian video selection guidance before choosing a local clip', async () => {
+  language = 'sl';
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    Response.json(url === '/v1/tools/devices' ? { tools: devices } : model)));
+  await renderTool();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(host.textContent).toContain('Iz slike in po želji kratkega opisa ustvari zvok videa, na primer korake, udarce in zvoke okolja.');
+  expect(button('Izberite video').getAttribute('aria-label')).toBe('Izvirni video: Izberite video');
+  expect(host.textContent).toContain('Opis zvoka (neobvezno)');
+  expect(button('Ustvari zvok').disabled).toBe(true);
 });
 
 it('uploads the original clip and sends the stored name to ControlFoley', async () => {
