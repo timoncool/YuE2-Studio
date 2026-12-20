@@ -1,5 +1,38 @@
-import { describe, expect, it } from 'vitest';
-import { SCORE_STRENGTH_LIMIT, scoreStrength, usesFromSettings } from './adapters';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deleteAdapter, fetchAdapters, installCatalogAdapters, updateAdapter, SCORE_STRENGTH_LIMIT, scoreStrength, usesFromSettings } from './adapters';
+
+describe('adapter library routes', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([undefined, 'yue2-cpp', 'minimaxmusic-cpp', 'acestep-cpp'] as const)('uses the exact library path for %s', async family => {
+    const base = !family || family === 'yue2-cpp' ? '/v1/adapters' : '/v1/adapters/families/' + family;
+    const state = base === '/v1/adapters' ? {} : { family, model: null };
+    const send = vi.fn(async () => Response.json(state));
+    vi.stubGlobal('fetch', send);
+    expect(await fetchAdapters(family)).toEqual(state);
+    await installCatalogAdapters(['a/b'], family);
+    const patch = { name: 'Test', scales: { dit: 0 } };
+    await updateAdapter('a/b', patch, family);
+    await deleteAdapter('a/b', family);
+    expect(send.mock.calls).toEqual([
+      [base, expect.objectContaining({ headers: expect.anything() })],
+      [base + '/install', expect.objectContaining({ method: 'POST', body: '{"ids":["a/b"]}' })],
+      [base + '/a%2Fb', expect.objectContaining({ method: 'PATCH', body: JSON.stringify(patch) })],
+      [base + '/a%2Fb', { method: 'DELETE' }],
+    ]);
+  });
+
+  it('rejects missing, foreign and unavailable libraries without retrying YuE2', async () => {
+    const send = vi.fn().mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ family: 'acestep-cpp' }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', send);
+    await expect(fetchAdapters('minimaxmusic-cpp')).rejects.toThrow('minimaxmusic-cpp');
+    await expect(fetchAdapters('minimaxmusic-cpp')).rejects.toThrow('acestep-cpp');
+    await expect(fetchAdapters('minimaxmusic-cpp')).rejects.toThrow('404');
+    expect(send.mock.calls.map(([url]) => url)).toEqual(Array(3).fill('/v1/adapters/families/minimaxmusic-cpp'));
+  });
+});
 
 describe('restoring adapter strengths', () => {
   it('merges exact saved IDs in first-seen order, keeping the last finite value for each slot', () => {

@@ -70,7 +70,11 @@ export interface AdapterDownload {
   error?: string | null;
 }
 
+export const ADAPTER_FAMILIES = ['yue2-cpp', 'acestep-cpp', 'minimaxmusic-cpp'] as const;
+export type AdapterFamily = typeof ADAPTER_FAMILIES[number];
+
 export interface AdapterState {
+  family?: AdapterFamily;
   hub_families?: Record<string, string>;
   catalogue_sequence?: number;
   slots: AdapterSlot[];
@@ -110,15 +114,23 @@ export function localized(text: AdapterText | undefined, language: Language): st
   return text[language] || text.en || Object.values(text).find(Boolean) || '';
 }
 
-export async function fetchAdapters(): Promise<AdapterState> {
-  const response = await fetch('/v1/adapters', { headers: SELF_READ });
+function libraryPath(family: AdapterFamily): string {
+  return family === 'yue2-cpp' ? '/v1/adapters' : `/v1/adapters/families/${family}`;
+}
+
+export async function fetchAdapters(family: AdapterFamily = 'yue2-cpp'): Promise<AdapterState> {
+  const response = await fetch(libraryPath(family), { headers: SELF_READ });
   if (!response.ok) throw new Error(`LoRA list: HTTP ${response.status}`);
-  return response.json();
+  const state: AdapterState = await response.json();
+  if ((family !== 'yue2-cpp' || state.family !== undefined) && state.family !== family) {
+    throw new Error(`LoRA: ${state.family} ≠ ${family}`);
+  }
+  return state;
 }
 
 /** Fetches catalogue entries as one download, the way the model screen fetches its components. */
-export async function installCatalogAdapters(ids: string[]): Promise<void> {
-  const response = await fetch('/v1/adapters/install', {
+export async function installCatalogAdapters(ids: string[], family: AdapterFamily = 'yue2-cpp'): Promise<void> {
+  const response = await fetch(`${libraryPath(family)}/install`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids }),
@@ -222,8 +234,8 @@ export async function importAdapterFolder(): Promise<{ picked: boolean; imported
   return body;
 }
 
-export async function updateAdapter(id: string, patch: { name?: string; trigger?: string; scales?: Record<string, number> }): Promise<void> {
-  const response = await fetch(`/v1/adapters/${encodeURIComponent(id)}`, {
+export async function updateAdapter(id: string, patch: { name?: string; trigger?: string; scales?: Record<string, number> }, family: AdapterFamily = 'yue2-cpp'): Promise<void> {
+  const response = await fetch(`${libraryPath(family)}/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
@@ -234,8 +246,8 @@ export async function updateAdapter(id: string, patch: { name?: string; trigger?
   }
 }
 
-export async function deleteAdapter(id: string): Promise<void> {
-  const response = await fetch(`/v1/adapters/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteAdapter(id: string, family: AdapterFamily = 'yue2-cpp'): Promise<void> {
+  const response = await fetch(`${libraryPath(family)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!response.ok && response.status !== 204) throw new Error(`LoRA delete: HTTP ${response.status}`);
 }
 
@@ -292,7 +304,7 @@ if (typeof window !== 'undefined') {
 export function useAdapterLibrary(enabled = true): AdapterLibrary {
   return useQuery({
     queryKey: adaptersKey,
-    queryFn: fetchAdapters,
+    queryFn: () => fetchAdapters(),
     enabled,
     select: (state) => ({ installed: state.installed, slots: state.slots, model: state.model ?? null }),
   }).data ?? NO_ADAPTERS;

@@ -77,12 +77,18 @@ it('shows and finds a Kaggle card immediately after applying the catalogue, igno
   }
 });
 
-it('isolates late Hub results and installs only compatible Flash files at the listed revision', async () => {
+it.each([false, true])('isolates late Hub results and installs only compatible Flash files at the listed revision (unavailable ACE-Step: %s)', async unavailable => {
   vi.useFakeTimers();
   const changed = vi.fn();
   window.addEventListener('yue:adapters-changed', changed);
-  vi.mocked(fetchAdapters).mockResolvedValue({
-    slots: [], installed: [], catalog: [], engine_checked: false, download: null, installing: [],
+  let statusFailure = false;
+  vi.mocked(fetchAdapters).mockReset().mockImplementation(async library => {
+    if (unavailable && library === 'acestep-cpp') throw new Error('HTTP 404');
+    if (statusFailure) {
+      statusFailure = false;
+      throw new Error('Status unavailable');
+    }
+    return { slots: [], installed: [], catalog: [], engine_checked: false, download: null, installing: [] };
   });
   const repo = 'owner/flash';
   const revision = 'a'.repeat(40);
@@ -109,6 +115,7 @@ it('isolates late Hub results and installs only compatible Flash files at the li
   const tick = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(1); }); };
   try {
     await act(async () => root.render(<AdaptersPage />));
+    if (unavailable) await act(async () => button('ACE-Step').click());
     act(() => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click());
     await tick();
     act(() => button('ACE Music V1 Flash').click());
@@ -119,11 +126,13 @@ it('isolates late Hub results and installs only compatible Flash files at the li
     const checks = host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]');
     expect(checks[1].disabled).toBe(true);
     act(() => checks[0].click());
-    vi.mocked(fetchAdapters).mockRejectedValueOnce(new Error('Status unavailable'));
+    statusFailure = true;
     await act(async () => button('adaptersDownloadSelected').click());
     expect(changed).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(changed).toHaveBeenCalledTimes(1);
+    act(() => checks[0].click());
+    expect(button('adaptersDownloadSelected').disabled).toBe(false);
     const post = request.mock.calls.find(([url]) => url.endsWith('/install'));
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ repo, revision, family, paths: ['good.safetensors'] });
     act(() => button('MiniMax Music 3').click());
@@ -151,6 +160,203 @@ const running: AdapterState = {
   ...terminal, installing: ['style'],
   download: { asset_id: 'style/model.safetensors', downloaded_bytes: 1, total_bytes: 10, done: false },
 };
+
+it('keeps repeated IDs local across slow reads, installs, edits and deletion', async () => {
+  vi.useFakeTimers();
+  const service = await vi.importActual<typeof import('../services/adapters')>('../services/adapters');
+  vi.mocked(fetchAdapters).mockReset().mockImplementation(service.fetchAdapters);
+  const mini = '/v1/adapters/families/minimaxmusic-cpp';
+  const ace = '/v1/adapters/families/acestep-cpp';
+  const state = (family: string, name: string) => ({
+    ...terminal, family, model: null,
+    slots: [{ id: 'dit', role: 'sound' }],
+    catalog: [{ ...terminal.catalog[0], name, model: family === 'acestep-cpp' ? 'xl' : null }],
+    installed: [{
+      id: 'same/id', engine: family, name: 'Shared', description: name, kind: 'trained',
+      slots: ['dit'], scales: { dit: 1 }, bytes: 10, origin: { type: 'trained' }, created_at: '',
+    }],
+  });
+  let finishRead!: (response: Response) => void;
+  let finishPost!: (response: Response) => void;
+  let finishPatch!: (response: Response) => void;
+  let reads = 0;
+  const send = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return new Promise<Response>(resolve => { finishPost = resolve; });
+    if (init?.method === 'PATCH') return new Promise<Response>(resolve => { finishPatch = resolve; });
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (url === mini && ++reads === 1) return new Promise<Response>(resolve => { finishRead = resolve; });
+    if (url === mini) return Response.json(state('minimaxmusic-cpp', 'Fiona'));
+    if (url === ace) return Response.json(state('acestep-cpp', 'Turbo'));
+    if (url === '/v1/adapters') return Response.json(state('yue2-cpp', 'Original'));
+    throw new Error(url);
+  });
+  vi.stubGlobal('fetch', send);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = async (label: string) => {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(label))!.click());
+  };
+  const download = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('adaptersDownloadSelected'))!;
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    expect(host.textContent).toContain('Original');
+    await click('adaptersCatalogTab');
+    await click('MiniMax Music 3');
+    expect(document.activeElement?.textContent).toBe('MiniMax Music 3');
+    expect(host.textContent).not.toContain('Original');
+    await click('ACE-Step');
+    expect(host.textContent).toContain('Turbo');
+    expect(host.textContent).toContain('XL');
+    await click('MiniMax Music 3');
+    await act(async () => finishRead(Response.json(state('minimaxmusic-cpp', 'Stale'))));
+    expect(host.textContent).toContain('Fiona');
+    expect(host.textContent).not.toContain('Stale');
+    await installStyle(host);
+    expect(send).toHaveBeenCalledWith(mini + '/install', expect.objectContaining({ body: '{"ids":["style"]}' }));
+    await click('ACE-Step');
+    expect(download().disabled).toBe(true);
+    await click('adaptersSelectAll');
+    await act(async () => finishPost(Response.json({ started: true })));
+    expect(download().disabled).toBe(false);
+    await click('adaptersInstalledTab');
+    expect(host.textContent).toContain('Turbo');
+    expect(host.textContent).not.toContain('ComfyUI');
+    expect(host.querySelector('input[type="file"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[title="adaptersRename"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="adaptersSave"]')!.click());
+    expect(send).toHaveBeenCalledWith(ace + '/same%2Fid', expect.objectContaining({ method: 'PATCH' }));
+    await click('MiniMax Music 3');
+    await act(async () => finishPatch(Response.json({ error: 'Old error' }, { status: 409 })));
+    expect(host.textContent).not.toContain('Old error');
+    expect(host.querySelector('[title="adaptersSave"]')).toBeNull();
+    expect(host.textContent).toContain('Fiona');
+    act(() => host.querySelector<HTMLButtonElement>('[title="adaptersDelete"]')!.click());
+    await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === 'adaptersDelete')!.click());
+    expect(send).toHaveBeenCalledWith(mini + '/same%2Fid', { method: 'DELETE' });
+    await click('YuE2');
+    expect(host.textContent).toContain('Original');
+    expect(host.textContent).not.toContain('Fiona');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('attributes shared progress only to the installing library and follows it past an unavailable library', async () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
+  let active = false;
+  let unavailable = false;
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    active = true;
+    unavailable = true;
+    return Response.json({ started: true });
+  }));
+  vi.mocked(fetchAdapters).mockReset().mockImplementation(async family => {
+    if (unavailable && family === 'yue2-cpp') throw new Error('HTTP 404');
+    return active ? running : terminal;
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const switchTo = async (label: string) => {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === label)!.click());
+  };
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await switchTo('MiniMax Music 3');
+    await installStyle(host);
+    expect(host.querySelector('[role="checkbox"]')).toBeNull();
+    await switchTo('ACE-Step');
+    expect(host.querySelector('[role="checkbox"]')).not.toBeNull();
+    expect(host.textContent).toContain('adaptersCancel');
+    await switchTo('YuE2');
+    expect(host.textContent).not.toContain('Style');
+    expect(host.textContent).toContain('adaptersCancel');
+    act(() => root.render(null));
+    active = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchAdapters).toHaveBeenLastCalledWith('minimaxmusic-cpp');
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:adapters-changed', changed);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('reads YuE2 immediately on remount and shows a retained MiniMax failure only in MiniMax', async () => {
+  vi.useFakeTimers();
+  let status = terminal;
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    status = running;
+    return Response.json({ started: true });
+  }));
+  vi.mocked(fetchAdapters).mockReset().mockImplementation(async family => ({
+    ...status, family, catalog: [{ ...terminal.catalog[0], name: 'Card ' + family }],
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const switchTo = async (label: string) => {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === label)!.click());
+  };
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await switchTo('MiniMax Music 3');
+    await installStyle(host);
+    await switchTo('YuE2');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    act(() => root.render(null));
+    await act(async () => root.render(<AdaptersPage />));
+    expect(host.textContent).toContain('Card yue2-cpp');
+    expect(host.textContent).not.toContain('Card minimaxmusic-cpp');
+    status = { ...terminal, download: { ...terminal.download!, error: 'MiniMax failed' } };
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await switchTo('MiniMax Music 3');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await switchTo('ACE-Step');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await switchTo('YuE2');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('refreshes Hub families and resets results on native catalogue updates before YuE2 resolves', async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(async () => Response.json({ repos: [] }));
+  vi.stubGlobal('fetch', send);
+  vi.mocked(fetchAdapters).mockReset()
+    .mockReturnValueOnce(new Promise<AdapterState>(() => {}))
+    .mockResolvedValueOnce({ ...terminal, hub_families: { orchid: 'Orchid' }, catalogue_sequence: 1 })
+    .mockResolvedValue({ ...terminal, hub_families: { orchid: 'Orchid', rose: 'Rose' }, catalogue_sequence: 2 });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'ACE-Step')!.click());
+    act(() => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(host.textContent).toContain('Orchid');
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(host.textContent).toContain('Rose');
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 async function installStyle(host: HTMLElement) {
   act(() => host.querySelector<HTMLButtonElement>('button[role="checkbox"]')!.click());
