@@ -568,7 +568,7 @@ pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), Edit
     let end = conductor.into_iter().map(|track| track.end)
         .chain(used_tracks.map(|index| song.tracks[found[index].number - 1].end))
         .chain(chord_lane.map(|track| track.end))
-        .chain(chords.last().map(|(tick, _)| tick.saturating_add(1)))
+        .chain(chords.last().filter(|(_, pitches)| pitches.is_empty()).map(|(tick, _)| tick.saturating_add(1)))
         .chain(voice.iter().chain(instrument).chain(chord_notes).map(|note| note.end))
         .chain(marker_end)
         .max().unwrap_or(0);
@@ -577,9 +577,10 @@ pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), Edit
     let mut grid = grid_of(&line_notes, song.division);
     let mut subbeats = subbeats_of(grid, &rows);
     let mut points = points_of(&rows, subbeats as i64);
-    // Preserve exact thirty-second rest boundaries even on a coarse melody.
-    let fine_rest = chords.iter().any(|(tick, pitches)| {
-        pitches.is_empty() && on_grid(*tick, song.division, 8) && !on_grid(*tick, song.division, 4)
+    // Both the rest and the next strike bound the silence, even on a coarse melody.
+    let fine_rest = chords.iter().enumerate().any(|(index, (tick, pitches))| {
+        let rest_boundary = pitches.is_empty() || (index > 0 && chords[index - 1].1.is_empty());
+        rest_boundary && on_grid(*tick, song.division, 8) && !on_grid(*tick, song.division, 4)
     });
     let chord_starts = chords.iter().map(|(tick, _)| snap_start(&points, *tick));
     if grid == 16 && (fine_rest || !chord_starts.is_sorted_by(|left, right| left < right)) {
@@ -895,6 +896,50 @@ mod chord_rest_tests {
         let (converted, _) = convert_editor(&song).unwrap();
         let read = abc::parse(&converted.abc).unwrap();
         assert_eq!(read.voices[abc::VOCAL].chords, [(Q::ZERO, "C".into()), (Q::int(2), "G".into())]);
+    }
+
+    #[test]
+    fn a_thirty_second_chord_onset_ends_the_rest_without_splitting_the_vocal() {
+        let text = score("\"Am7\"C8-\"N.C.\"C3-\"G7\"C16-C4-C|", "Z|").replace("L:1/16", "L:1/32");
+        let song = smf::read(&export::midi_of(&text).unwrap()).unwrap();
+        assert_eq!(song.division, 480);
+        let (converted, _) = convert_editor(&song).unwrap();
+        assert_eq!(converted.facts.grid, 32);
+        let read = abc::parse(&converted.abc).unwrap();
+        assert_eq!(read.voices[abc::VOCAL].chords, [
+            (Q::ZERO, "Am7".into()), (Q::int(1), "N.C.".into()), (Q::new(11, 8), "G7".into()),
+        ]);
+
+        let reopened = smf::read(&export::midi_of(&converted.abc).unwrap()).unwrap();
+        assert_eq!(reopened.division, 480);
+        let vocal = &reopened.tracks[1].notes;
+        assert_eq!(vocal.len(), 1);
+        assert_eq!((vocal[0].pitch, vocal[0].start, vocal[0].end), (60, 0, 1920));
+        let chords = &reopened.tracks[2];
+        assert!(chords.texts.contains(&(480, smf::TEXT, b"N.C.".to_vec())));
+        assert_eq!(chords.notes.len(), 8);
+        assert_eq!(chords.notes.iter().filter(|note| note.start == 0 && note.end == 480).count(), 4);
+        assert_eq!(chords.notes.iter().filter(|note| note.start == 660 && note.end == 1920).count(), 4);
+    }
+
+    #[test]
+    fn a_zero_length_triad_at_the_final_barline_does_not_add_a_bar() {
+        let text = score("\"C\"C16|", "Z|");
+        let mut song = smf::read(&export::midi_of(&text).unwrap()).unwrap();
+        assert_eq!(song.division, 480);
+        assert!(song.tracks.iter().all(|track| track.end == 1920));
+        let chords = &mut song.tracks[2];
+        assert_eq!(chords.name, b"Chords");
+        assert_eq!(chords.notes.len(), 3);
+        for note in &mut chords.notes {
+            assert_eq!(note.end, 1920);
+            note.start = note.end;
+        }
+
+        let (converted, _) = convert_editor(&song).unwrap();
+        assert_eq!(converted.facts.bars, 1);
+        let read = abc::parse(&converted.abc).unwrap();
+        assert_eq!(read.voices[abc::VOCAL].time, Q::int(4));
     }
 
     #[test]
