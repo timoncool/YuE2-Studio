@@ -2,17 +2,18 @@ import React, { useCallback, useLayoutEffect, useRef, type ComponentProps, type 
 import { createPortal } from 'react-dom';
 import { pageZoom, UI_SCALE_EVENT } from '../../services/uiScale';
 
-interface MenuProps {
+interface MenuProps extends Pick<ComponentProps<'div'>, 'onPointerEnter' | 'onPointerLeave'> {
   anchor: HTMLElement | null;
   position?: { x: number; y: number };
   label: string;
   onClose: () => void;
   portal?: HTMLElement | false;
+  preview?: boolean;
   children: ReactNode;
 }
 
 interface MenuItemProps extends Omit<ComponentProps<'button'>, 'role'> {
-  role?: 'menuitem' | 'menuitemradio';
+  role?: 'menuitem' | 'menuitemradio' | 'button';
   icon?: ReactNode;
   label?: ReactNode;
   danger?: boolean;
@@ -25,7 +26,8 @@ const SCROLL_ROUNDING_TOLERANCE = 1;
 const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
 
 function enabledItems(menu: HTMLElement) {
-  return [...menu.querySelectorAll<HTMLElement>(ITEM_SELECTOR)].filter(item =>
+  const selector = menu.getAttribute('role') === 'group' ? 'button' : ITEM_SELECTOR;
+  return [...menu.querySelectorAll<HTMLElement>(selector)].filter(item =>
     !item.matches(':disabled, [aria-disabled="true"]') &&
     !item.closest('[hidden], [inert]') &&
     item.checkVisibility?.({ visibilityProperty: true }) !== false,
@@ -44,7 +46,9 @@ function focusItem(menu: HTMLElement, item: HTMLElement, scaleY: number) {
   revealItem(menu, item, scaleY);
 }
 
-export function Menu({ anchor, position, label, onClose, portal, children }: MenuProps) {
+export function Menu({
+  anchor, position, label, onClose, portal, preview = false, onPointerEnter, onPointerLeave, children,
+}: MenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const originRef = useRef<HTMLDivElement>(null);
   const scaleYRef = useRef(1);
@@ -146,11 +150,16 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     const menu = menuRef.current;
     if (!menu) return;
 
+    closing.current = false;
+    if (preview) {
+      openerRef.current = null;
+      return;
+    }
+
     const previous = document.activeElement;
     openerRef.current = anchor && (anchor.tabIndex >= 0 || anchor.hasAttribute('tabindex'))
       ? anchor
       : previous instanceof HTMLElement ? previous : null;
-    closing.current = false;
     const first = enabledItems(menu)[0];
     if (first) focusItem(menu, first, scaleYRef.current);
     else menu.focus({ preventScroll: true });
@@ -162,7 +171,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
         opener.focus({ preventScroll: true });
       }
     };
-  }, [anchor, portal]);
+  }, [anchor, portal, preview]);
 
   const close = useCallback((restoreFocus: boolean) => {
     if (closing.current) return;
@@ -201,7 +210,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     if (!menu) return;
 
     const opener = openerRef.current;
-    const onPointerDown = (event: PointerEvent) => {
+    const onOutside = (event: Event) => {
       const path = event.composedPath();
       if (!path.includes(menu) && !(anchor && path.includes(anchor))) close(false);
     };
@@ -215,21 +224,35 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       if (next instanceof Node && (menu.contains(next) || anchor?.contains(next))) return;
       close(false);
     };
-    const onOpenerKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && event.composedPath()[0] === opener) onEscape(event);
+    const onOutsideKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (preview && (event.defaultPrevented ||
+        document.querySelector('[role="menu"], [role="listbox"], [role="combobox"][aria-expanded="true"]'))) {
+        // Dismiss the preview without consuming the focused popup's Escape.
+        close(false);
+        return;
+      }
+      const path = event.composedPath();
+      if (preview ? !path.includes(menu) : path[0] === opener) onEscape(event);
     };
 
-    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('scroll', onScroll, true);
-    opener?.addEventListener('keydown', onOpenerKeyDown);
+    if (preview) {
+      document.addEventListener('focusin', onOutside, true);
+      window.addEventListener('keydown', onOutsideKeyDown, true);
+    } else opener?.addEventListener('keydown', onOutsideKeyDown);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointerdown', onOutside, true);
       document.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('scroll', onScroll, true);
-      opener?.removeEventListener('keydown', onOpenerKeyDown);
+      if (preview) {
+        document.removeEventListener('focusin', onOutside, true);
+        window.removeEventListener('keydown', onOutsideKeyDown, true);
+      } else opener?.removeEventListener('keydown', onOutsideKeyDown);
     };
-  }, [anchor, close, onEscape, portal]);
+  }, [anchor, close, onEscape, portal, preview]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
@@ -275,12 +298,15 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
   const menu = (
     <div
       ref={menuRef}
-      role="menu"
+      role={preview ? 'group' : 'menu'}
       aria-label={label}
       tabIndex={-1}
       className="fixed z-200 w-52 overflow-y-auto overscroll-contain before:block before:h-1.5 after:block after:h-1.5
         bg-zinc-900 rounded-xl shadow-2xl ring-1 ring-inset ring-white/10 animate-in fade-in duration-150
         data-[side=above]:slide-in-from-bottom-2 data-[side=below]:slide-in-from-top-2"
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onMouseDown={preview ? event => event.preventDefault() : undefined}
       onClick={event => event.stopPropagation()}
       onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
       onKeyDown={onKeyDown}

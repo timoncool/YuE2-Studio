@@ -78,6 +78,40 @@ describe('Menu', () => {
     expect(ancestorClick).not.toHaveBeenCalled();
   });
 
+  it('leaves focus and typing with the current control until a preview becomes a regular menu', () => {
+    const close = vi.fn();
+    outside.focus();
+    function render(preview: boolean) {
+      act(() => root.render(
+        <Menu anchor={anchor} label="Actions" preview={preview} onClose={close}>
+          <MenuItem role={preview ? 'button' : 'menuitem'} disabled>Unavailable</MenuItem>
+          <MenuItem role={preview ? 'button' : 'menuitem'}>First</MenuItem>
+        </Menu>,
+      ));
+    }
+
+    render(true);
+    const menu = document.querySelector('[role="group"]')!;
+    expect(document.querySelector('[role="menu"], [role="listbox"], [role="dialog"]')).toBeNull();
+    const first = menu.querySelectorAll('button')[1];
+    expect(document.activeElement).toBe(outside);
+    expect(press(outside, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(press(outside, ' ').defaultPrevented).toBe(false);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    act(() => { first.dispatchEvent(down); });
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(outside);
+
+    render(false);
+    expect(menu.getAttribute('role')).toBe('menu');
+    expect(document.activeElement).toBe(first);
+    expect(close).not.toHaveBeenCalled();
+    expect(press(first, 'Escape').defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(anchor);
+    anchor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+  });
+
   it('lets a toggle click close the menu after focus returns to the opener', () => {
     function Example() {
       const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
