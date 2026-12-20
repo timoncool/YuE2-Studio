@@ -3233,14 +3233,14 @@
       {
         "id": "hotstep-flash-q4_k_m",
         "label": {
-          "en": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "ru": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "zh": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "ja": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "ko": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "pt": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "hu": "ACE Music V1 Flash · HOT-Step · Q4_K_M",
-          "de": "ACE Music V1 Flash · HOT-Step · Q4_K_M"
+          "en": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "ru": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "zh": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "ja": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "ko": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "pt": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "hu": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M"
         },
         "roles": {
           "lm": "ace-music-flash-lm-q4_k_m",
@@ -4011,14 +4011,14 @@
       {
         "id": "hotstep-flash-q8_0",
         "label": {
-          "en": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "ru": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "zh": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "ja": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "ko": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "pt": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "hu": "ACE Music V1 Flash · HOT-Step · Q8_0",
-          "de": "ACE Music V1 Flash · HOT-Step · Q8_0"
+          "en": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "ru": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "zh": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "ja": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "ko": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "pt": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "hu": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0"
         },
         "roles": {
           "lm": "ace-music-flash-lm-q8_0",
@@ -4792,14 +4792,14 @@
       {
         "id": "hotstep-flash-bf16",
         "label": {
-          "en": "ACE Music V1 Flash · HOT-Step · BF16",
-          "ru": "ACE Music V1 Flash · HOT-Step · BF16",
-          "zh": "ACE Music V1 Flash · HOT-Step · BF16",
-          "ja": "ACE Music V1 Flash · HOT-Step · BF16",
-          "ko": "ACE Music V1 Flash · HOT-Step · BF16",
-          "pt": "ACE Music V1 Flash · HOT-Step · BF16",
-          "hu": "ACE Music V1 Flash · HOT-Step · BF16",
-          "de": "ACE Music V1 Flash · HOT-Step · BF16"
+          "en": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "ru": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "zh": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "ja": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "ko": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "pt": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "hu": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · BF16"
         },
         "roles": {
           "lm": "ace-music-flash-lm-bf16",
@@ -5572,14 +5572,14 @@
       {
         "id": "acemusic-flash-q8_0",
         "label": {
-          "en": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "ru": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "zh": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "ja": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "ko": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "pt": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "hu": "ACE Music V1 Flash · Serveurperso · Q8_0",
-          "de": "ACE Music V1 Flash · Serveurperso · Q8_0"
+          "en": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "ru": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "zh": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "ja": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "ko": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "pt": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "hu": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q8_0"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q8_0",
@@ -6130,14 +6130,14 @@
           "presets": [
             {
               "label": {
-                "en": "Serveurperso · Q8_0",
-                "ru": "Serveurperso · Q8_0",
-                "zh": "Serveurperso · Q8_0",
-                "ja": "Serveurperso · Q8_0",
-                "ko": "Serveurperso · Q8_0",
-                "pt": "Serveurperso · Q8_0",
-                "hu": "Serveurperso · Q8_0",
-                "de": "Serveurperso · Q8_0"
+                "en": "acemusic.cpp · Q8_0",
+                "ru": "acemusic.cpp · Q8_0",
+                "zh": "acemusic.cpp · Q8_0",
+                "ja": "acemusic.cpp · Q8_0",
+                "ko": "acemusic.cpp · Q8_0",
+                "pt": "acemusic.cpp · Q8_0",
+                "hu": "acemusic.cpp · Q8_0",
+                "de": "acemusic.cpp · Q8_0"
               },
               "parameters": {
                 "stream": true,
@@ -6341,14 +6341,14 @@
       {
         "id": "acemusic-flash-bf16",
         "label": {
-          "en": "ACE Music V1 Flash · Serveurperso · BF16",
-          "ru": "ACE Music V1 Flash · Serveurperso · BF16",
-          "zh": "ACE Music V1 Flash · Serveurperso · BF16",
-          "ja": "ACE Music V1 Flash · Serveurperso · BF16",
-          "ko": "ACE Music V1 Flash · Serveurperso · BF16",
-          "pt": "ACE Music V1 Flash · Serveurperso · BF16",
-          "hu": "ACE Music V1 Flash · Serveurperso · BF16",
-          "de": "ACE Music V1 Flash · Serveurperso · BF16"
+          "en": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "ru": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "zh": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "ja": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "ko": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "pt": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "hu": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "de": "ACE Music V1 Flash · acemusic.cpp · BF16"
         },
         "roles": {
           "lm": "ace-flash-am-lm-bf16",
@@ -6899,14 +6899,14 @@
           "presets": [
             {
               "label": {
-                "en": "Serveurperso · BF16",
-                "ru": "Serveurperso · BF16",
-                "zh": "Serveurperso · BF16",
-                "ja": "Serveurperso · BF16",
-                "ko": "Serveurperso · BF16",
-                "pt": "Serveurperso · BF16",
-                "hu": "Serveurperso · BF16",
-                "de": "Serveurperso · BF16"
+                "en": "acemusic.cpp · BF16",
+                "ru": "acemusic.cpp · BF16",
+                "zh": "acemusic.cpp · BF16",
+                "ja": "acemusic.cpp · BF16",
+                "ko": "acemusic.cpp · BF16",
+                "pt": "acemusic.cpp · BF16",
+                "hu": "acemusic.cpp · BF16",
+                "de": "acemusic.cpp · BF16"
               },
               "parameters": {
                 "stream": true,
@@ -7109,14 +7109,14 @@
       {
         "id": "acemusic-flash-q6_k",
         "label": {
-          "en": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "ru": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "zh": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "ja": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "ko": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "pt": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "hu": "ACE Music V1 Flash · Serveurperso · Q6_K",
-          "de": "ACE Music V1 Flash · Serveurperso · Q6_K"
+          "en": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "ru": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "zh": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "ja": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "ko": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "pt": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "hu": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q6_K"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q6_k",
@@ -7667,14 +7667,14 @@
           "presets": [
             {
               "label": {
-                "en": "Serveurperso · Q6_K",
-                "ru": "Serveurperso · Q6_K",
-                "zh": "Serveurperso · Q6_K",
-                "ja": "Serveurperso · Q6_K",
-                "ko": "Serveurperso · Q6_K",
-                "pt": "Serveurperso · Q6_K",
-                "hu": "Serveurperso · Q6_K",
-                "de": "Serveurperso · Q6_K"
+                "en": "acemusic.cpp · Q6_K",
+                "ru": "acemusic.cpp · Q6_K",
+                "zh": "acemusic.cpp · Q6_K",
+                "ja": "acemusic.cpp · Q6_K",
+                "ko": "acemusic.cpp · Q6_K",
+                "pt": "acemusic.cpp · Q6_K",
+                "hu": "acemusic.cpp · Q6_K",
+                "de": "acemusic.cpp · Q6_K"
               },
               "parameters": {
                 "stream": true,
@@ -7878,14 +7878,14 @@
       {
         "id": "acemusic-flash-q5_k_m",
         "label": {
-          "en": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "ru": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "zh": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "ja": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "ko": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "pt": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "hu": "ACE Music V1 Flash · Serveurperso · Q5_K_M",
-          "de": "ACE Music V1 Flash · Serveurperso · Q5_K_M"
+          "en": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "ru": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "zh": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "ja": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "ko": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "pt": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "hu": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q5_k_m",
@@ -8436,14 +8436,14 @@
           "presets": [
             {
               "label": {
-                "en": "Serveurperso · Q5_K_M",
-                "ru": "Serveurperso · Q5_K_M",
-                "zh": "Serveurperso · Q5_K_M",
-                "ja": "Serveurperso · Q5_K_M",
-                "ko": "Serveurperso · Q5_K_M",
-                "pt": "Serveurperso · Q5_K_M",
-                "hu": "Serveurperso · Q5_K_M",
-                "de": "Serveurperso · Q5_K_M"
+                "en": "acemusic.cpp · Q5_K_M",
+                "ru": "acemusic.cpp · Q5_K_M",
+                "zh": "acemusic.cpp · Q5_K_M",
+                "ja": "acemusic.cpp · Q5_K_M",
+                "ko": "acemusic.cpp · Q5_K_M",
+                "pt": "acemusic.cpp · Q5_K_M",
+                "hu": "acemusic.cpp · Q5_K_M",
+                "de": "acemusic.cpp · Q5_K_M"
               },
               "parameters": {
                 "stream": true,

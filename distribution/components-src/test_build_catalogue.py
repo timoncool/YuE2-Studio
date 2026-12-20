@@ -38,6 +38,32 @@ class BuildCatalogueTest(unittest.TestCase):
                 self.assertEqual(self.published.read_bytes(), b'{"sequence":17}')
                 self.assertEqual(self.signature.read_bytes(), b"original signature")
 
+    def test_flash_profile_labels_and_settings_identity(self):
+        sets = json.loads(Path(__file__).with_name("ace-music.json").read_bytes())["sets"]
+        languages = ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de")
+        engines = {
+            "hotstep": ("HOT-Step-CPP", "HOT-Step", ("Q4_K_M", "Q8_0", "BF16")),
+            "acemusic-cpp": ("acemusic.cpp", "Serveurperso · acemusic.cpp", ("Q8_0", "BF16", "Q6_K", "Q5_K_M")),
+            "audio.cpp": ("audio.cpp", "audio.cpp", ("Q4_0", "Q8_0", "F16")),
+        }
+        for engine, (display_name, settings_title, variants) in engines.items():
+            profiles = sets[engine]
+            self.assertCountEqual([profile["recipe"]["variant"] for profile in profiles], variants)
+            for profile in profiles:
+                recipe = profile["recipe"]
+                variant = recipe["variant"]
+                with self.subTest(engine=engine, variant=variant):
+                    label = f"ACE Music V1 Flash · {display_name} · {variant}"
+                    self.assertEqual(profile["label"], dict.fromkeys(languages, label))
+                    self.assertEqual(recipe["engine_title"], settings_title)
+                    self.assertNotIn("engine_key", recipe)
+                    preset = recipe["presets"][0]
+                    if engine == "acemusic-cpp":
+                        self.assertIs(recipe["default_for_family"], variant == "Q8_0")
+                        self.assertEqual(preset["label"], dict.fromkeys(languages, f"acemusic.cpp · {variant}"))
+                    elif engine == "hotstep":
+                        self.assertEqual(preset["parameters"]["sampler_mode"], "midpoint")
+
     def test_checked_in_tables_build_to_explicit_output(self):
         subprocess.run([sys.executable, "-I", self.builder, self.output], check=True, capture_output=True)
         generated = json.loads(self.output.read_bytes())
