@@ -18,7 +18,25 @@ describe('DJ native stem separation', () => {
     }
   });
 
-  it.each(['deformer_s', 'deformer_m'] as const)('installs and starts %s without writing settings', async engine => {
+  it('requires literal SW readiness regardless of selection, settings or other engines', () => {
+    const status: DjSeparationStatus = {
+      engine: 'bs_roformer_sw', ready: true, run: null,
+      settings: { engine: 'bs_roformer_sw', runtime: 'auto', stems: [] },
+    };
+    expect(djEngineReady(status, 'bs_roformer_sw')).toBe(false);
+    status.engines = { htdemucs: { ready: true }, roformer: { ready: true } };
+    expect(djEngineReady(status, 'bs_roformer_sw')).toBe(false);
+    for (const ready of [false, null, 'true', 1]) {
+      Object.assign(status.engines, { bs_roformer_sw: { ready } });
+      expect(djEngineReady(status, 'bs_roformer_sw')).toBe(false);
+    }
+    status.engine = 'htdemucs';
+    status.ready = false;
+    status.engines.bs_roformer_sw = { ready: true };
+    expect(djEngineReady(status, 'bs_roformer_sw')).toBe(true);
+  });
+
+  it.each(['deformer_s', 'deformer_m', 'bs_roformer_sw'] as const)('installs and starts %s without writing settings', async engine => {
     const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => Response.json({ started: true }));
     vi.stubGlobal('fetch', fetcher);
     await installDjSeparationEngine(engine);
@@ -67,6 +85,16 @@ describe('DJ native stem separation', () => {
       stems: ['vocals', 'drums', 'bass', 'instrumental'], run: null,
     })));
     expect(await readDjNativeStems('song-a')).toEqual([]);
+  });
+
+  it('accepts the six SW stems in run order but rejects a mix with instrumental', async () => {
+    const stems = ['bass', 'drums', 'other', 'vocals', 'guitar', 'piano'];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      stems: ['instrumental', ...stems].reverse(),
+      run: { song_id: 'song-a', done: true, stems },
+    })));
+    expect(await readDjNativeStems('song-a', stems)).toEqual(stems);
+    expect(await readDjNativeStems('song-a', [...stems, 'instrumental'])).toEqual([]);
   });
 
   it('selects a completed DeFormer run in reported order despite leftover files', async () => {

@@ -1,13 +1,14 @@
 import { compatibleNativeStems } from './separationStems';
 
 /** The DJ UI uses the studio's existing native stem-separation endpoints. */
-export type DjSeparationEngine = 'htdemucs' | 'roformer' | 'deformer_s' | 'deformer_m';
+export type DjSeparationEngine = 'htdemucs' | 'roformer' | 'bs_roformer_sw' | 'deformer_s' | 'deformer_m';
 export interface DjSeparationStatus {
   ready: boolean;
   engine: DjSeparationEngine;
   engines?: {
     htdemucs: { ready: boolean };
     roformer: { ready: boolean };
+    bs_roformer_sw?: { ready: boolean };
     deformer_s?: { ready: boolean };
     deformer_m?: { ready: boolean };
   };
@@ -77,7 +78,7 @@ export async function readDjNativeStems(songId: string, expectedRun?: string[]):
 
 /** True only when the native backend confirms this exact engine is installed. */
 export function djEngineReady(status: DjSeparationStatus | null, engine: DjSeparationEngine): boolean {
-  if (engine === 'deformer_s' || engine === 'deformer_m') return status?.engines?.[engine]?.ready === true;
+  if (engine !== 'htdemucs' && engine !== 'roformer') return status?.engines?.[engine]?.ready === true;
   return status?.engines?.[engine]?.ready ?? (status?.engine === engine && status.ready);
 }
 

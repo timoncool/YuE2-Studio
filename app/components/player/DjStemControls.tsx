@@ -27,11 +27,13 @@ export const DjStemControls: React.FC<{
   const state = deck.state;
   if (!state.song) return null;
   const engines: DjSeparationEngine[] = ['htdemucs', 'roformer'];
+  if (typeof separation?.engines?.bs_roformer_sw?.ready === 'boolean') engines.push('bs_roformer_sw');
   if (typeof separation?.engines?.deformer_s?.ready === 'boolean') engines.push('deformer_s');
   if (typeof separation?.engines?.deformer_m?.ready === 'boolean') engines.push('deformer_m');
   const engineNames: Record<DjSeparationEngine, string> = {
     htdemucs: s.sixStems,
     roformer: s.vocalsInstrumental,
+    bs_roformer_sw: 'BS-RoFormer-SW (6)',
     deformer_s: 'DeFormer S (12)',
     deformer_m: 'DeFormer M (12)',
   };
