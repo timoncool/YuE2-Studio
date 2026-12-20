@@ -49,6 +49,9 @@ export const ScoreView: React.FC<{
   const tune = useRef<abcjs.TuneObject | null>(null);
   const synth = useRef<MidiSynth | null>(null);
   const [failed, setFailed] = useState(false);
+  const [renderedAbc, setRenderedAbc] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [pdfFailure, setPdfFailure] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [editFailure, setEditFailure] = useState<{ instrumental: boolean; detail: string } | null>(null);
@@ -115,7 +118,9 @@ export const ScoreView: React.FC<{
         shown.current = -1;
         setLength(notes.current.reduce((end, note) => Math.max(end, note.start + note.duration), 0));
         setFailed(empty);
+        setRenderedAbc(empty ? null : abc);
       } catch {
+        setRenderedAbc(null);
         tune.current = null;
         notes.current = [];
         cues.current = [];
@@ -241,10 +246,23 @@ export const ScoreView: React.FC<{
     void play(position >= length - 0.05 ? 0 : position);
   };
 
-  const savePdf = async () => {
+  const savePdf = async (text?: string) => {
     if (!tune.current) return;
-    const bytes = await scorePdf(abc);
-    await saveFile(`${fileStem(title)}.pdf`, { blob: new Blob([bytes], { type: 'application/pdf' }) });
+    setPdfFailure(null);
+    setExporting(true);
+    try {
+      const appendix = text?.trim()
+        ? { text, heading: title?.trim() || songbookStrings[language].pdfLyrics }
+        : undefined;
+      const bytes = await scorePdf(abc, appendix);
+      const name = `${fileStem(title)}${appendix ? '-lyrics' : ''}.pdf`;
+      const outcome = await saveFile(name, { blob: new Blob([bytes], { type: 'application/pdf' }) });
+      if (outcome === 'failed') setPdfFailure('');
+    } catch (reason) {
+      setPdfFailure(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const saveMidi = async () => {
@@ -318,6 +336,8 @@ export const ScoreView: React.FC<{
           {close => <>
             <PickerOption action selected={false} name="MIDI" disabled={failed} onPick={() => { close(); void saveMidi(); }} />
             <PickerOption action selected={false} name="PDF" disabled={failed} onPick={() => { close(); void savePdf(); }} />
+            {lyrics?.trim() && <PickerOption action selected={false} name={songbookStrings[language].pdfLyrics}
+              disabled={failed || renderedAbc !== abc || exporting} onPick={() => { close(); void savePdf(lyrics); }} />}
             <PickerOption action selected={false} name=".abc" onPick={() => { close(); void saveAbc(); }} />
           </>}
         </PickerPill>
@@ -330,6 +350,8 @@ export const ScoreView: React.FC<{
         <span className="font-mono text-[10px] tabular-nums text-zinc-500">{clock(position)} / {clock(length)}</span>
       </div>
       {afterActions}
+      {pdfFailure !== null && <ErrorNote compact text={songbookStrings[language].pdfFailed}
+        detail={pdfFailure} onClose={() => setPdfFailure(null)} />}
       {onChange && <p className="mb-1 text-[11px] leading-4 text-zinc-500">
         {t('scoreVoiceDownHint')}{' '}<Hint text={t('scoreVoiceDownHintMore')} />
       </p>}
@@ -376,7 +398,7 @@ function fileStem(title?: string): string {
  * The score as an A4 PDF in vector form. Each system of staves is engraved as
  * its own SVG, so a page break never falls inside a staff.
  */
-export async function scorePdf(abc: string): Promise<ArrayBuffer> {
+export async function scorePdf(abc: string, appendix?: { text: string; heading: string }): Promise<ArrayBuffer> {
   const [{ jsPDF }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px';
@@ -404,12 +426,17 @@ export async function scorePdf(abc: string): Promise<ArrayBuffer> {
     const pageWidth = doc.internal.pageSize.getWidth() - margin * 2;
     const pageBottom = doc.internal.pageSize.getHeight() - margin;
     let y = margin;
-    for (const svg of Array.from(host.querySelectorAll('svg'))) {
-      const box = svg.viewBox.baseVal;
+    const systems = host.querySelectorAll('svg');
+    if (appendix && !systems.length) throw new Error('No score systems rendered');
+    for (const svg of systems) {
+      const box = svg.viewBox?.baseVal;
       const width = box?.width || svg.getBoundingClientRect().width;
       const height = box?.height || svg.getBoundingClientRect().height;
-      if (!width || !height) continue;
-      const scale = Math.min(1, pageWidth / width);
+      if (!(width > 0 && height > 0)) {
+        if (appendix) throw new Error('Invalid score dimensions');
+        continue;
+      }
+      const scale = Math.min(1, pageWidth / width, appendix ? (pageBottom - margin) / height : 1);
       if (y > margin && y + height * scale > pageBottom) {
         doc.addPage();
         y = margin;
@@ -417,8 +444,79 @@ export async function scorePdf(abc: string): Promise<ArrayBuffer> {
       await doc.svg(svg, { x: margin, y, width: width * scale, height: height * scale });
       y += height * scale;
     }
-    return doc.output('arraybuffer');
+    if (appendix) appendLyrics(doc, appendix.text, appendix.heading, margin);
+    const bytes = doc.output('arraybuffer');
+    if (!bytes?.byteLength) throw new Error('Empty PDF');
+    return bytes;
   } finally {
     host.remove();
   }
+}
+
+function appendLyrics(doc: import('jspdf').jsPDF, text: string, heading: string, margin: number) {
+  const width = doc.internal.pageSize.getWidth();
+  const height = doc.internal.pageSize.getHeight();
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(width * 2);
+  canvas.height = Math.ceil(height * 2);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas 2D unavailable');
+  context.scale(2, 2);
+  const available = width - 2 * margin;
+  const lineHeight = 20;
+  const firstBaseline = margin + 46;
+  let y = firstBaseline;
+  let pendingBlankLines = 0;
+
+  const startPage = () => {
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width / 2, canvas.height / 2);
+    context.fillStyle = '#000';
+    context.font = 'bold 17px system-ui, sans-serif';
+    context.fillText(heading, margin, margin + 16, available);
+    context.font = '13px system-ui, sans-serif';
+    y = firstBaseline;
+  };
+  const finishPage = () => {
+    const png = canvas.toDataURL('image/png');
+    if (!png.startsWith('data:image/png;base64,') || png.endsWith(',')) throw new Error('Invalid lyrics PNG');
+    doc.addPage();
+    doc.addImage(png, 'PNG', 0, 0, width, height);
+  };
+  const drawLine = (line: string) => {
+    if (y + 5 > height - margin) {
+      finishPage();
+      startPage();
+    }
+    if (line) context.fillText(line, margin, y, available);
+    y += lineHeight;
+  };
+
+  startPage();
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (!line.trim()) {
+      pendingBlankLines++;
+      continue;
+    }
+    // Only internal gaps consume page space; trailing breaks must not start a page.
+    while (pendingBlankLines > 0) {
+      drawLine('');
+      pendingBlankLines--;
+    }
+    let row = '';
+    let wordBreak = 0;
+    for (const { segment } of graphemes.segment(line)) {
+      if (row && context.measureText(row + segment).width > available) {
+        const end = wordBreak || row.length;
+        drawLine(row.slice(0, end));
+        row = row.slice(end);
+        wordBreak = 0;
+      }
+      row += segment;
+      if (/\s/u.test(segment) && row.trim()) wordBreak = row.length;
+    }
+    drawLine(row);
+  }
+  if (y > firstBaseline) finishPage();
 }
