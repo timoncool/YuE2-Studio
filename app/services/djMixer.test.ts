@@ -29,7 +29,7 @@ describe('DJ mixing math', () => {
 class Parameter {
   value = 1;
   setTargetAtTime(value: number) { this.value = value; }
-  setValueAtTime() {}
+  setValueAtTime(value: number) { this.value = value; }
   linearRampToValueAtTime() {}
 }
 
@@ -44,10 +44,14 @@ class GraphNode {
   ratio = new Parameter();
   attack = new Parameter();
   release = new Parameter();
+  playbackRate = new Parameter();
   buffer?: ReturnType<GraphContext['createBuffer']>;
   connect(destination: GraphNode) { this.connections.push(destination); return destination; }
   disconnect() { this.connections = []; }
-  start() {}
+  gainAtStart?: number;
+  start = vi.fn((_when: number, _offset?: number) => {
+    this.gainAtStart = this.connections[0].gain.value;
+  });
   stop() {}
 }
 
@@ -68,7 +72,7 @@ class GraphContext {
   createBufferSource() { const grain = new GraphNode(); this.grains.push(grain); return grain; }
   createBuffer(numberOfChannels: number, length: number, sampleRate: number) {
     const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
-    return { numberOfChannels, length, sampleRate, getChannelData: (channel: number) => channels[channel] };
+    return { numberOfChannels, length, sampleRate, duration: length / sampleRate, getChannelData: (channel: number) => channels[channel] };
   }
   async decodeAudioData(raw: ArrayBuffer) {
     const decoded = this.createBuffer(1, 4000, 1000);
@@ -97,7 +101,11 @@ class FakeRecorder extends EventTarget {
   stop() { this.dispatchEvent(new Event('stop')); }
 }
 
-function mixer() {
+const CHROMIUM = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const WEBKITGTK = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+function mixer(agent = CHROMIUM) {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
   vi.stubGlobal('Audio', FakeAudio);
   vi.stubGlobal('AudioContext', GraphContext);
   vi.stubGlobal('fetch', async (url: string) => ({
@@ -110,7 +118,19 @@ function mixer() {
   return { mix, deck, graph, media: graph.media[0] };
 }
 
+function delayNextDecode(graph: GraphContext) {
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const decode = graph.decodeAudioData.bind(graph);
+  vi.spyOn(graph, 'decodeAudioData').mockImplementationOnce(async raw => {
+    await delayed;
+    return decode(raw);
+  });
+  return release;
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -235,4 +255,131 @@ it('routes original and stem scratch grains through the audible and recording mi
   expect(reaches(drums, graph.recording)).toBe(true);
   deck.updateStem('song:drums', { mute: true });
   expect(reaches(drums, graph.recording)).toBe(false);
+});
+
+it('plays decoded buffers on WebKitGTK, where a media element fed into Web Audio falls silent', async () => {
+  const { deck, graph } = mixer(WEBKITGTK);
+  expect(graph.media).toHaveLength(0);
+  await deck.play();
+  expect(deck.state.playing).toBe(true);
+  expect(graph.grains).toHaveLength(1);
+  expect(graph.grains[0].buffer?.getChannelData(0)[0]).toBe(1);
+  expect(graph.grains[0].start).toHaveBeenCalledExactlyOnceWith(0, 0);
+  deck.seek(2);
+  expect(graph.grains).toHaveLength(2);
+  expect(graph.grains[1].start).toHaveBeenCalledExactlyOnceWith(0, 2);
+  expect(deck.state.time).toBe(2);
+  deck.rate(2);
+  graph.currentTime += 0.125;
+  deck.pause();
+  expect(deck.state.playing).toBe(false);
+  deck.setCue();
+  expect(deck.state.cue).toBe(2.25);
+  expect(graph.grains[1].connections).toHaveLength(0);
+});
+
+it('starts a paused instrumental preset without leaking the original or vocals to the mix', async () => {
+  vi.useFakeTimers();
+  const { mix, deck, graph } = mixer(WEBKITGTK);
+  try {
+    await deck.prepareScratch();
+    deck.seek(1);
+    const release = delayNextDecode(graph);
+    deck.attachNativeStems('song', ['vocals', 'drums']);
+    deck.stemPreset('instrumental');
+    const playing = deck.play();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(graph.grains).toHaveLength(0);
+    graph.currentTime = 2;
+    release();
+    await playing;
+    expect(deck.state.playing).toBe(true);
+    expect(graph.grains.map(source => source.gainAtStart)).toEqual([0, 0, 1]);
+    for (const source of graph.grains) expect(source.start).toHaveBeenCalledExactlyOnceWith(0, 1);
+  } finally {
+    mix.dispose();
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('releases a pending play as soon as Original is selected, without waiting for a stalled stem', async () => {
+  vi.useFakeTimers();
+  const { mix, deck, graph } = mixer(WEBKITGTK);
+  try {
+    await deck.prepareScratch();
+    const release = delayNextDecode(graph);
+    deck.attachNativeStems('song', ['drums']);
+    deck.stemPreset('all');
+    const started = vi.fn();
+    const playing = deck.play().then(started);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).not.toHaveBeenCalled();
+    deck.stemPreset('original');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(deck.state).toMatchObject({ playing: true, stemMode: false });
+    expect(graph.grains.map(source => source.gainAtStart)).toEqual([1]);
+    release();
+    await playing;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(graph.grains).toHaveLength(1);
+  } finally {
+    mix.dispose();
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the original audible until both buffered stems can start at the current deck position', async () => {
+  vi.useFakeTimers();
+  const { mix, deck, graph } = mixer(WEBKITGTK);
+  try {
+    await deck.play();
+    const main = graph.grains[0].connections[0];
+    const release = delayNextDecode(graph);
+    deck.attachNativeStems('song', ['vocals', 'drums']);
+    deck.stemPreset('all');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(graph.decodeAudioData).toHaveBeenCalledTimes(2);
+    expect(main.gain.value).toBe(1);
+    expect(graph.grains).toHaveLength(1);
+    graph.currentTime = 1.75;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(graph.grains).toHaveLength(3);
+    for (const stem of graph.grains.slice(1)) {
+      expect(stem.start).toHaveBeenCalledExactlyOnceWith(0, 1.75);
+      expect(stem.connections[0].gain.value).toBe(1);
+    }
+    expect(main.gain.value).toBe(0);
+  } finally {
+    mix.dispose();
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not resume the deck or its stems when a pending play finishes during scratching', async () => {
+  vi.useFakeTimers();
+  const { mix, deck, graph } = mixer(WEBKITGTK);
+  try {
+    const release = delayNextDecode(graph);
+    deck.attachNativeStems('song', ['vocals']);
+    deck.stemPreset('all');
+    const playing = deck.play();
+    await vi.advanceTimersByTimeAsync(0);
+    deck.startScratch();
+    release();
+    await playing;
+    await deck.prepareScratch();
+    expect(deck.state).toMatchObject({ playing: false, scratching: true, scratchReady: true });
+    expect(graph.grains).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+    deck.scratch(0.2);
+    expect(graph.grains[0].buffer?.getChannelData(0)[0]).toBe(2);
+    deck.endScratch();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.state.playing).toBe(true);
+  } finally {
+    mix.dispose();
+  }
+  expect(vi.getTimerCount()).toBe(0);
 });

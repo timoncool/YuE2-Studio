@@ -2,6 +2,7 @@ import type { Song } from '../types';
 import { stemOf } from './songStems';
 import { apiUrl } from './apiBase';
 import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from './playbackTempo';
+import { BufferMediaElement, mediaElementSourceSilences } from './bufferMedia';
 
 /** Web Audio mixing uses equal-power crossfades so the middle does not fall silent. */
 export function crossfadeGains(value: number): [number, number] {
@@ -47,9 +48,11 @@ export interface DjDeckSnapshot {
   bpm: number | null;
   error: string | null;
 }
+/** A deck's audio: a media element fed into the graph, or, where such a feed goes silent, a decoded buffer. */
+type DeckMedia = HTMLAudioElement | BufferMediaElement;
 interface StemVoice {
-  audio: HTMLAudioElement;
-  source: MediaElementAudioSourceNode;
+  audio: DeckMedia;
+  source: AudioNode | null;
   gain: GainNode;
   state: DjStem;
 }
@@ -79,7 +82,7 @@ export class DjDeck {
   private readonly ctx: AudioContext;
   private readonly input: GainNode;
   private readonly mainGain: GainNode;
-  private readonly mainSource: MediaElementAudioSourceNode;
+  private readonly mainSource: AudioNode | null;
   private readonly eqNodes: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
   private readonly filterNode: BiquadFilterNode;
   private readonly delay: DelayNode;
@@ -87,7 +90,8 @@ export class DjDeck {
   private readonly wet: GainNode;
   readonly output: GainNode;
   readonly meter: AnalyserNode;
-  private readonly audio: HTMLAudioElement;
+  private readonly audio: DeckMedia;
+  private readonly buffered = mediaElementSourceSilences();
   private stemVoices: StemVoice[] = [];
   private readonly changed: () => void;
   private scratchBuffer: AudioBuffer | null = null;
@@ -103,6 +107,7 @@ export class DjDeck {
   private loadingId = 0;
   private playAttempt = 0;
   private stemAttempt = 0;
+  private releaseStemWait: (() => void) | null = null;
 
   state: DjDeckSnapshot = {
     song: null, playing: false, time: 0, duration: 0, rate: 1, level: 1, filter: 0,
@@ -114,14 +119,12 @@ export class DjDeck {
   constructor(ctx: AudioContext, destination: AudioNode, changed: () => void) {
     this.ctx = ctx;
     this.changed = changed;
-    this.audio = new Audio();
-    this.audio.preload = 'metadata';
-    this.audio.crossOrigin = 'anonymous';
-    this.audio.preservesPitch = false;
-    this.mainSource = ctx.createMediaElementSource(this.audio);
     this.input = ctx.createGain();
     this.mainGain = ctx.createGain();
-    this.mainSource.connect(this.mainGain).connect(this.input);
+    this.mainGain.connect(this.input);
+    const main = this.media(this.mainGain, 'metadata');
+    this.audio = main.audio;
+    this.mainSource = main.source;
     this.eqNodes = [ctx.createBiquadFilter(), ctx.createBiquadFilter(), ctx.createBiquadFilter()];
     this.eqNodes[0].type = 'lowshelf';
     this.eqNodes[0].frequency.value = 240;
@@ -165,6 +168,8 @@ export class DjDeck {
     });
     this.audio.addEventListener('timeupdate', () => this.updateTime());
     this.audio.addEventListener('ended', () => {
+      this.playAttempt++;
+      this.invalidateStemAttempt();
       if (this.playingRequested && this.state.looping && this.hasLoop()) {
         this.seek(this.state.loopIn);
         void this.play();
@@ -180,6 +185,23 @@ export class DjDeck {
       this.state.error = this.audio.error?.message || 'Unable to play this audio file.';
       this.changed();
     });
+  }
+
+  /** A media element feeding `output`; a decoded buffer where an element's feed would go silent. */
+  private media(output: AudioNode, preload: 'metadata' | 'none'): { audio: DeckMedia; source: AudioNode | null } {
+    if (this.buffered) {
+      const audio = new BufferMediaElement(this.ctx, output);
+      audio.preload = preload;
+      audio.crossOrigin = 'anonymous';
+      return { audio, source: null };
+    }
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audio.crossOrigin = 'anonymous';
+    audio.preservesPitch = false;
+    const source = this.ctx.createMediaElementSource(audio);
+    source.connect(output);
+    return { audio, source };
   }
 
   private updateTime(): void {
@@ -200,7 +222,7 @@ export class DjDeck {
     this.pendingSeek = null;
     this.loadingId++;
     this.playAttempt++;
-    this.stemAttempt++;
+    this.invalidateStemAttempt();
     this.scratchRequest?.abort();
     this.scratchRequest = null;
     this.scratchPromise = null;
@@ -225,15 +247,12 @@ export class DjDeck {
       bpm: songBpm(song), error: null,
     };
     for (const stem of latestLibraryStems(song.id, library)) {
-      const audio = new Audio();
-      audio.crossOrigin = 'anonymous';
-      audio.src = stem.audioUrl!;
-      audio.preload = 'metadata';
-      audio.preservesPitch = false;
-      const source = this.ctx.createMediaElementSource(audio);
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
-      source.connect(gain).connect(this.input);
+      gain.connect(this.input);
+      // a buffered stem is decoded when stem mode first needs it, not with every loaded track
+      const { audio, source } = this.media(gain, 'none');
+      audio.src = stem.audioUrl!;
       const state: DjStem = { id: stem.id, label: stemOf(stem) ?? 'other', level: 1, mute: false, solo: false };
       this.stemVoices.push({ audio, source, gain, state });
     }
@@ -259,16 +278,12 @@ export class DjDeck {
     if (enabled) this.setStemMode(false);
     this.clearStemVoices();
     for (const name of stems) {
-      const audio = new Audio();
-      audio.crossOrigin = 'anonymous';
-      audio.src = apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${encodeURIComponent(name)}`);
-      audio.preload = 'metadata';
-      audio.preservesPitch = false;
-      audio.playbackRate = this.state.rate;
-      const source = this.ctx.createMediaElementSource(audio);
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
-      source.connect(gain).connect(this.input);
+      gain.connect(this.input);
+      const { audio, source } = this.media(gain, 'none');
+      audio.src = apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${encodeURIComponent(name)}`);
+      audio.playbackRate = this.state.rate;
       this.stemVoices.push({ audio, source, gain,
         state: { id: `${songId}:${name}`, label: name, level: 1, mute: false, solo: false } });
     }
@@ -302,7 +317,7 @@ export class DjDeck {
       voice.audio.pause();
       voice.audio.removeAttribute('src');
       voice.audio.load();
-      voice.source.disconnect();
+      voice.source?.disconnect();
       voice.gain.disconnect();
     }
     this.stemVoices = [];
@@ -313,9 +328,21 @@ export class DjDeck {
     this.state.error = null;
     this.playingRequested = true;
     const attempt = ++this.playAttempt;
+    this.invalidateStemAttempt();
     try {
       await this.ctx.resume();
       if (attempt !== this.playAttempt) return;
+      if (this.audio instanceof BufferMediaElement && this.audio.paused) {
+        await this.audio.prepare();
+        if (attempt !== this.playAttempt) return;
+        if (!this.audio.decoded) throw new Error(this.audio.error?.message ?? 'Unable to play this audio file.');
+        // A cold start must not play (or record) the original while a selected preset loads.
+        while (this.state.stemMode && !this.bufferedStemsReady()) {
+          await this.prepareBufferedStems();
+          if (attempt !== this.playAttempt) return;
+        }
+        this.applyStemLevels(true);
+      }
       await this.audio.play();
       if (attempt !== this.playAttempt) return;
       if (this.state.stemMode) {
@@ -336,12 +363,17 @@ export class DjDeck {
 
   pause(): void {
     this.playAttempt++;
-    this.stemAttempt++;
+    this.invalidateStemAttempt();
     this.playingRequested = false;
-    this.audio.pause();
-    this.stopStems();
+    this.pauseTransport();
     this.state.playing = false;
     this.changed();
+  }
+
+  private pauseTransport(): void {
+    this.audio.pause();
+    if (this.buffered && this.pendingSeek === null) this.state.time = this.audio.currentTime;
+    this.stopStems();
   }
 
   toggle(): void {
@@ -363,8 +395,9 @@ export class DjDeck {
     this.changed();
   }
   private syncStemClock(): void {
+    const position = this.audio.currentTime;
     for (const voice of this.stemVoices) {
-      voice.audio.currentTime = this.audio.currentTime;
+      voice.audio.currentTime = position;
       voice.audio.playbackRate = this.state.rate;
     }
   }
@@ -411,11 +444,45 @@ export class DjDeck {
     this.changed();
   }
 
-  private async playStems(): Promise<void> {
-    const attempt = ++this.stemAttempt;
-    this.syncStemClock();
+  private invalidateStemAttempt(): void {
+    this.stemAttempt++;
+    this.releaseStemWait?.();
+    this.releaseStemWait = null;
+  }
+
+  private bufferedStemsReady(): boolean {
+    return this.stemVoices.every(({ audio }) => audio instanceof BufferMediaElement && audio.decoded);
+  }
+
+  private async prepareBufferedStems(): Promise<void> {
+    const attempt = this.stemAttempt;
+    // Changing the selection must release play() even if a decoder never settles.
+    const cancelled = new Promise<void>(resolve => { this.releaseStemWait = resolve; });
+    const ready = Promise.all(this.stemVoices.map(async ({ audio }) => {
+      if (!(audio instanceof BufferMediaElement)) throw new Error('Expected buffered stem audio.');
+      await audio.prepare();
+      if (!audio.decoded) throw new Error(audio.error?.message ?? 'Unable to decode stem audio.');
+    }));
     try {
+      await Promise.race([ready, cancelled]);
+    } catch (error) {
+      if (attempt === this.stemAttempt) throw error;
+    } finally {
+      if (attempt === this.stemAttempt) this.releaseStemWait = null;
+    }
+  }
+
+  private async playStems(): Promise<void> {
+    this.invalidateStemAttempt();
+    const attempt = this.stemAttempt;
+    try {
+      if (this.buffered && !this.bufferedStemsReady()) {
+        await this.prepareBufferedStems();
+        if (attempt !== this.stemAttempt || !this.playingRequested || this.state.scratching) return;
+      }
+      this.syncStemClock();
       await Promise.all(this.stemVoices.map(voice => voice.audio.play()));
+      if (this.buffered && attempt === this.stemAttempt) this.applyStemLevels();
     } catch (error) {
       if (attempt !== this.stemAttempt || !this.state.stemMode) return;
       this.setStemMode(false);
@@ -426,7 +493,7 @@ export class DjDeck {
 
   setStemMode(enabled: boolean): void {
     if (!this.stemVoices.length) return;
-    this.stemAttempt++;
+    this.invalidateStemAttempt();
     if (this.state.stemMode !== enabled) {
       this.stopScratchGrains();
       this.scratchRequest?.abort();
@@ -438,10 +505,15 @@ export class DjDeck {
         : this.scratchBuffer !== null;
       if (this.state.scratching) void this.prepareScratch();
     }
-    this.mainGain.gain.setTargetAtTime(enabled ? 0 : 1, this.ctx.currentTime, 0.02);
     this.applyStemLevels();
-    if (enabled && this.playingRequested && !this.state.scratching) void this.playStems();
-    else this.stopStems();
+    if (enabled && this.playingRequested && !this.state.scratching && (!this.buffered || !this.audio.paused)) {
+      void this.playStems();
+    } else {
+      this.stopStems();
+      if (enabled) for (const voice of this.stemVoices) {
+        if (voice.audio instanceof BufferMediaElement) void voice.audio.prepare();
+      }
+    }
     this.changed();
   }
 
@@ -454,12 +526,20 @@ export class DjDeck {
     this.changed();
   }
 
-  private applyStemLevels(): void {
+  private applyStemLevels(immediate = false): void {
+    // Keep the original on the bus until the whole buffered mix can start together.
+    const enabled = this.state.stemMode && (!this.buffered || this.state.scratching || this.bufferedStemsReady());
+    const now = this.ctx.currentTime;
+    const setLevel = (gain: AudioParam, level: number) => {
+      if (immediate) gain.setValueAtTime(level, now);
+      else gain.setTargetAtTime(level, now, 0.02);
+    };
+    setLevel(this.mainGain.gain, enabled ? 0 : 1);
     const solos = this.stemVoices.some(voice => voice.state.solo);
     for (const voice of this.stemVoices) {
       const state = voice.state;
-      const level = this.state.stemMode && !state.mute && (!solos || state.solo) ? state.level : 0;
-      voice.gain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.02);
+      const level = enabled && !state.mute && (!solos || state.solo) ? state.level : 0;
+      setLevel(voice.gain.gain, level);
     }
   }
 
@@ -509,7 +589,12 @@ export class DjDeck {
     this.scratchRequest = request;
     this.scratchPromise = (async () => {
       try {
-        const decode = async (source: string) => {
+        const decode = async (source: string, media?: DeckMedia) => {
+          // a buffered deck already holds the decoded track: scratch from the same audio
+          if (media instanceof BufferMediaElement) {
+            await media.prepare();
+            if (media.decoded) return media.decoded;
+          }
           const response = await fetch(source, { signal: request.signal });
           if (!response.ok) throw new Error('Could not read audio for scratching.');
           return this.ctx.decodeAudioData(await response.arrayBuffer());
@@ -517,12 +602,12 @@ export class DjDeck {
         if (stems.length) {
           for (const voice of stems) {
             if (this.scratchStems.has(voice)) continue;
-            const decoded = await decode(voice.audio.src);
+            const decoded = await decode(voice.audio.src, voice.audio);
             if (request.signal.aborted) return;
             this.scratchStems.set(voice, decoded);
           }
         } else {
-          const decoded = await decode(url);
+          const decoded = await decode(url, this.audio);
           if (request.signal.aborted) return;
           this.scratchBuffer = decoded;
         }
@@ -545,11 +630,13 @@ export class DjDeck {
 
   startScratch(): void {
     if (!this.state.song) return;
+    this.playAttempt++;
+    this.invalidateStemAttempt();
     this.state.scratching = true;
+    this.pauseTransport();
+    if (this.buffered && this.state.stemMode) this.applyStemLevels();
     this.scratchPrevious = this.state.time;
     this.scratchLastAt = -1;
-    this.audio.pause();
-    this.stopStems();
     void this.ctx.resume();
     void this.prepareScratch();
     this.changed();
@@ -624,6 +711,7 @@ export class DjDeck {
   endScratch(): void {
     if (!this.state.scratching) return;
     this.state.scratching = false;
+    if (this.buffered && this.state.stemMode) this.applyStemLevels();
     if (this.playingRequested) void this.play();
     this.changed();
   }
@@ -637,7 +725,7 @@ export class DjDeck {
     this.audio.load();
     this.clearStemVoices();
     this.stopScratchGrains();
-    this.mainSource.disconnect();
+    this.mainSource?.disconnect();
     this.mainGain.disconnect();
     this.input.disconnect();
     this.output.disconnect();
