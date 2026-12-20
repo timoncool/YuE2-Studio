@@ -3075,6 +3075,58 @@ it('reuses a favourite on another catalogue engine without forcing an old score 
   expect(JSON.stringify(song)).toBe(before);
 });
 
+describe('Flash score edits (#766)', () => {
+  const header = 'X:1\nM:4/4\nL:1/4\nK:C\n';
+  const input = header + 'CDEF|GABc|';
+  const generated = header + 'GABc|cBAG|';
+  const edited = header + 'CEGE|DFAD|';
+
+  it.each([
+    { source: 'saved input', input_abc: input, opening: input },
+    { source: 'inactive generated score', input_abc: null, opening: generated },
+  ])('reopens the edited $source with its MIDI and sends the new melody to Flash', async ({ input_abc, opening }) => {
+    const recipe: MusicRecipe = {
+      family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: true, adapters: false,
+      min_seconds: 30, max_seconds: 600, default_seconds: 120, fields: [],
+    };
+    const flash = { id: 'acemusic-flash-bf16', ready: true, recommended: true, missing: [], adapters: [], recipe };
+    const fixtureFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/v1/music/recipes/acemusic-cpp/profiles') return Response.json({ engine: 'acemusic-cpp', profiles: [flash] });
+      return fixtureFetch(url, init);
+    }));
+    const music_source = { kind: 'native', engine: 'acemusic-cpp', model: flash.id };
+    const song = {
+      id: 'saved', title: 'Saved take', ditModel: 'acemusic-cpp', style: 'jazz', lyrics: 'Misty morning',
+      generationParams: { music_source, recipe, duration_seconds: 120, parameters: {}, input_abc, abc: generated },
+    } as Song;
+    act(() => root.render(panel({ musicEngine: 'acemusic-cpp', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
+    await flush();
+
+    if (input_abc === null) {
+      click(buttonNamed('create')!);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).not.toHaveProperty('abc');
+    }
+    click(buttonNamed('scoreEdit')!);
+    await flush();
+    expect(lastEditor().abc).toBe(opening);
+    const bytes = [0, 0x90, 60, 100, 96, 0x80, 60, 0];
+    await act(async () => { await lastEditor().onApply(edited, null, smf(...bytes)); });
+    click(buttonNamed('close editor')!);
+    expect(draftRecord.current?.abc).toBe(edited);
+    expect(bytesOf(draftRecord.current?.midi)).toEqual(bytes);
+
+    click(buttonNamed('scoreEdit')!);
+    await flush();
+    expect(lastEditor().abc).toBe(edited);
+    expect(bytesOf(lastEditor().midi)).toEqual(bytes);
+    click(buttonNamed('close editor')!);
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)).toMatchObject({ music_source, abc: edited, style: 'jazz', lyrics: 'Misty morning' });
+  });
+});
+
 it('Flash auto_duration omits manual seconds, blocks plans and codes, and restores the manual input', async () => {
   const recipe: MusicRecipe = {
     family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: false, adapters: false,
