@@ -5,8 +5,7 @@ fn table() -> Value {
 }
 
 fn profile(snapshot: &components::ModelSets, engine: &'static str, set: &components::ModelSet) -> Profile {
-    let recipe: Recipe = serde_json::from_value(set.recipe.clone().unwrap()).unwrap();
-    recipe.validate(engine, set).unwrap();
+    let recipe = Recipe::decode(engine, set, set.recipe.as_ref().unwrap()).unwrap();
     Profile {
         engine,
         set: set.clone(),
@@ -17,6 +16,210 @@ fn profile(snapshot: &components::ModelSets, engine: &'static str, set: &compone
 
 fn song() -> CreateMusicJobRequest {
     serde_json::from_value(json!({"style":"Рок", "lyrics":"Мотор", "seed":42, "duration_seconds":120})).unwrap()
+}
+
+fn auto_control() -> Value {
+    json!({"key":"auto_duration","type":"boolean","default":false,
+        "label":{"en":"Automatic duration","ru":"Автодлительность"},
+        "hint":{"en":"Let the model choose","ru":"Выбирает модель"}})
+}
+
+fn duration_profile(engine: &'static str, enabled: bool) -> Profile {
+    let mut data = table();
+    let recipe = &mut data["sets"][engine][0]["recipe"];
+    if enabled {
+        recipe["auto_duration_control"] = auto_control();
+    } else {
+        recipe.as_object_mut().unwrap().remove("auto_duration_control");
+    }
+    let sets = components::ModelSets::fixture(engine, data);
+    profile(&sets, engine, &sets.sets().unwrap()[0])
+}
+
+#[test]
+fn auto_duration_is_a_single_localized_control_only_for_supported_profiles() {
+    for engine in [ACEMUSIC, hotstep_cover::ENGINE] {
+        let p = duration_profile(engine, true);
+        let recipe = serde_json::to_value(&p.recipe).unwrap();
+        assert!(recipe.get("auto_duration_control").is_none());
+        let fields = recipe["fields"].as_array().unwrap();
+        assert_eq!(fields.iter().filter(|field| field["key"] == "auto_duration").count(), 1);
+        for (key, value) in auto_control().as_object().unwrap() {
+            assert_eq!(&fields[0][key], value);
+        }
+        let mut set = p.set.clone();
+        for (key, value) in [
+            ("key", json!("other")), ("type", json!("integer")), ("default", json!(true)),
+            ("label", json!({"en":"  "})), ("wire", json!("stream")), ("session", json!(true)),
+            ("when", json!({"stream":false})),
+            ("default_when", json!({"key":"stream","equals":false,"value":true})),
+        ] {
+            let mut control = auto_control();
+            control[key] = value;
+            set.recipe.as_mut().unwrap()["auto_duration_control"] = control;
+            assert!(validate_set(engine, &set).is_err(), "{key}");
+        }
+        for (key, value) in [("family", json!("other")), ("route", json!("other"))] {
+            let mut set = p.set.clone();
+            set.recipe.as_mut().unwrap()[key] = value;
+            assert!(validate_set(engine, &set).is_err());
+        }
+        let mut set = p.set.clone();
+        set.recipe.as_mut().unwrap()["fields"].as_array_mut().unwrap().push(auto_control());
+        assert!(validate_set(engine, &set).is_err());
+        set.recipe.as_mut().unwrap().as_object_mut().unwrap().remove("auto_duration_control");
+        assert!(validate_set(engine, &set).is_err());
+        let mut set = p.set.clone();
+        set.recipe.as_mut().unwrap()["presets"][0]["parameters"]["auto_duration"] = json!(true);
+        assert!(validate_set(engine, &set).is_err());
+    }
+    let mut set = duration_profile(audio_cpp_music::ENGINE, false).set;
+    set.recipe.as_mut().unwrap()["auto_duration_control"] = auto_control();
+    assert!(validate_set(audio_cpp_music::ENGINE, &set).is_err());
+}
+
+#[test]
+fn duration_without_capability_keeps_defaults_and_rejects_the_switch() {
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    for engine in [ACEMUSIC, hotstep_cover::ENGINE, audio_cpp_music::ENGINE] {
+        let p = duration_profile(engine, false);
+        let plan = p.resolve(&dl, Build::Cpu).unwrap();
+        let mut request = song();
+        request.duration_seconds = None;
+        let payload = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(request.duration_seconds, Some(120.0));
+        assert!(!request.parameters.contains_key("auto_duration"));
+        if engine == audio_cpp_music::ENGINE {
+            assert_eq!(payload.body["options"]["duration_sec"], 120.0);
+        } else {
+            assert_eq!(payload.body["duration"], 120.0);
+        }
+        for value in [true, false] {
+            request.duration_seconds = None;
+            request.parameters.insert("auto_duration".into(), json!(value));
+            assert!(p.payload(&mut request, &plan).is_err());
+        }
+    }
+}
+
+#[test]
+fn flash_auto_duration_omits_runtime_duration_but_preserves_manual_limits() {
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    for engine in [ACEMUSIC, hotstep_cover::ENGINE] {
+        let p = duration_profile(engine, true);
+        let plan = p.resolve(&dl, Build::Cpu).unwrap();
+        for seconds in [None, Some(1.0), Some(120.0), Some(600.0), Some(-1.0), Some(601.0)] {
+            let mut request = song();
+            request.duration_seconds = seconds;
+            if seconds.is_some() {
+                request.parameters.insert("auto_duration".into(), json!(false));
+            }
+            let result = p.payload(&mut request, &plan);
+            if seconds.is_some_and(|n| !(1.0..=600.0).contains(&n)) {
+                assert!(result.is_err());
+                continue;
+            }
+            let payload = result.unwrap();
+            assert_eq!(payload.body["duration"], seconds.unwrap_or(120.0));
+            assert_eq!(request.parameters["auto_duration"], false);
+            assert!(payload.body.get("auto_duration").is_none());
+        }
+        let mut request = song();
+        request.parameters.insert("auto_duration".into(), json!(true));
+        assert!(p.payload(&mut request, &plan).is_err());
+        request.duration_seconds = None;
+        let payload = p.payload(&mut request, &plan).unwrap();
+        assert!(payload.body.get("duration").is_none());
+        assert!(payload.body.get("auto_duration").is_none());
+        assert!(!payload.session.contains_key("auto_duration"));
+        assert_eq!(request.duration_seconds, None);
+        assert_eq!(request.parameters["auto_duration"], true);
+        for (key, value) in [("plan", json!("verse")), ("music_tokens", json!("1,2")), ("auto_duration", json!("true"))] {
+            let mut invalid = request.clone();
+            invalid.parameters.insert(key.into(), value);
+            assert!(p.payload(&mut invalid, &plan).is_err(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn auto_duration_normalizes_blank_plan_and_codes_without_sending_them() {
+    let p = duration_profile(ACEMUSIC, true);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    request.duration_seconds = None;
+    request.parameters.insert("auto_duration".into(), json!(true));
+    request.parameters.insert("plan".into(), json!("  \r\n \t"));
+    request.parameters.insert("music_tokens".into(), json!("\n  \n"));
+    let payload = p.payload(&mut request, &plan).unwrap();
+    for key in ["plan", "music_tokens"] {
+        assert_eq!(request.parameters[key], "");
+        assert!(payload.body.get(key).is_none());
+    }
+}
+
+#[test]
+fn stored_auto_replay_round_trips_the_source_and_render_options_only() {
+    let mut request = song();
+    request.duration_seconds = None;
+    request.parameters.insert("auto_duration".into(), json!(true));
+    request.steps = Some(23);
+    request.seed = Some(1234);
+    request.title = Some("Second take".into());
+    request.output_format = Some("mp3".into());
+    request.mp3_bitrate = Some(320);
+    let stored = jobs::stored_request(&request, Some("original"));
+    assert_eq!(stored, json!({"replay":{
+        "song_id":"original","steps":23,"seed":1234,"title":"Second take",
+        "output_format":"mp3","mp3_bitrate":320
+    }}));
+    let replay: ReplayMusicJobRequest = serde_json::from_value(stored["replay"].clone()).unwrap();
+    assert_eq!(replay.song_id.as_deref(), Some("original"));
+    assert!(replay.replay_request.is_none());
+    assert_eq!(replay.steps, request.steps);
+    assert_eq!(replay.seed, request.seed);
+    assert_eq!(replay.title, request.title);
+    assert_eq!(replay.output_format, request.output_format);
+    assert_eq!(replay.mp3_bitrate, request.mp3_bitrate);
+    assert_eq!(jobs::stored_request(&request, None), json!(request));
+    request.duration_seconds = Some(120.0);
+    request.parameters.insert("auto_duration".into(), json!(false));
+    assert_eq!(jobs::stored_request(&request, Some("original")), json!(request));
+    request.parameters.remove("auto_duration");
+    assert_eq!(jobs::stored_request(&request, Some("original")), json!(request));
+}
+
+#[test]
+fn auto_duration_only_accepts_saved_plan_and_codes_on_internal_replay() {
+    let p = duration_profile(ACEMUSIC, true);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    request.duration_seconds = None;
+    request.parameters.insert("auto_duration".into(), json!(true));
+    let fresh = p.payload(&mut request, &plan).unwrap();
+    let settings = json!({"plan":"verse","abc":"X:1\nK:C\nCDEF|",
+        "duration_seconds":request.duration_seconds,"parameters":request.parameters,"style":request.style,
+        "seed":request.seed,"lyrics":request.lyrics});
+    assert!(settings["duration_seconds"].is_null());
+    let mut replay: CreateMusicJobRequest = serde_json::from_value(settings.clone()).unwrap();
+    let codes = json!("1,2");
+    let rendered = p.replay_payload(&mut replay, &plan, &settings, Some(&codes)).unwrap();
+    assert!(rendered.body.get("duration").is_none());
+    assert_eq!(rendered.body["plan"], settings["plan"]);
+    assert_eq!(rendered.body["music_tokens"], codes);
+    assert_eq!(rendered.body["score"], settings["abc"]);
+    assert_eq!(replay.parameters, request.parameters);
+    assert!(replay.duration_seconds.is_none());
+    assert!(p.replay_payload(&mut request.clone(), &plan, &settings, Some(&json!("32768"))).is_err());
+    let no_codes = p.replay_payload(&mut request.clone(), &plan, &settings, None).unwrap();
+    let no_plan = p.replay_payload(&mut request.clone(), &plan, &json!({}), Some(&codes)).unwrap();
+    assert_eq!(no_codes.body, fresh.body);
+    assert_eq!(no_plan.body, fresh.body);
+    request.parameters.insert("plan".into(), settings["plan"].clone());
+    request.parameters.insert("music_tokens".into(), codes);
+    assert!(p.payload(&mut request, &plan).is_err());
 }
 
 #[cfg(windows)]

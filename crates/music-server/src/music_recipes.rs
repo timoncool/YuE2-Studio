@@ -179,6 +179,26 @@ struct Preset {
 }
 
 impl Recipe {
+    fn decode(engine: &str, set: &components::ModelSet, raw: &Value) -> anyhow::Result<Self> {
+        let mut recipe: Self = serde_json::from_value(raw.clone())?;
+        ensure!(!recipe.fields.iter().any(|field| field.key == "auto_duration"
+            || field.wire.as_deref() == Some("auto_duration")),
+            "Declare auto_duration only via auto_duration_control");
+        // Older clients must not see a Studio-only switch among runtime parameters.
+        if let Some(control) = raw.get("auto_duration_control") {
+            let field: Field = serde_json::from_value(control.clone())?;
+            ensure!(recipe.family == "ace_music"
+                && matches!((engine, recipe.route.as_str()), (ACEMUSIC, "synth") | (hotstep_cover::ENGINE, "flash"))
+                && field.key == "auto_duration" && field.kind == "boolean" && field.default == false
+                && field.label.get("en").is_some_and(|label| !label.trim().is_empty())
+                && field.wire.is_none() && !field.session && field.when.is_empty() && field.default_when.is_none(),
+                "Invalid auto_duration_control for this profile");
+            recipe.fields.insert(0, field);
+        }
+        recipe.validate(engine, set)?;
+        Ok(recipe)
+    }
+
     fn validate(&self, engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
         for feature in &self.needs {
             ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets" | "recipe-v1"),
@@ -237,7 +257,7 @@ impl Recipe {
         ensure!(
             set.roles.keys().all(|role| !matches!(
                 role.as_str(),
-                "path" | "duration" | "duration_sec" | "caption" | "abc" | "seed" | "lyrics" | "stream" | "adapter"
+                "path" | "duration" | "duration_sec" | "auto_duration" | "caption" | "abc" | "seed" | "lyrics" | "stream" | "adapter"
             )),
             "Reserved role name"
         );
@@ -248,6 +268,7 @@ impl Recipe {
         for preset in &self.presets {
             ensure!(
                 preset.label.contains_key("en")
+                    && !preset.parameters.contains_key("auto_duration")
                     && preset.parameters.iter().all(|(key, value)| self
                         .fields
                         .iter()
@@ -268,7 +289,7 @@ impl Recipe {
             let wire = field.wire.as_ref().unwrap_or(&field.key);
             if let Some(rule) = &field.default_when {
                 ensure!(field.accepts(&rule.value) && self.fields.iter().any(|source|
-                    source.key == rule.key && source.key != field.key && source.key != "adapter"
+                    source.key == rule.key && source.key != field.key && source.key != "adapter" && source.key != "auto_duration"
                     && (source.when.is_empty() || source.when == field.when) && source.default_when.is_none()
                     && matches!(source.kind.as_str(), "select" | "boolean") && source.accepts(&rule.equals)),
                     "Invalid conditional default for {}", field.key);
@@ -277,7 +298,7 @@ impl Recipe {
                 field.group.as_ref().is_none_or(|group| identifier(group)
                     && self.groups.get(group).is_some_and(|labels| labels.contains_key("en")))
                     && field.when.iter().all(|(key, option)| self.fields.iter().any(|source|
-                        source.key == *key && source.when.is_empty() && source.default_when.is_none() && (source.key != "adapter" || (option == "" && self.adapters))
+                        source.key == *key && source.key != "auto_duration" && source.when.is_empty() && source.default_when.is_none() && (source.key != "adapter" || (option == "" && self.adapters))
                             && matches!(source.kind.as_str(), "select" | "boolean")
                             && source.accepts(option))),
                 "Invalid field group or condition for {}", field.key
@@ -319,7 +340,7 @@ pub(super) struct Profile {
 
 pub(super) fn validate_set(engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
     if let Some(raw) = &set.recipe {
-        serde_json::from_value::<Recipe>(raw.clone())?.validate(engine, set)?;
+        Recipe::decode(engine, set, raw)?;
     }
     Ok(())
 }
@@ -333,8 +354,7 @@ fn candidates(engine: &'static str) -> Vec<Profile> {
         .unwrap_or_default()
         .iter()
         .filter_map(|set| {
-            let recipe: Recipe = serde_json::from_value(set.recipe.as_ref()?.clone()).ok()?;
-            recipe.validate(engine, set).ok()?;
+            let recipe = Recipe::decode(engine, set, set.recipe.as_ref()?).ok()?;
             Some(Profile {
                 engine,
                 set: set.clone(),
@@ -351,9 +371,8 @@ pub(super) fn check_catalogue(catalogue: &components::Catalogue) -> anyhow::Resu
     for (engine, sets) in &catalogue.sets {
         for set in sets {
             let Some(raw) = &set.recipe else { continue };
-            let recipe: Recipe = serde_json::from_value(raw.clone())
+            let recipe = Recipe::decode(engine, set, raw)
                 .with_context(|| format!("Invalid recipe {engine}/{}", set.id))?;
-            recipe.validate(engine, set)?;
             for (target, files) in &recipe.runtimes {
                 let mut directory = None;
                 for id in files {

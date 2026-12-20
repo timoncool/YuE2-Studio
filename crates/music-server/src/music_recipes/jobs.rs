@@ -18,6 +18,21 @@ pub(super) struct Payload {
 }
 
 impl Recipe {
+    fn duration(&self, request: &CreateMusicJobRequest) -> anyhow::Result<Option<f64>> {
+        if request.parameters.get("auto_duration").is_some_and(|value| value == true) {
+            ensure!(self.fields.iter().any(|field| field.key == "auto_duration"),
+                "This profile does not support auto_duration.");
+            ensure!(request.duration_seconds.is_none(), "Do not set duration_seconds with auto_duration.");
+            return Ok(None);
+        }
+        let duration = request.duration_seconds.unwrap_or(f64::from(self.default_seconds));
+        ensure!(
+            (f64::from(self.min_seconds)..=f64::from(self.max_seconds)).contains(&duration),
+            "Duration outside the selected profile's range."
+        );
+        Ok(Some(duration))
+    }
+
     fn field_setting<'a>(&'a self, parameters: &'a BTreeMap<String, Value>, key: &str) -> Option<&'a Value> {
         parameters.get(key).or_else(|| self.fields.iter().find(|field| field.key == key).map(|field| &field.default))
     }
@@ -34,6 +49,39 @@ impl Recipe {
 }
 
 impl Profile {
+    pub(super) fn replay_payload(
+        &self,
+        request: &mut CreateMusicJobRequest,
+        plan: &Plan,
+        settings: &Value,
+        audio_codes: Option<&Value>,
+    ) -> anyhow::Result<Payload> {
+        let saved_plan = settings["plan"].as_str().filter(|s| !s.trim().is_empty());
+        let codes = audio_codes.and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+        let Some((saved_plan, codes)) = saved_plan.zip(codes).filter(|_| self.engine == ACEMUSIC
+            && self.recipe.fields.iter().any(|f| f.key == "music_tokens")) else {
+            return self.payload(request, plan);
+        };
+        if let Some(abc) = settings["abc"].as_str().filter(|s| !s.is_empty()) {
+            request.abc = Some(abc.to_owned());
+        }
+        if !request.parameters.get("auto_duration").is_some_and(|value| value == true) {
+            request.parameters.insert("plan".into(), json!(saved_plan));
+            request.parameters.insert("music_tokens".into(), json!(codes));
+            return self.payload(request, plan);
+        }
+
+        // Validate the original auto request before adding the saved LM output for this render only.
+        let mut payload = self.payload(request, plan)?;
+        for (key, value) in [("plan", json!(saved_plan)), ("music_tokens", json!(codes))] {
+            ensure!(request.parameters.contains_key(key) && self.recipe.fields.iter().any(|field|
+                field.key == key && field.wire.as_deref().unwrap_or(key) == key && field.accepts(&value)),
+                "Invalid saved {key} for this profile");
+            acemusic::parameter(&mut payload.body, key, &value)?;
+        }
+        Ok(payload)
+    }
+
     pub(super) fn payload(&self, request: &mut CreateMusicJobRequest, plan: &Plan) -> anyhow::Result<Payload> {
         let recipe = &self.recipe;
         let acpp = self.engine == audio_cpp_music::ENGINE;
@@ -78,12 +126,7 @@ impl Profile {
             "Seed must fit in an unsigned 32-bit integer."
         );
         request.seed = Some(seed);
-        let duration = request.duration_seconds.unwrap_or(f64::from(recipe.default_seconds));
-        ensure!(
-            (f64::from(recipe.min_seconds)..=f64::from(recipe.max_seconds)).contains(&duration),
-            "Duration outside the selected profile's range."
-        );
-        request.duration_seconds = Some(duration);
+        request.duration_seconds = recipe.duration(request)?;
         if let Some(lm_seed) = request.lm_seed.take() {
             ensure!(request.parameters.get("lm_seed").is_none_or(|v| v.as_i64() == Some(lm_seed)),
                 "Conflicting token sampling seeds");
@@ -99,12 +142,12 @@ impl Profile {
             );
         }
         let mut body = if acpp {
-            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics,"duration_sec":duration}})
+            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics,"duration_sec":request.duration_seconds}})
         } else if self.engine == ACEMUSIC {
-            json!({"caption":request.style,"lyrics":request.lyrics,"duration":duration,
+            json!({"caption":request.style,"lyrics":request.lyrics,
                 "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
         } else {
-            let mut body = json!({"caption":request.style,"seed":seed,"duration":duration,"lyrics":request.lyrics});
+            let mut body = json!({"caption":request.style,"seed":seed,"lyrics":request.lyrics});
             if !score.is_empty() {
                 body["abc"] = json!(score);
             }
@@ -118,6 +161,9 @@ impl Profile {
             }
             body
         };
+        if !acpp && let Some(duration) = request.duration_seconds {
+            body["duration"] = json!(duration);
+        }
         let adapter = request
             .parameters
             .get("adapter")
@@ -171,7 +217,16 @@ impl Profile {
                 *value = json!(if old { "on" } else { "off" });
             }
             ensure!(field.accepts(value), "Invalid value for {}", field.key);
+            if field.key == "auto_duration" {
+                continue;
+            }
             let wire = field.wire.as_ref().unwrap_or(&field.key);
+            if request.duration_seconds.is_none() && matches!(wire.as_str(), "plan" | "music_tokens") {
+                ensure!(value.as_str().is_some_and(|text| text.trim().is_empty()),
+                    "Do not supply {wire} with auto_duration.");
+                *value = json!("");
+                continue;
+            }
             if field.session {
                 if field.omit_session_value.as_ref() == Some(&*value) {
                     continue;
@@ -291,19 +346,20 @@ pub(crate) async fn replay(
     request.cover_of = None;
     // For a fresh composition, only the original input preserves the RNG sequence.
     request.abc = song.generation_settings["input_abc"].as_str().map(str::to_owned);
-    if engine == ACEMUSIC && profile.recipe.fields.iter().any(|f| f.key == "music_tokens")
-        && let Some(plan) = song.generation_settings["plan"].as_str().filter(|s| !s.trim().is_empty())
-        && let Some(codes) = song.audio_codes.as_ref().and_then(Value::as_str).filter(|s| !s.is_empty())
-    {
-        // am-server bypasses the language model only when both values are present.
-        // This is the explicit re-render command, not the "reuse prompt" action.
-        request.parameters.insert("plan".into(), json!(plan));
-        request.parameters.insert("music_tokens".into(), json!(codes));
-        if let Some(abc) = song.generation_settings["abc"].as_str().filter(|s| !s.is_empty()) {
-            request.abc = Some(abc.to_owned());
-        }
-    }
     Ok(submit(state, request, attempt, Some(&song), profile).await)
+}
+
+pub(super) fn stored_request(request: &CreateMusicJobRequest, source_id: Option<&str>) -> Value {
+    if let Some(song_id) = source_id
+        && request.parameters.get("auto_duration").is_some_and(|value| value == true)
+    {
+        // Resume through replay so the saved plan and codes come from the source song.
+        return json!({"replay":{
+            "song_id":song_id, "steps":request.steps, "seed":request.seed, "title":request.title,
+            "output_format":request.output_format, "mp3_bitrate":request.mp3_bitrate
+        }});
+    }
+    json!(request)
 }
 
 pub(crate) async fn submit(
@@ -335,7 +391,11 @@ pub(crate) async fn submit(
         profile.apply_memory_defaults(plan.build, free.unwrap_or(total));
     }
     let name = &profile.recipe.title;
-    let payload = match profile.payload(&mut request, &plan) {
+    let payload = match source {
+        Some(song) => profile.replay_payload(&mut request, &plan, &song.generation_settings, song.audio_codes.as_ref()),
+        None => profile.payload(&mut request, &plan),
+    };
+    let payload = match payload {
         Ok(body) => body,
         Err(error) => return reject(&request, StatusCode::BAD_REQUEST, error.to_string()),
     };
@@ -415,7 +475,7 @@ pub(crate) async fn submit(
     };
     if let Err(error) = state
         .library
-        .save_music_job(&stored_job(&job, serde_json::json!(request), attempt))
+        .save_music_job(&stored_job(&job, stored_request(&request, source.map(|song| song.id.as_str())), attempt))
     {
         return reject(&request, StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }

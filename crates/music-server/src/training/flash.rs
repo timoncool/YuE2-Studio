@@ -591,7 +591,26 @@ pub(crate) async fn start(
         .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))
 }
 
+fn adapter_prompt(body: &serde_json::Value, file: &Path, dit: bool) -> Result<serde_json::Value> {
+    let mut prompt = serde_json::json!({
+        "id":"song", "caption":body["caption"], "lyrics":body["lyrics"],
+        "seed":body["seed"], "depth":body["depth"]
+    });
+    if let Some(duration) = body.get("duration") {
+        ensure!(duration.is_number(), "Invalid Flash LoRA duration");
+        prompt["seconds"] = duration.clone();
+    }
+    let key = if dit { "dit_lora" } else { "lora" };
+    prompt[key] = serde_json::to_value(file)?;
+    prompt[format!("{key}_scale")] = body["adapter_scale"].as_f64().unwrap_or(1.0).into();
+    Ok(prompt)
+}
+
 fn confirmed_song(prompt: &serde_json::Value, details: &serde_json::Value) -> Result<()> {
+    let seconds = match prompt.get("seconds") {
+        Some(value) => value.as_f64().context("Invalid Flash LoRA seconds")?,
+        None => 0.0,
+    };
     let (key, scale) = if prompt["dit_lora"].is_string() {
         ("dit_lora", "dit_lora_scale")
     } else {
@@ -603,7 +622,7 @@ fn confirmed_song(prompt: &serde_json::Value, details: &serde_json::Value) -> Re
             && prompt[key].is_string() && details[key] == prompt[key] && prompt[scale].is_number()
             && details["seed"] == prompt["seed"]
             && details["depth"] == prompt["depth"]
-            && details["seconds_requested"].as_f64() == prompt["seconds"].as_f64()
+            && details["seconds_requested"].as_f64() == Some(seconds)
             && details[scale].as_f64().map(|v| v as f32)
                 == prompt[scale].as_f64().map(|v| v as f32)
             && details["n_tokens"].as_u64().unwrap_or(0) > 0,
@@ -636,13 +655,7 @@ impl Training {
         }
         music_core::process::runtime_beside(&exe);
         let dit = music_recipes::flash_adapter_is_dit(file)?;
-        let mut prompt = serde_json::json!({
-            "id":"song", "caption":body["caption"], "lyrics":body["lyrics"],
-            "seconds":body["duration"], "seed":body["seed"], "depth":body["depth"]
-        });
-        let key = if dit { "dit_lora" } else { "lora" };
-        prompt[key] = serde_json::to_value(file)?;
-        prompt[format!("{key}_scale")] = body["adapter_scale"].as_f64().unwrap_or(1.0).into();
+        let prompt = adapter_prompt(&body, file, dit)?;
         fs::write(dir.join("prompts.jsonl"), format!("{prompt}\n"))?;
         let mut command = tokio::process::Command::new(&exe);
         for role in ["lm", "dit", "decoder"] {
@@ -837,6 +850,32 @@ impl Training {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapter_auto_duration_omits_seconds_and_requires_explicit_zero_confirmation() {
+        use serde_json::json;
+        let file = Path::new("test.safetensors");
+        let mut body = json!({"seed":42,"depth":2,"adapter_scale":0.7});
+        let mut manifest = json!({"id":"song","seed":42,"depth":2,"audio":"audio/song.wav",
+            "n_tokens":3000,"lora":"test.safetensors","lora_scale":0.7_f32});
+        let auto = adapter_prompt(&body, file, false).unwrap();
+        assert!(auto.get("seconds").is_none());
+        assert!(confirmed_song(&auto, &manifest).is_err());
+        for invalid in [json!(null), json!("0"), json!(120), json!(-1)] {
+            manifest["seconds_requested"] = invalid;
+            assert!(confirmed_song(&auto, &manifest).is_err());
+        }
+        manifest["seconds_requested"] = json!(0);
+        confirmed_song(&auto, &manifest).unwrap();
+        body["duration"] = json!(120.5);
+        let manual = adapter_prompt(&body, file, false).unwrap();
+        assert_eq!(manual["seconds"], 120.5);
+        assert!(confirmed_song(&manual, &manifest).is_err());
+        manifest["seconds_requested"] = json!(120.5);
+        confirmed_song(&manual, &manifest).unwrap();
+        body["duration"] = json!(null);
+        assert!(adapter_prompt(&body, file, false).is_err());
+    }
 
     #[test]
     fn render_confirms_the_requested_adapter_and_settings() {
