@@ -109,10 +109,10 @@
   },
   "ffmpeg": {
     "label": "FFmpeg shared libraries",
-    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build-shared.zip",
-    "file": "ffmpeg-9.0.2-full_build-shared.zip",
-    "bytes": 99899672,
-    "sha256": "8d31e162f1616e37aab3fa2db991b97e1b8dbeb1c8465fd81a81be16ff91b328",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip",
+    "file": "ffmpeg-9.1-full_build-shared.zip",
+    "bytes": 104990867,
+    "sha256": "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898",
     "pick": [
       "avcodec-63.dll",
       "avdevice-63.dll",
@@ -125,10 +125,10 @@
   },
   "ort": {
     "label": "ONNX Runtime CPU libraries",
-    "url": "https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip",
-    "file": "onnxruntime-win-x64-1.31.1.zip",
-    "bytes": 82929944,
-    "sha256": "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c",
+    "url": "https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip",
+    "file": "onnxruntime-win-x64-1.32.0.zip",
+    "bytes": 96945131,
+    "sha256": "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
     "pick": [
       "onnxruntime.dll"
     ]

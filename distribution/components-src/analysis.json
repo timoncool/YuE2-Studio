@@ -3,13 +3,13 @@
     "analysis-ffmpeg@windows": {
       "label": "FFmpeg",
       "kind": "runtime",
-      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip",
-      "bytes": 257736868,
-      "sha256": "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b",
-      "path": "ffmpeg-9.0.2-full_build.zip",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip",
+      "bytes": 264268459,
+      "sha256": "f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48",
+      "path": "ffmpeg-9.1-full_build.zip",
       "marker": "ffmpeg.exe",
       "contents": {
-        "ffmpeg.exe": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0"
+        "ffmpeg.exe": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf"
       },
       "pick": [
         "ffmpeg.exe"
@@ -19,11 +19,14 @@
     "analysis-ffmpeg@linux": {
       "label": "FFmpeg",
       "kind": "runtime",
-      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-N-128227-g4811625b5f-linux64-gpl.tar.xz",
-      "bytes": 157360624,
-      "sha256": "67929be39bbb696f41d3295686597a439aeac902f61d82be660ccc1453c1fdfb",
-      "path": "ffmpeg-N-128227-g4811625b5f-linux64-gpl.tar.xz",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-N-130365-g34cdb7c1ee-linux64-gpl.tar.xz",
+      "bytes": 65045120,
+      "sha256": "cc6b460c493b26e3f008eff8b5f4cc5c54f8b0c69d707224d8dba9a71cc4f0ef",
+      "path": "ffmpeg-N-130365-g34cdb7c1ee-linux64-gpl.tar.xz",
       "marker": "ffmpeg",
+      "contents": {
+        "ffmpeg": "73878bf22432090f76c492799aa7e3f2d030215b99b3e053aa01fcf1411b179e"
+      },
       "pick": [
         "ffmpeg"
       ],
