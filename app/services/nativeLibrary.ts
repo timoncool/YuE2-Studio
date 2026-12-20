@@ -385,9 +385,27 @@ export interface TrashedSong {
   with: number;
 }
 
-async function trashRequest<T>(path: string, method: string): Promise<T> {
-  const response = await fetch(path, { method });
+export class RecycleBinRefusal extends Error {}
+
+export class TrashEraseError extends Error {
+  constructor(readonly reason: 'invalidEntry' | 'unconfirmed') {
+    super(reason);
+  }
+}
+
+async function trashRequest<T>(path: string, method: string, payload?: object): Promise<T> {
+  const response = await fetch(path, payload === undefined ? { method } : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
   const body = await response.json().catch(() => null) as (T & { error?: unknown }) | null;
+  if (response.status === 409 && method === 'DELETE' && path !== '/v1/library/trash'
+      && typeof body?.error === 'string'
+      && body.error.startsWith("the system's recycle bin did not take these files, so the song stays in the studio's bin: ")) {
+    throw new RecycleBinRefusal(body.error);
+  }
+  if (response.ok && body === null && path.endsWith('/erase') && method === 'POST') {
+    throw new TrashEraseError('unconfirmed');
+  }
   if (!response.ok || body === null) throw new Error(typeof body?.error === 'string' ? body.error : `the bin did not answer (${response.status})`);
   return body;
 }
@@ -406,6 +424,26 @@ export async function restoreTrashedSong(id: string): Promise<void> {
 
 export async function deleteTrashedSong(id: string): Promise<void> {
   await trashRequest(`/v1/library/trash/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export function canEraseSingleSong(entry: TrashedSong): boolean {
+  const { id } = entry.song;
+  const seconds = entry.trashedAt.getTime() / 1000;
+  return entry.with === 0 && typeof id === 'string' && id.trim().length > 0 && id !== '.' && id !== '..'
+    && Number.isInteger(seconds) && seconds > 0;
+}
+
+export async function eraseTrashedSong(entry: TrashedSong): Promise<void> {
+  if (!canEraseSingleSong(entry)) throw new TrashEraseError('invalidEntry');
+  const { id } = entry.song;
+  const result = await trashRequest<{ deleted: boolean; error?: unknown }>(
+    `/v1/library/trash/${encodeURIComponent(id)}/erase`, 'POST',
+    { confirm_id: id, trashed_at: entry.trashedAt.getTime() / 1000 },
+  );
+  if (result.deleted !== true) {
+    if (typeof result.error === 'string' && result.error.trim()) throw new Error(result.error);
+    throw new TrashEraseError('unconfirmed');
+  }
 }
 
 export async function emptyTrash(): Promise<void> {

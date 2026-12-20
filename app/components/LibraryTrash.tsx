@@ -1,9 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { errorNoteStrings } from '../i18n/errorNote';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
-import { deleteTrashedSong, emptyTrash, listTrash, restoreTrashedSong, type TrashedSong } from '../services/nativeLibrary';
+import { trashEraseStrings } from '../i18n/trashErase';
+import {
+  canEraseSingleSong, deleteTrashedSong, emptyTrash, eraseTrashedSong, listTrash,
+  RecycleBinRefusal, restoreTrashedSong, TrashEraseError, type TrashedSong,
+} from '../services/nativeLibrary';
 import { libraryChanged } from '../services/studioQueries';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
@@ -16,15 +20,25 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
   const [songs, setSongs] = useState<TrashedSong[] | null>(null);
   const [days, setDays] = useState(30);
   const [busy, setBusy] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ kind: 'one'; song: TrashedSong } | { kind: 'all' } | null>(null);
+  const inFlight = useRef(false);
+  const erase = trashEraseStrings[language];
+  const [eligible, setEligible] = useState<TrashedSong | null>(null);
+  const [asking, setAsking] = useState<{ kind: 'one' | 'erase'; song: TrashedSong } | { kind: 'all' } | null>(null);
   const [error, setError] = useState<{ key: TrashFailureKey; detail: string } | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const actionsDisabled = busy !== null || loadState !== 'ready';
-  const load = useCallback(async () => {
+  const load = useCallback(async (refused?: TrashedSong) => {
     setLoadState('loading');
+    setEligible(null);
     try {
       const bin = await listTrash();
       setSongs(bin.songs);
+      if (refused && canEraseSingleSong(refused)) {
+        const current = bin.songs.find(entry => entry.song.id === refused.song.id);
+        if (current && canEraseSingleSong(current) && current.trashedAt.getTime() === refused.trashedAt.getTime()) {
+          setEligible(current);
+        }
+      }
       setDays(bin.days);
       setError(current => current?.key === 'trashReadFailed' ? null : current);
       setLoadState('ready');
@@ -36,18 +50,26 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
 
   useEffect(() => { void load(); }, [load]);
 
-  const act = async (key: string, work: () => Promise<void>, done: string, failureKey: TrashFailureKey) => {
-    if (actionsDisabled) return;
+  const act = async (key: string, work: () => Promise<void>, done: string, failureKey: TrashFailureKey, ordinaryDelete?: TrashedSong) => {
+    if (actionsDisabled || inFlight.current) return;
+    inFlight.current = true;
+    setAsking(null);
+    setEligible(null);
     setBusy(key);
     setError(null);
+    let refused: TrashedSong | undefined;
     try {
       await work();
       onToast(done, 'success');
       libraryChanged();
     } catch (error) {
-      setError({ key: failureKey, detail: error instanceof Error ? error.message : String(error) });
+      if (error instanceof RecycleBinRefusal) refused = ordinaryDelete;
+      const detail = error instanceof TrashEraseError ? erase[error.reason]
+        : error instanceof Error ? error.message : String(error);
+      setError({ key: failureKey, detail });
     } finally {
-      await load();
+      await load(refused);
+      inFlight.current = false;
       setBusy(null);
     }
   };
@@ -61,7 +83,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
         {songs && songs.length > 0 && (
           <button
             type="button"
-            onClick={() => setAsking({ kind: 'all' })}
+            onClick={() => { setEligible(null); setAsking({ kind: 'all' }); }}
             disabled={actionsDisabled}
             className="inline-flex items-center gap-2 rounded-full border border-red-500/40 px-4 py-2 text-sm font-bold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
           >
@@ -84,7 +106,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
             <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-zinc-200 dark:bg-white/5">
               {entry.song.coverUrl && <img src={entry.song.coverUrl} alt="" className="h-full w-full object-cover opacity-70" />}
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_14rem] [overflow-wrap:anywhere]">
               <p className="truncate text-sm font-bold text-zinc-900 dark:text-white">{entry.song.title}</p>
               <p className="text-xs text-zinc-500">
                 {t('trashDeletedOn').replace('{date}', date(entry.trashedAt))} · {t('trashGoneOn').replace('{date}', date(entry.goneAt))}
@@ -101,18 +123,44 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
             </button>
             <button
               type="button"
-              onClick={() => setAsking({ kind: 'one', song: entry })}
+              onClick={() => { setEligible(null); setAsking({ kind: 'one', song: entry }); }}
               disabled={actionsDisabled}
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
             >
               <Trash2 size={13} /> {t('trashDeleteForGood')}
             </button>
+            {eligible === entry && (
+              <button
+                type="button"
+                disabled={actionsDisabled}
+                onClick={() => {
+                  setError(null);
+                  setAsking({ kind: 'erase', song: entry });
+                }}
+                className="max-w-full rounded-full border border-red-500/40 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+              >
+                {erase.action}
+              </button>
+            )}
           </li>
         ))}
       </ul>
 
+      {asking?.kind === 'erase' && eligible === asking.song && (
+        <div className="[overflow-wrap:anywhere] [&>div>div]:max-h-[90dvh] [&>div>div]:overflow-y-auto">
+          <ConfirmDialog
+            isOpen={!actionsDisabled}
+            danger
+            title={erase.action}
+            message={erase.message.replace('{title}', () => eligible.song.title)}
+            confirmLabel={erase.confirm}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void act(eligible.song.id, () => eraseTrashedSong(eligible), t('trashDeletedForGood'), 'trashDeleteFailed')}
+          />
+        </div>
+      )}
       <ConfirmDialog
-        isOpen={asking !== null && !actionsDisabled}
+        isOpen={asking !== null && asking.kind !== 'erase' && !actionsDisabled}
         danger
         title={asking?.kind === 'all' ? t('trashEmpty') : t('trashDeleteForGood')}
         message={asking?.kind === 'one' ? t('trashDeleteForGoodConfirm').replace('{title}', asking.song.song.title) : t('trashEmptyConfirm')}
@@ -121,7 +169,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
         onConfirm={() => {
           const chosen = asking;
           setAsking(null);
-          if (chosen?.kind === 'one') void act(chosen.song.song.id, () => deleteTrashedSong(chosen.song.song.id), t('trashDeletedForGood'), 'trashDeleteFailed');
+          if (chosen?.kind === 'one') void act(chosen.song.song.id, () => deleteTrashedSong(chosen.song.song.id), t('trashDeletedForGood'), 'trashDeleteFailed', chosen.song);
           if (chosen?.kind === 'all') void act('all', emptyTrash, t('trashEmptied'), 'trashEmptyFailed');
         }}
       />
