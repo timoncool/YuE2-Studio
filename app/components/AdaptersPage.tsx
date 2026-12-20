@@ -511,70 +511,94 @@ let pendingDownload = false;
 let queueLibrary: AdapterFamily = 'yue2-cpp';
 type DownloadOwner = AdapterFamily | 'hub';
 let downloadOwner: DownloadOwner | undefined;
-type Submission = { ids: Set<string>; observed: boolean; owner: DownloadOwner };
+type Submission = { ids: Set<string>; observed: boolean };
 const submitting = new Set<Submission>();
 let alreadyNotified = false;
 let stopPoll: (() => void) | null = null;
 let backgroundErrors = 0;
+let lastContentLibrary: AdapterFamily = 'yue2-cpp';
 
 function readLibrary(session: NonNullable<typeof page>) {
   const contentRead = ++latestContentRead;
-  void fetchAdapters(session.library).then(state => {
-    if (contentRead === latestContentRead && session === page) session.update(state);
+  const read = fetchAdapters(session.library);
+  void read.then(state => {
+    if (contentRead === latestContentRead && session === page) {
+      lastContentLibrary = session.library;
+      session.update(state);
+    }
   }, problem => {
     if (contentRead === latestContentRead && session === page) session.fail(problem);
   });
+  return read;
 }
 
 async function refresh(readContent = true) {
   const request = ++latestRefresh;
-  const source = pendingDownload ? queueLibrary : pollingLibrary;
+  let source = pendingDownload ? queueLibrary : pollingLibrary;
   // A different library can be unavailable without interrupting the accepted download.
   const session = page;
-  if (session && session.library !== source && readContent) readLibrary(session);
+  const content = session && session.library !== source && readContent ? readLibrary(session) : null;
   if (session?.library === source) ++latestContentRead;
-  try {
-    const next = await fetchAdapters(source);
-    if (request !== latestRefresh) return;
-    backgroundErrors = 0;
-    if (page?.library === source) page.update(next);
-    page?.checking(false);
-    const progress = next.download;
-    const active = progress !== null && !progress.done;
-    if (active) {
-      if (!pendingDownload) {
-        queueLibrary = source;
-        downloadOwner = undefined;
-      }
-      alreadyNotified = false;
-      const installing = new Set(next.installing);
-      for (const submission of submitting) {
-        if (installing.size > 0 && installing.size === submission.ids.size &&
-            next.installing.every(id => submission.ids.has(id))) {
-          submission.observed = true;
-          downloadOwner = submission.owner;
-          queueLibrary = submission.owner === 'hub' ? 'yue2-cpp' : submission.owner;
-        }
-      }
-    } else if (!progress?.error) {
-      downloadOwner = undefined;
+  const endpoints = new Set<AdapterFamily>([source]);
+  if (pendingDownload) {
+    if (session) endpoints.add(session.library);
+    endpoints.add('yue2-cpp');
+    endpoints.add(lastContentLibrary);
+  }
+
+  // Only the shared queue can be read from a different endpoint.
+  let next: AdapterState | undefined;
+  let failure: unknown;
+  for (const endpoint of endpoints) {
+    try {
+      next = await (endpoint === session?.library && content ? content : fetchAdapters(endpoint));
+      source = endpoint;
+      break;
+    } catch (problem) {
+      if (request !== latestRefresh) return;
+      if (endpoint === page?.library && !content) page.fail(problem);
+      failure = problem;
     }
-    page?.progress(progress, downloadOwner);
-    if (active !== pendingDownload) {
-      pendingDownload = active;
-      schedulePoll(true);
-      if (!active) {
-        if (!alreadyNotified) window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
-        alreadyNotified = false;
-      }
-    }
-  } catch (problem) {
-    if (request !== latestRefresh) return;
-    if (page) throw problem;
-    if (++backgroundErrors >= 3) {
+  }
+  if (request !== latestRefresh) return;
+  if (!next) {
+    if (!page && pendingDownload && ++backgroundErrors >= 3) {
       stopPoll?.();
       stopPoll = null;
-      console.error('LoRA download status unavailable', problem);
+      console.error('LoRA download status unavailable', failure);
+    }
+    return;
+  }
+  backgroundErrors = 0;
+  if (page?.library === source && !content) {
+    lastContentLibrary = source;
+    page.update(next);
+  }
+  page?.checking(false);
+  const progress = next.download;
+  const active = progress !== null && !progress.done;
+  if (active) {
+    queueLibrary = source;
+    if (!pendingDownload) downloadOwner = undefined;
+    alreadyNotified = false;
+    const installing = new Set(next.installing);
+    for (const submission of submitting) {
+      if (installing.size > 0 && installing.size === submission.ids.size &&
+          next.installing.every(id => submission.ids.has(id))) {
+        submission.observed = true;
+      }
+    }
+  } else if (!progress?.error) {
+    downloadOwner = undefined;
+  }
+  page?.progress(progress, downloadOwner);
+  if (active !== pendingDownload) {
+    pendingDownload = active;
+    schedulePoll(true);
+    if (!active) {
+      if (page && page.library !== source) readLibrary(page);
+      if (!alreadyNotified) window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
+      alreadyNotified = false;
     }
   }
 }
@@ -587,18 +611,13 @@ function schedulePoll(afterRead = false) {
       afterRead = false;
       return;
     }
-    const requestPage = page;
-    try {
-      await refresh(first);
-    } catch (problem) {
-      if (first && requestPage === page) page?.fail(problem);
-    }
+    await refresh(first);
     first = false;
   }, pendingDownload ? 1000 : 5000) : null;
 }
 
 async function trackInstall(post: Promise<void>, ids: string[], owner: DownloadOwner = 'hub') {
-  const submission = { ids: new Set(ids), observed: false, owner };
+  const submission = { ids: new Set(ids), observed: false };
   submitting.add(submission);
   try {
     await post;
@@ -668,10 +687,14 @@ function LibraryPage({ library, tab, hub, activeButton, onTab: setTab, onLibrary
   const [catalogQuery, setCatalogQuery] = useState('');
   const [family, setFamily] = useState<DitFamily | 'all'>('all');
   const filePicker = useRef<HTMLInputElement | null>(null);
+  const update = useCallback((next: AdapterState) => {
+    setState(next);
+    setError(current => current?.key === 'loraLoad' ? null : current);
+  }, []);
 
   useEffect(() => {
     const session: NonNullable<typeof page> = {
-      library, update: setState, checking: setChecking,
+      library, update, checking: setChecking,
       progress: (download, owner) => setQueue({ download, owner }),
       fail: problem => setError(failureOf('loraLoad', problem)),
     };
@@ -715,7 +738,7 @@ function LibraryPage({ library, tab, hub, activeButton, onTab: setTab, onLibrary
     try {
       const answer = await importAdapterFolder();
       if (!answer.picked) return;
-      if (page?.update === setState) setTab('installed');
+      if (page?.update === update) setTab('installed');
       const copied = answer.imported.filter(entry => entry.copied).map(entry => entry.name);
       const taken = answer.imported.filter(entry => !entry.already).length;
       const already = answer.imported.length - taken;
@@ -742,7 +765,7 @@ function LibraryPage({ library, tab, hub, activeButton, onTab: setTab, onLibrary
     try {
       await importAdapter(importName.trim(), files);
       setImportName('');
-      if (page?.update === setState) setTab('installed');
+      if (page?.update === update) setTab('installed');
       window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: t('adaptersImported'), type: 'success' } }));
       libraryChanged();
     } catch (problem) {
@@ -796,11 +819,11 @@ function LibraryPage({ library, tab, hub, activeButton, onTab: setTab, onLibrary
     try {
       const ids = chosen.map(entry => entry.id);
       await trackInstall(installCatalogAdapters(ids, library), ids, library);
-      if (page?.update === setState) setSelected([]);
+      if (page?.update === update) setSelected([]);
     } catch (problem) {
-      if (page?.update === setState) setError(failureOf('loraDownload', problem));
+      if (page?.update === update) setError(failureOf('loraDownload', problem));
     } finally {
-      if (page?.update === setState) setStarting(false);
+      if (page?.update === update) setStarting(false);
     }
   };
 
@@ -899,8 +922,8 @@ function LibraryPage({ library, tab, hub, activeButton, onTab: setTab, onLibrary
             {state && !state.engine_checked && state.installed.some(adapter => adapter.slots.length === 0) && (
               <Notice variant="plain" role={null} text={t('adaptersEngineOff')} />
             )}
-            {state && state.installed.length === 0 && <p className="text-sm text-zinc-500">{t('adaptersEmpty')}</p>}
             </>}
+            {state && state.installed.length === 0 && <p className="text-sm text-zinc-500">{t('adaptersEmpty')}</p>}
             <div className="space-y-3">
               {byKind<InstalledAdapter>(state?.installed ?? []).map(adapter => (
                 <InstalledCard
