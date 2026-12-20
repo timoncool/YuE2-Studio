@@ -460,11 +460,14 @@ impl Downloader {
         self.is_selected_verified(DownloadAsset::select(asset))
     }
 
-    pub(crate) fn is_selected_verified(&self, DownloadAsset { asset, sha256, .. }: DownloadAsset<'_>) -> bool {
+    pub(crate) fn is_selected_verified(&self, DownloadAsset { asset, sha256, verify_model_bytes, .. }: DownloadAsset<'_>) -> bool {
         let Some(expected) = sha256 else { return false };
         let record = self.record_of(asset);
         self.present(asset)
-            && crate::install_record::read(&record).is_some_and(|record| record.sha256 == expected)
+            && crate::install_record::read(&record).is_some_and(|record| {
+                record.sha256 == expected && (!verify_model_bytes
+                    || matches!(record.files.as_slice(), [file] if file.path == asset.relative_path.replace('\\', "/")))
+            })
             && crate::install_record::matches(&record, asset.url, &self.root) == Some(true)
     }
 
@@ -908,12 +911,16 @@ impl Downloader {
     ) -> Result<(RequestId, impl std::future::Future<Output = bool> + use<>)> {
         let assets: Vec<_> = assets.into_iter().map(DownloadAsset::select_verified).collect();
         anyhow::ensure!(!assets.is_empty(), "verified installation requires at least one component");
+        anyhow::ensure!(assets.iter().all(|download| download.is_model_file()),
+            "verified installation accepts only single-file models");
         anyhow::ensure!(assets.iter().all(|download| download.sha256.is_some()),
             "verified installation requires a checksum for each component");
+        assets.iter().try_fold(0u64, |total, download| total.checked_add(download.asset.bytes))
+            .context("verified installation size overflows u64")?;
         let (request_id, queued) = self.queue_selected_set_by(scope, assets, None, move |downloader, download| {
             let asset = download.asset;
             downloader.is_selected_verified(download)
-                && (!download.is_model_file() || download.matches_file_bytes(&downloader.path_of(asset)))
+                && download.matches_file_bytes(&downloader.path_of(asset))
                 && ready(downloader, asset)
         });
         Ok((request_id, async move { queued.await.is_ok() }))
@@ -1571,7 +1578,8 @@ async fn fetch_absent(
 ) -> Result<()> {
     let DownloadAsset { asset, sha256, expected_bytes, adapter_catalogue, verify_model_bytes } = download;
     if asset.kind == AssetKind::Model && asset.pick.is_empty() && asset.unzip_into.is_none() && sha256.is_some() {
-        if let Some(own_root) = crate::studio_data_root() {
+        if let Some(own_root) = crate::studio_data_root()
+            && (!verify_model_bytes || target.starts_with(&own_root)) {
             let (asset, target) = (*asset, target.to_owned());
             let checking_cancel = cancel.clone();
             let taken = tokio::task::spawn_blocking(move || {
@@ -1766,6 +1774,9 @@ async fn fetch_from(
         let expected_bytes = download.expected_bytes;
         let checking_cancel = cancel.clone();
         let taken = tokio::task::spawn_blocking(move || {
+            if verify_model_bytes && !crate::studio_data_root().is_some_and(|root| to.starts_with(root)) {
+                return None;
+            }
             let (source, app) = to.file_name().and_then(|name| studio_hub_client::neighbors::find_file(name, total, to.parent().and_then(Path::file_name)))?;
             let download = DownloadAsset { asset: &asset, sha256, expected_bytes, adapter_catalogue, verify_model_bytes };
             Some((take_download_from_neighbor(download, &source, &to, &checking_cancel), app))
@@ -1970,8 +1981,7 @@ fn check_downloaded_file(download: DownloadAsset<'_>, target: &Path) -> Result<S
     crate::pin_sha::check_expected(download.sha256, target)
 }
 
-/// What follows the download of one file, off the async workers since it hashes the whole file: checked against its
-/// pin, the earlier pin's files gone, unpacked into `unpack_into` when it is an archive, made executable and recorded.
+/// Check the pin off the async workers, unpack archives, make programs executable and record the installation.
 async fn settle_apart(download: DownloadAsset<'static>, target: PathBuf, record: PathBuf, root: PathBuf, unpack_into: Option<PathBuf>, keep_archive: bool, cancel: Arc<AtomicBool>) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let asset = download.asset;
@@ -1984,7 +1994,12 @@ async fn settle_apart(download: DownloadAsset<'static>, target: PathBuf, record:
             if !keep_archive { fs::remove_file(&target).ok(); }
             return Ok(());
         }
-        replace_earlier(&record, &root, &target)?;
+        if download.verify_model_bytes {
+            // A single model owns only its target, never other files named by an old receipt.
+            crate::install_record::begin(&record)?;
+        } else {
+            replace_earlier(&record, &root, &target)?;
+        }
         let files = match unpack_into {
             Some(folder) if !asset.pick.is_empty() => {
                 fs::create_dir_all(&folder)?;
@@ -2766,6 +2781,125 @@ mod tests {
         let url = Box::leak(format!("{base}/trainer.gguf").into_boxed_str());
         let model = Box::leak(Box::new(Asset { url, ..*trainer_model_fixture() }));
         (model, serve_valid, server)
+    }
+
+    async fn repair_misdirected_head(initial: &[u8], valid_source: bool, cancel: bool) {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        let (fixture, serve_valid, server) = trainer_repair_fixture().await;
+        serve_valid.store(valid_source, Ordering::Relaxed);
+        let head: &'static Asset = Box::leak(Box::new(Asset {
+            id: "head", relative_path: "models/flash-training/head.gguf", ..*fixture
+        }));
+        let mert: &'static Asset = Box::leak(Box::new(Asset {
+            id: "mert", relative_path: "models/flash-training/mert.gguf", url: "https://example.invalid/mert.gguf", bytes: 4, ..*fixture
+        }));
+        let head_path = downloader.path_of(head);
+        let mert_path = downloader.path_of(mert);
+        fs::create_dir_all(head_path.parent().unwrap()).unwrap();
+        fs::write(&head_path, initial).unwrap();
+        fs::write(&mert_path, b"mert").unwrap();
+        let mert_sha: &'static str = Box::leak(crate::install_record::sha256_of(&mert_path).unwrap().into_boxed_str());
+        crate::components::register_pin(head.url, crate::components::AssetPin { sha256: ADAPTER_FIXTURE_SHA, bytes: head.bytes });
+        crate::components::register_pin(mert.url, crate::components::AssetPin { sha256: mert_sha, bytes: mert.bytes });
+        let head_record = downloader.record_of(head);
+        let mert_record = downloader.record_of(mert);
+        for (record, url, sha) in [(&mert_record, mert.url, mert_sha), (&head_record, head.url, ADAPTER_FIXTURE_SHA)] {
+            crate::install_record::write(record, url, sha, std::slice::from_ref(&mert_path), root.path()).unwrap();
+        }
+        let old_head = fs::read(&head_record).unwrap();
+        let old_mert = fs::read(&mert_record).unwrap();
+        assert!(downloader.is_verified_install(mert));
+        assert!(!downloader.is_selected_verified(DownloadAsset::select_verified(head)));
+        let (_, install) = downloader.queue_verified_set_with_id("trainer".into(), vec![mert, head], |_, _| true).unwrap();
+        if cancel {
+            assert!(downloader.cancel_for("trainer").await);
+        }
+        let success = tokio::time::timeout(std::time::Duration::from_secs(10), install).await.expect("verified turn stalled");
+        server.abort();
+        let progress = downloader.active_for("trainer").await.unwrap();
+        assert!(progress.done);
+        assert_eq!(fs::read(mert_path).unwrap(), b"mert");
+        assert_eq!(fs::read(mert_record).unwrap(), old_mert);
+        assert!(downloader.is_verified_install(mert));
+        assert!(!crate::install_record::under_way(&head_record));
+        if cancel || !valid_source {
+            assert!(!success);
+            let error = progress.error.unwrap();
+            assert!(if cancel { error == "cancelled" } else { error.contains("differs from the pinned") }, "{error}");
+            assert_eq!(fs::read(head_path).unwrap(), initial);
+            assert_eq!(fs::read(head_record).unwrap(), old_head);
+        } else {
+            assert!(success, "{:?}", progress.error);
+            assert_eq!(fs::read(head_path).unwrap(), b"abc");
+            let repaired = crate::install_record::read(&head_record).unwrap();
+            assert_eq!(repaired.url, head.url);
+            assert_eq!(repaired.sha256, ADAPTER_FIXTURE_SHA);
+            assert!(matches!(repaired.files.as_slice(), [file] if file.path == head.relative_path && file.size == 3));
+        }
+        let queue = downloader.queue.lock().unwrap();
+        assert!(!queue.running && queue.waiting.is_empty());
+    }
+
+    #[tokio::test]
+    async fn verified_turn_repairs_head_without_removing_mert() {
+        repair_misdirected_head(b"xyz", true, false).await;
+        repair_misdirected_head(b"abc", true, false).await;
+    }
+
+    #[tokio::test]
+    async fn verified_turn_cancel_keeps_mert_and_both_records() {
+        repair_misdirected_head(b"xyz", true, true).await;
+    }
+
+    #[tokio::test]
+    async fn verified_turn_failed_head_keeps_mert_and_both_records() {
+        repair_misdirected_head(b"xyz", false, false).await;
+    }
+
+    #[test]
+    fn verified_turn_rejects_non_model_before_enqueue() {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned());
+        let model: &'static Asset = Box::leak(Box::new(Asset { url: ONNX_FIXTURE_PIN, ..asset() }));
+        let runtime: &'static Asset = Box::leak(Box::new(Asset {
+            kind: AssetKind::Runtime, relative_path: "tools.zip", ..*model
+        }));
+        let package: &'static Asset = Box::leak(Box::new(Asset { unzip_into: Some("tools"), ..*runtime }));
+        let archived: &'static Asset = Box::leak(Box::new(Asset { unzip_into: Some("tools"), ..*model }));
+        let picked: &'static Asset = Box::leak(Box::new(Asset { pick: &["tool"], ..*model }));
+        let mut originals = Vec::new();
+        for asset in [model, runtime] {
+            let path = downloader.path_of(asset);
+            let record = downloader.record_of(asset);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, asset.relative_path).unwrap();
+            crate::install_record::write(&record, asset.url, "previous", std::slice::from_ref(&path), root.path()).unwrap();
+            originals.push((record.clone(), fs::read(record).unwrap()));
+            originals.push((path.clone(), fs::read(path).unwrap()));
+        }
+        for assets in [vec![runtime], vec![package], vec![model, package], vec![archived], vec![picked]] {
+            let result = downloader.queue_verified_set_with_id("trainer".into(), assets, |_, _| true);
+            assert!(result.err().unwrap().to_string().contains("only single-file models"));
+        }
+        for (path, bytes) in originals {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+        let queue = downloader.queue.lock().unwrap();
+        assert!(queue.last_request_id == 0 && queue.waiting.is_empty() && !queue.running && queue.finished.is_empty());
+    }
+
+    #[test]
+    fn verified_turn_rejects_total_overflow_before_enqueue() {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned());
+        let huge = Box::leak(Box::new(Asset { url: ONNX_FIXTURE_PIN, bytes: u64::MAX, ..asset() }));
+        let other = Box::leak(Box::new(Asset { url: ONNX_FIXTURE_PIN, relative_path: "models/other.bin", ..asset() }));
+        let result = downloader.queue_verified_set_with_id("trainer".into(), vec![huge, other], |_, _| true);
+        assert!(result.err().unwrap().to_string().contains("overflow"));
+        let queue = downloader.queue.lock().unwrap();
+        assert!(queue.waiting.is_empty() && queue.last_request_id == 0);
     }
 
     #[tokio::test]
