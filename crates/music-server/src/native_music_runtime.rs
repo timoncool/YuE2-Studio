@@ -141,6 +141,10 @@ fn selected(engine: &str) -> Option<&'static Runtime> {
     host_runtimes(engine).next()
 }
 
+pub(super) fn has_host_package(engine: &str) -> bool {
+    selected(engine).is_some()
+}
+
 pub(super) fn sha256(url: &str) -> Option<&'static str> {
     verification_runtime(url).map(|runtime| runtime.pin.sha256)
 }

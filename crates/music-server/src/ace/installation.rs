@@ -130,6 +130,10 @@ fn installation_from(
         (None, None) => crate::native_music_runtime::installed(data_root, ENGINE_ID)
             .or_else(|| [managed, packaged].iter().find_map(|root| find_executable(root)))
             .or_else(|| {
+                // A portable Studio server may predate the current launch protocol.
+                if crate::native_music_runtime::has_host_package(ENGINE_ID) {
+                    return None;
+                }
                 registered
                     .clone()
                     .filter_map(Path::parent)
@@ -433,6 +437,14 @@ impl Profile {
     /// Give it one file per role. Keep the view beside the source weights so
     /// opening a profile adds directory entries without duplicating weights.
     fn prepare_directory(&self, root: &Path) -> Result<PathBuf> {
+        self.prepare_directory_with(root, |source, target| fs::hard_link(source, target))
+    }
+
+    fn prepare_directory_with(
+        &self,
+        root: &Path,
+        hard_link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<PathBuf> {
         let status = self.status(root);
         if !status.ready {
             bail!(
@@ -478,7 +490,12 @@ impl Profile {
             .with_context(|| format!("create the ACE-Step profile view {}", directory.display()))?;
         for (weight, source, modified) in sources {
             let target = directory.join(weight.name);
-            if let Err(error) = fs::hard_link(&source, &target) {
+            if let Err(error) = hard_link(&source, &target) {
+                let unsupported = error.kind() == std::io::ErrorKind::Unsupported
+                    || (cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50)));
+                if unsupported && self.unambiguous_root(&root)? {
+                    return Ok(root);
+                }
                 if error.kind() != std::io::ErrorKind::AlreadyExists {
                     return Err(error).with_context(|| format!("link {} into {}. ACE-Step profile files must be on the model directory's volume, which must support hard links and be writable; ACE_MODELS_ROOT can point to the actual weight directory", source.display(), directory.display()));
                 }
@@ -509,6 +526,23 @@ impl Profile {
         }
         Ok(directory)
     }
+
+    fn unambiguous_root(&self, root: &Path) -> Result<bool> {
+        let mut count = 0;
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if self.weights.iter().any(|weight| name == weight.name) {
+                if !entry.file_type()?.is_file() {
+                    return Ok(false);
+                }
+                count += 1;
+            } else if name.to_string_lossy().to_ascii_lowercase().ends_with(".gguf") {
+                return Ok(false);
+            }
+        }
+        Ok(count == self.weights.len() && self.status(root).ready)
+    }
 }
 
 impl Weight {
@@ -538,11 +572,8 @@ mod tests {
         assert_eq!(native.total_bytes, 19_897_296_928);
     }
 
-    #[test]
-    fn profile_view_uses_all_four_exact_sizes_and_keeps_previous_links() {
-        let root = std::env::temp_dir().join(format!("ace-profile-{}", uuid::Uuid::now_v7()));
-        fs::create_dir(&root).unwrap();
-        let profile = Profile {
+    fn test_profile() -> Profile {
+        Profile {
             id: "test",
             label: "Test",
             vram_gb: 0.0,
@@ -568,7 +599,39 @@ mod tests {
                     sha256: None,
                 },
             ],
+        }
+    }
+
+    #[test]
+    fn unsupported_links_allow_only_the_exact_model_set() {
+        use std::io::{Error, ErrorKind};
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let profile = test_profile();
+        for weight in profile.weights {
+            fs::write(root.join(weight.name), b"abc").unwrap();
+        }
+        let prepare = |kind: ErrorKind| {
+            profile.prepare_directory_with(root, |_, _| Err(Error::from(kind)))
         };
+        let canonical = root.canonicalize().unwrap();
+        assert_eq!(prepare(ErrorKind::Unsupported).unwrap(), canonical);
+        #[cfg(windows)]
+        for code in [1, 50] {
+            let result = profile.prepare_directory_with(root, |_, _| Err(Error::from_raw_os_error(code)));
+            assert_eq!(result.unwrap(), canonical);
+        }
+        let denied = prepare(ErrorKind::PermissionDenied).unwrap_err();
+        assert_eq!(denied.downcast_ref::<Error>().unwrap().kind(), ErrorKind::PermissionDenied);
+        fs::write(root.join("another.GGUF"), b"abc").unwrap();
+        assert!(prepare(ErrorKind::Unsupported).is_err());
+    }
+
+    #[test]
+    fn profile_view_uses_all_four_exact_sizes_and_keeps_previous_links() {
+        let root = std::env::temp_dir().join(format!("ace-profile-{}", uuid::Uuid::now_v7()));
+        fs::create_dir(&root).unwrap();
+        let profile = test_profile();
         for name in ["dit.gguf", "lm.gguf", "vae.gguf"] {
             fs::write(root.join(name), b"old").unwrap();
         }
@@ -668,8 +731,18 @@ mod discovery_tests {
             )
         };
         let installed = discover(None, None);
-        assert_eq!(installed.executable.unwrap(), bundled.join(engine_name));
-        let installed = discover(None, None);
+        let has_package = crate::native_music_runtime::has_host_package(ENGINE_ID);
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        assert!(has_package);
+        if has_package {
+            assert!(!installed.engine_installed());
+        } else {
+            assert_eq!(installed.executable.as_ref(), Some(&bundled.join(engine_name)));
+        }
+        let explicit_bin = tempfile.join(engine_name);
+        fs::write(&explicit_bin, b"explicit").unwrap();
+        let explicit = discover(Some(explicit_bin.clone()), None);
+        assert_eq!(explicit.executable, Some(explicit_bin));
         assert_eq!(installed.profile_root(&profile).0, source);
         assert!(installed.profile_root(&profile).1.ready);
         let adapters = portable.join("data/adapters");
