@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { I18nProvider, useI18n } from './context/I18nContext';
+import { installApiBase } from './services/apiBase';
 import { receiveVisualizerFeed, type ReceivedFeed } from './services/visualizerFeed';
 import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
@@ -128,9 +129,10 @@ const Window: React.FC = () => {
   );
 };
 
+installApiBase();
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    <I18nProvider documentTitleKey="vizTitle">
+    <I18nProvider communityLocales documentTitleKey="vizTitle">
       <Window />
     </I18nProvider>
   </React.StrictMode>,

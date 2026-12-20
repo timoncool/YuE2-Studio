@@ -86,6 +86,18 @@ const showResult = () => act(async () => {
 });
 
 describe('r7 app shell', () => {
+  it('shows the community library label in the studio navigation', async () => {
+    window.history.replaceState({}, '', '/library');
+    const library = 'My recording collection';
+    studioRequests((url, init) => {
+      if (url === '/v1/locales/en' && (!init?.method || init.method === 'GET')) {
+        return Response.json({ language: 'en', strings: { library } });
+      }
+    });
+    await renderStudio();
+    expect(host.querySelector('aside nav')?.textContent).toContain(library);
+  });
+
   it('shows the offline screen without a second alert from background vocal replacement jobs', async () => {
     window.history.replaceState({}, '', '/create');
     const request = studioRequests(url => {

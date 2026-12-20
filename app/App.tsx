@@ -2699,7 +2699,7 @@ function AppContent() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <I18nProvider>
+      <I18nProvider communityLocales>
         <AppContent />
       </I18nProvider>
     </QueryClientProvider>
