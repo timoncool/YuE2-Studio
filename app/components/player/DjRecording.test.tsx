@@ -332,6 +332,56 @@ describe('DJ deck requests', () => {
     expect(takeDjLoad()).toBeUndefined();
   });
 
+  it('hides and restores the library without losing the search, selection or deck session', async () => {
+    vi.stubGlobal('innerWidth', 768);
+    const library = [currentSong, requestedSong];
+    await act(async () => root.render(view(library)));
+    const toggle = host.querySelector<HTMLButtonElement>('header button[aria-controls]')!;
+    const panel = host.querySelector<HTMLElement>(`#${toggle.getAttribute('aria-controls')}`)!;
+    const folders = panel.querySelector('nav')!;
+    const search = panel.querySelector<HTMLInputElement>('section input')!;
+    const inspector = panel.querySelector('aside')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Requested');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(panel.querySelectorAll('[role="group"]')).toHaveLength(1);
+    await selectInBrowser(requestedSong);
+    const row = panel.querySelector('[role="group"]')!;
+    const list = row.parentElement!;
+    list.scrollTop = 42;
+    const workspace = panel.closest<HTMLElement>('.overflow-y-auto')!;
+    workspace.scrollTop = 850;
+
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.hidden).toBe(true);
+    expect(panel.hasAttribute('inert')).toBe(true);
+    expect(panel.classList.contains('grid')).toBe(false);
+    expect(host.contains(panel)).toBe(true);
+    // Simulate the browser clamping the outer scroll offset when the grid disappears.
+    workspace.scrollTop = 120;
+
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    expect(panel.hasAttribute('inert')).toBe(false);
+    expect(panel.classList.contains('grid')).toBe(true);
+    expect(panel.querySelector('nav')).toBe(folders);
+    expect(panel.querySelector('section input')).toBe(search);
+    expect(search.value).toBe('Requested');
+    expect(panel.querySelector('[role="group"]')).toBe(row);
+    expect(list.scrollTop).toBe(42);
+    expect(workspace.scrollTop).toBe(850);
+    expect(panel.querySelector('aside')).toBe(inspector);
+    expect(inspector.textContent).toContain(requestedSong.title);
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(currentSong, library);
+    expect(deckB.load).not.toHaveBeenCalled();
+    expect(disposeMixer).not.toHaveBeenCalled();
+  });
+
   it('loads the current song into A on ordinary entry', async () => {
     const library = [currentSong];
     await act(async () => root.render(view(library)));

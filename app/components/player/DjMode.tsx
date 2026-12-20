@@ -377,6 +377,9 @@ export const DjMode: React.FC<{
   const s = useDj();
   const [revision, setRevision] = useState(0);
   const [mixer, setMixer] = useState<DjMixer | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  const workspace = useRef<HTMLDivElement>(null);
+  const libraryScrollTop = useRef<number | null>(null);
   const [source, setSource] = useState<BrowserSource>('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Song | null>(initialSong);
@@ -413,6 +416,21 @@ export const DjMode: React.FC<{
   useLayoutEffect(() => {
     latestLibrary.current = { library, libraryPlayable };
   }, [library, libraryPlayable]);
+
+  const toggleLibrary = () => {
+    if (libraryOpen && window.innerWidth < 1024 && workspace.current) {
+      libraryScrollTop.current = workspace.current.scrollTop;
+    }
+    setLibraryOpen(open => !open);
+  };
+
+  useLayoutEffect(() => {
+    if (!libraryOpen || libraryScrollTop.current === null) return;
+    if (window.innerWidth < 1024 && workspace.current) {
+      workspace.current.scrollTop = libraryScrollTop.current;
+    }
+    libraryScrollTop.current = null;
+  }, [libraryOpen]);
 
   const selectSong = (song: Song) => {
     ++selectionRevision.current;
@@ -866,10 +884,14 @@ export const DjMode: React.FC<{
     <div className="dark fixed inset-0 z-80 flex flex-col overflow-hidden bg-[#0b0c10] text-zinc-200" data-testid="dj-mode">
       <div className="contents" inert={exitPrompt}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#17181d] px-4 py-2">
-        <div className="flex items-center gap-3"><div className="rounded bg-red-600 px-2 py-1 text-base font-black italic text-white">YuE2 DJ</div>
+        <div className="flex min-w-0 flex-wrap items-center gap-3 [overflow-wrap:anywhere]"><div className="rounded bg-red-600 px-2 py-1 text-base font-black italic text-white">YuE2 DJ</div>
           <span className="text-xs text-zinc-400">{s.subtitle}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+          <button type="button" className={`${button} flex items-center gap-2`}
+            aria-expanded={libraryOpen} aria-controls="dj-library" onClick={toggleLibrary}>
+            <FolderOpen size={15} aria-hidden /> {s.myLibrary}
+          </button>
           <button type="button" className={`${button} flex items-center gap-2 ${mixer?.recording ? 'border-red-400 bg-red-500/20 text-red-300' : ''}`}
             onClick={() => void record()} disabled={!mixer}><Circle size={13} fill={mixer?.recording ? 'currentColor' : 'none'} />{mixer?.recording ? s.stopAndSave : pendingMix.current ? s.saveRecording : s.recordMix}</button>
           <button className={`${button} flex items-center gap-1.5`} type="button" onClick={leave}><X size={16} /> {s.backToStudio}</button>
@@ -893,7 +915,7 @@ export const DjMode: React.FC<{
         <ErrorNote compact text={s.separationFailed} detail={statusError}
           action={{ label: s.retry, run: () => { void refreshSeparation(); } }} />
       </div>}
-      <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
+      <div ref={workspace} className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
         {mixer ? (
           <div className="mx-auto flex max-w-[2200px] flex-col gap-2 px-3 py-2 lg:h-full lg:min-h-0">
             <DjDeckRack>
@@ -922,7 +944,8 @@ export const DjMode: React.FC<{
               <span className="font-black text-rose-400">B</span>
               <span className="text-xs text-zinc-400">{Math.round((1 - mixer.getCrossfade()) * 100)}% / {Math.round(mixer.getCrossfade() * 100)}%</span>
             </div>
-            <div className="grid min-h-[300px] grid-cols-1 gap-2 lg:min-h-[min(180px,24vh)] lg:flex-1 lg:grid-cols-[185px_minmax(0,1fr)_245px] [&>*]:lg:min-h-0">
+            <div id="dj-library" hidden={!libraryOpen} inert={!libraryOpen}
+              className={libraryOpen ? 'grid min-h-[300px] grid-cols-1 gap-2 lg:min-h-[min(180px,24vh)] lg:flex-1 lg:grid-cols-[185px_minmax(0,1fr)_245px] [&>*]:lg:min-h-0' : 'hidden'}>
               <nav className="min-h-0 overflow-y-auto rounded-xl border border-white/10 bg-[#17181d] p-2" aria-label={s.folders}>
                 <div className="mb-2 flex items-center gap-2 px-2 text-xs font-bold text-white"><FolderOpen size={14} /> {s.myLibrary}</div>
                 {navigateButton('all', s.allSongs, libraryPlayable.filter(song => stemOf(song) === null).length)}
