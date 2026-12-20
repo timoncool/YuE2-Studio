@@ -17,7 +17,7 @@ export async function openAudioEditor(audioUrl: string): Promise<void> {
   const browserLanguage = window.navigator.language?.split('-')[0];
   const inferredLanguage = browserLanguage === 'ru' || browserLanguage === 'pt' ? browserLanguage : '';
   const language = stored && ['en', 'ru', 'zh', 'ja', 'ko', 'pt'].includes(stored) ? stored : inferredLanguage;
-  const languageQuery = language ? `&lang=${language}` : '';
+  const languageQuery = (language ? `&lang=${language}` : '') + (stored ? `&studio_lang=${encodeURIComponent(stored)}` : '');
   const url = apiUrl(`/editor/index.html?audioUrl=${encodeURIComponent(audioUrl)}${languageQuery}`);
   if (isDesktop()) {
     try {
