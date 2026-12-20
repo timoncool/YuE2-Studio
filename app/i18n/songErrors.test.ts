@@ -2,6 +2,36 @@ import { describe, expect, it } from 'vitest';
 import { engineErrorText } from './engineErrors';
 import { paidCopy, songErrorText } from './songErrors';
 
+describe('engine process launch errors', () => {
+  const actions = [
+    ['engine_spawn_missing', 'Check that you extracted', 'Проверьте, что студия распакована'],
+    ['engine_spawn_denied', 'Ask your administrator', 'Уточните у администратора'],
+    ['engine_spawn_invalid', 'Check that the build matches', 'Проверьте, что сборка подходит'],
+    ['engine_spawn_os', 'include it in your report', 'укажите его в отчёте'],
+  ] as const;
+
+  it.each(actions)('gives a recovery step for %s in English and Russian', (code, en, ru) => {
+    expect(engineErrorText(code, 'en')).toContain(en);
+    expect(engineErrorText(code, 'ru')).toContain(ru);
+  });
+
+  it.each(['en', 'ru', 'zh', 'ja', 'ko', 'pt', 'hu', 'de', 'sl'] as const)(
+    'distinguishes all four reasons in %s without English fallback',
+    (language) => {
+      const reasons = actions.map(([code]) => {
+        const reason = engineErrorText(code, language)?.split(/[.。]/)[0].trim();
+        expect(reason).toBeTruthy();
+        if (language !== 'en') {
+          expect(reason).not.toBe(engineErrorText(code, 'en')?.split('.')[0].trim());
+        }
+        return reason;
+      });
+      expect(new Set(reasons).size).toBe(actions.length);
+      expect(engineErrorText('engine_spawn_unknown', language)).toBeNull();
+    },
+  );
+});
+
 describe('Slovenian errors', () => {
   it('localizes known engine codes and returns null for missing or unknown codes', () => {
     expect(engineErrorText('device_missing', 'sl')).toContain('Pogon ni našel grafične kartice');
