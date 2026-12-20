@@ -71,6 +71,34 @@ class BuildCatalogueTest(unittest.TestCase):
         self.assertTrue(generated["engines"])
         self.assertEqual(generated["adapter_catalog"], json.loads((build_catalogue.ROOT / "config" / "adapter-catalog.json").read_bytes()))
 
+        adapter, = [entry for entry in generated["adapter_catalog"]["adapters"]
+                    if entry["id"] == "yue2-arabic-instrumental"]
+        page = "https://huggingface.co/akbargherbal/arabic-instrumental-yue2-lora"
+        revision = "03b5bd32755c36dcf2aed5a3bf5ed3932d412c05"
+        self.assertEqual(adapter["page"], page)
+        self.assertEqual(adapter["author"], "akbargherbal")
+        self.assertEqual(adapter["engine"], "yue2-cpp")
+        self.assertEqual(adapter["kind"], "style")
+        self.assertNotIn("trigger", adapter)
+        self.assertEqual(adapter["scales"], {"ar": 1, "nar": 1})
+        self.assertEqual(len(adapter["files"]), 2)
+        for slot, size, digest in (
+            ("ar", 69771144, "69517eea8bbc9fec2ace47c271f1bde7058881e89eabe9f9c0b10cb91ae97edb"),
+            ("nar", 69772712, "f84fdd4e9332c8be27e2d716fec9048f3d8ea3835c5e7582d6689322b6e0ea2f"),
+        ):
+            with self.subTest(slot=slot):
+                filename = f"arabic-instrumental-{slot}.safetensors"
+                self.assertIn({
+                    "file": filename,
+                    "url": f"{page}/resolve/{revision}/{filename}",
+                    "bytes": size,
+                    "sha256": digest,
+                }, adapter["files"])
+        for language in ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl"):
+            with self.subTest(language=language):
+                self.assertTrue(adapter["name"][language].strip())
+                self.assertIn("Middle Eastern fusion, instrumental.", adapter["description"][language])
+
         labels = {
             (engine, model_set["id"]): model_set["label"]
             for engine, engine_sets in generated["sets"].items()

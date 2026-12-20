@@ -146,6 +146,53 @@
       ]
     },
     {
+      "id": "yue2-arabic-instrumental",
+      "engine": "yue2-cpp",
+      "kind": "style",
+      "author": "akbargherbal",
+      "page": "https://huggingface.co/akbargherbal/arabic-instrumental-yue2-lora",
+      "name": {
+        "en": "Arabic Instrumental",
+        "ru": "Арабская инструментальная музыка",
+        "zh": "阿拉伯器乐",
+        "ja": "アラブの器楽曲",
+        "ko": "아랍 기악곡",
+        "pt": "Música instrumental árabe",
+        "hu": "Arab hangszeres zene",
+        "de": "Arabische Instrumentalmusik",
+        "sl": "Arabska instrumentalna glasba"
+      },
+      "description": {
+        "en": "Instrumental music with oud, strings and hand percussion. Try turning the score off and starting the style description with “Middle Eastern fusion, instrumental.”",
+        "ru": "Музыка без вокала с удом, струнными и ручной перкуссией. Попробуйте отключить партитуру и начать описание стиля с «Middle Eastern fusion, instrumental.»",
+        "zh": "以乌德琴、弦乐和手打击乐器为主的纯音乐。建议关闭乐谱，并以“Middle Eastern fusion, instrumental.”开头描述风格。",
+        "ja": "ウード、弦楽器、手で叩く打楽器を使った器楽曲。スコアをオフにして、スタイルの説明を「Middle Eastern fusion, instrumental.」で始めてみてください。",
+        "ko": "우드와 현악기, 손으로 연주하는 타악기가 어우러진 기악곡입니다. 악보를 끄고 스타일 설명을 “Middle Eastern fusion, instrumental.”로 시작해 보세요.",
+        "pt": "Música instrumental com alaúde árabe, cordas e percussão de mão. Experimente desativar a partitura e começar a descrição do estilo com «Middle Eastern fusion, instrumental.»",
+        "hu": "Hangszeres zene arab lanttal, vonósokkal és kézi ütőhangszerekkel. Próbáld kikapcsolni a kottát, és kezdd így a stílusleírást: „Middle Eastern fusion, instrumental.”",
+        "de": "Instrumentalmusik mit Oud, Streichern und Handperkussion. Versuche es ohne Partitur und beginne die Stilbeschreibung mit „Middle Eastern fusion, instrumental.“",
+        "sl": "Instrumentalna glasba z oudom, godali in ročnimi tolkali. Poskusite izklopiti partituro in začeti opis sloga z »Middle Eastern fusion, instrumental.«"
+      },
+      "scales": {
+        "ar": 1,
+        "nar": 1
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/akbargherbal/arabic-instrumental-yue2-lora/resolve/03b5bd32755c36dcf2aed5a3bf5ed3932d412c05/arabic-instrumental-ar.safetensors",
+          "file": "arabic-instrumental-ar.safetensors",
+          "bytes": 69771144,
+          "sha256": "69517eea8bbc9fec2ace47c271f1bde7058881e89eabe9f9c0b10cb91ae97edb"
+        },
+        {
+          "url": "https://huggingface.co/akbargherbal/arabic-instrumental-yue2-lora/resolve/03b5bd32755c36dcf2aed5a3bf5ed3932d412c05/arabic-instrumental-nar.safetensors",
+          "file": "arabic-instrumental-nar.safetensors",
+          "bytes": 69772712,
+          "sha256": "f84fdd4e9332c8be27e2d716fec9048f3d8ea3835c5e7582d6689322b6e0ea2f"
+        }
+      ]
+    },
+    {
       "id": "yue2-industrial-rock",
       "engine": "yue2-cpp",
       "kind": "style",
