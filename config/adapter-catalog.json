@@ -2045,6 +2045,710 @@
           "sha256": "b7b2f04f3df40855ef9b782979c39fe459397fd98fcd0954af52267367bae872"
         }
       ]
+    },
+    {
+      "id": "mm3-slider-acoustic-folk",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Acoustic Folk",
+        "ru": "Акустический фолк",
+        "zh": "原声民谣",
+        "ja": "アコースティック・フォーク",
+        "ko": "어쿠스틱 포크",
+        "pt": "Folk acústico",
+        "hu": "Akusztikus folk",
+        "de": "Akustischer Folk",
+        "sl": "Akustični folk"
+      },
+      "description": {
+        "en": "Steers the composition toward acoustic folk.",
+        "ru": "Усиливает в композиции черты акустического фолка.",
+        "zh": "让作曲风格更接近原声民谣。",
+        "ja": "曲調をアコースティック・フォークに近づけます。",
+        "ko": "곡을 어쿠스틱 포크 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Folk acústico.",
+        "hu": "A kompozíciót az Akusztikus folk stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Akustischer Folk.",
+        "sl": "Skladbo približa slogu Akustični folk."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/acoustic-folk_step2000_comfyui.safetensors",
+          "file": "acoustic-folk_step2000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "23557ed8a730841a804d1167021fdd8432c0cef153266d7d92aa99654776197e"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-afrobeats",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Afrobeats",
+        "ru": "Афробит",
+        "zh": "非洲节拍",
+        "ja": "アフロビーツ",
+        "ko": "아프로비트",
+        "pt": "Afrobeats",
+        "hu": "Afrobeats",
+        "de": "Afrobeats",
+        "sl": "Afrobeats"
+      },
+      "description": {
+        "en": "Steers the composition toward afrobeats.",
+        "ru": "Усиливает в композиции черты афробита.",
+        "zh": "让作曲风格更接近非洲节拍。",
+        "ja": "曲調をアフロビーツに近づけます。",
+        "ko": "곡을 아프로비트 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Afrobeats.",
+        "hu": "A kompozíciót az Afrobeats stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Afrobeats.",
+        "sl": "Skladbo približa slogu Afrobeats."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/afrobeats_step1000_comfyui.safetensors",
+          "file": "afrobeats_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "09f51044b88e9d280fd73b4b1fc806cbc5fece95916df2f3d7348fbc58e2f1a5"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-country",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Country",
+        "ru": "Кантри",
+        "zh": "乡村",
+        "ja": "カントリー",
+        "ko": "컨트리",
+        "pt": "Country",
+        "hu": "Country",
+        "de": "Country",
+        "sl": "Country"
+      },
+      "description": {
+        "en": "Steers the composition toward country.",
+        "ru": "Усиливает в композиции черты кантри.",
+        "zh": "让作曲风格更接近乡村。",
+        "ja": "曲調をカントリーに近づけます。",
+        "ko": "곡을 컨트리 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Country.",
+        "hu": "A kompozíciót a Country stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Country.",
+        "sl": "Skladbo približa slogu Country."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/country_step1000_comfyui.safetensors",
+          "file": "country_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "1ddfe8b5576810d3ad780e1c47c2ce9f18738c01f12461f35212ed121bee9760"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-disco-funk",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Disco Funk",
+        "ru": "Диско-фанк",
+        "zh": "迪斯科放克",
+        "ja": "ディスコ・ファンク",
+        "ko": "디스코 펑크",
+        "pt": "Disco funk",
+        "hu": "Disco funk",
+        "de": "Disco-Funk",
+        "sl": "Disco funk"
+      },
+      "description": {
+        "en": "Steers the composition toward disco funk.",
+        "ru": "Усиливает в композиции черты диско-фанка.",
+        "zh": "让作曲风格更接近迪斯科放克。",
+        "ja": "曲調をディスコ・ファンクに近づけます。",
+        "ko": "곡을 디스코 펑크 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Disco funk.",
+        "hu": "A kompozíciót a Disco funk stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Disco-Funk.",
+        "sl": "Skladbo približa slogu Disco funk."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/disco-funk_step2000_comfyui.safetensors",
+          "file": "disco-funk_step2000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "8bc6e7ee21b03b36b86b52fe3457adefd72653db1d092dc5d1fce30deac12500"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-female",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Female",
+        "ru": "Женский вокал",
+        "zh": "女声",
+        "ja": "女性ボーカル",
+        "ko": "여성 보컬",
+        "pt": "Feminina",
+        "hu": "Női",
+        "de": "Weiblich",
+        "sl": "Ženski"
+      },
+      "description": {
+        "en": "Favors a female lead vocal.",
+        "ru": "Повышает вероятность женского вокала в основной партии.",
+        "zh": "让主唱更倾向于女声。",
+        "ja": "メインボーカルを女性の声に寄せます。",
+        "ko": "여성 리드 보컬이 나오도록 유도합니다.",
+        "pt": "Favorece uma voz principal feminina.",
+        "hu": "A női szólóéneket részesíti előnyben.",
+        "de": "Bevorzugt eine weibliche Hauptstimme.",
+        "sl": "Daje prednost ženskemu glavnemu vokalu."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/female_step1000_comfyui.safetensors",
+          "file": "female_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "38dbd81350f2e5e80aa94a84f2277a854d084c6917d109f537a889c51df35ce2"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-hiphop",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Hip-Hop",
+        "ru": "Хип-хоп",
+        "zh": "嘻哈",
+        "ja": "ヒップホップ",
+        "ko": "힙합",
+        "pt": "Hip-hop",
+        "hu": "Hip-hop",
+        "de": "Hip-Hop",
+        "sl": "Hip-Hop"
+      },
+      "description": {
+        "en": "Steers the composition toward hip-hop.",
+        "ru": "Усиливает в композиции черты хип-хопа.",
+        "zh": "让作曲风格更接近嘻哈。",
+        "ja": "曲調をヒップホップに近づけます。",
+        "ko": "곡을 힙합 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Hip-hop.",
+        "hu": "A kompozíciót a Hip-hop stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Hip-Hop.",
+        "sl": "Skladbo približa slogu Hip-Hop."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/hiphop_step3000_comfyui.safetensors",
+          "file": "hiphop_step3000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "521e8c3aa14fa0fffd0096e09919ec672840101b68f2f8b7688495de11eccd21"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-house",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "House",
+        "ru": "Хаус",
+        "zh": "浩室",
+        "ja": "ハウス",
+        "ko": "하우스",
+        "pt": "House",
+        "hu": "House",
+        "de": "House",
+        "sl": "House"
+      },
+      "description": {
+        "en": "Steers the composition toward house.",
+        "ru": "Усиливает в композиции черты хауса.",
+        "zh": "让作曲风格更接近浩室。",
+        "ja": "曲調をハウスに近づけます。",
+        "ko": "곡을 하우스 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo House.",
+        "hu": "A kompozíciót a House stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung House.",
+        "sl": "Skladbo približa slogu House."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/house_step1000_comfyui.safetensors",
+          "file": "house_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "6e3557f8edfb6b7a50ddc3e48ad04afbc0759fd30a79e1b94acc9316d62083c3"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-indie-rock",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Indie Rock",
+        "ru": "Инди-рок",
+        "zh": "独立摇滚",
+        "ja": "インディーロック",
+        "ko": "인디 록",
+        "pt": "Indie rock",
+        "hu": "Indie rock",
+        "de": "Indie-Rock",
+        "sl": "Indie rock"
+      },
+      "description": {
+        "en": "Steers the composition toward indie rock.",
+        "ru": "Усиливает в композиции черты инди-рока.",
+        "zh": "让作曲风格更接近独立摇滚。",
+        "ja": "曲調をインディーロックに近づけます。",
+        "ko": "곡을 인디 록 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Indie rock.",
+        "hu": "A kompozíciót az Indie rock stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Indie-Rock.",
+        "sl": "Skladbo približa slogu Indie rock."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/indie-rock_step1000_comfyui.safetensors",
+          "file": "indie-rock_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "19dbee250ba2d091aab804827bc6b3798e65be15436699547b7efc0fa9b573f9"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-kpop",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "K-pop",
+        "ru": "K-pop",
+        "zh": "K-pop",
+        "ja": "K-POP",
+        "ko": "K-pop",
+        "pt": "K-pop",
+        "hu": "K-pop",
+        "de": "K-Pop",
+        "sl": "K-pop"
+      },
+      "description": {
+        "en": "Steers the composition toward K-pop.",
+        "ru": "Усиливает в композиции черты K-pop.",
+        "zh": "让作曲风格更接近K-pop。",
+        "ja": "曲調をK-POPに近づけます。",
+        "ko": "곡을 K-pop 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo K-pop.",
+        "hu": "A kompozíciót a K-pop stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung K-Pop.",
+        "sl": "Skladbo približa slogu K-pop."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/kpop_step2000_comfyui.safetensors",
+          "file": "kpop_step2000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "79a9284c1fb1a2577112e40c487c5682285ea7a51dffe5c4a08a4aa7ffcabef3"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-lofi",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Lo-fi",
+        "ru": "Лоу-фай",
+        "zh": "Lo-fi",
+        "ja": "ローファイ",
+        "ko": "로파이",
+        "pt": "Lo-fi",
+        "hu": "Lo-fi",
+        "de": "Lo-Fi",
+        "sl": "Lo-fi"
+      },
+      "description": {
+        "en": "Steers the composition toward lo-fi.",
+        "ru": "Усиливает в композиции черты лоу-фая.",
+        "zh": "让作曲风格更接近Lo-fi。",
+        "ja": "曲調をローファイに近づけます。",
+        "ko": "곡을 로파이 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Lo-fi.",
+        "hu": "A kompozíciót a Lo-fi stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Lo-Fi.",
+        "sl": "Skladbo približa slogu Lo-fi."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/lofi_step3000_comfyui.safetensors",
+          "file": "lofi_step3000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "5c2bb2055e123ab9965721a758cd9ac4eb3c87cdc67bdd0aa1b36e580efd400c"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-male",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Male",
+        "ru": "Мужской вокал",
+        "zh": "男声",
+        "ja": "男性ボーカル",
+        "ko": "남성 보컬",
+        "pt": "Masculina",
+        "hu": "Férfi",
+        "de": "Männlich",
+        "sl": "Moški"
+      },
+      "description": {
+        "en": "Favors a male lead vocal.",
+        "ru": "Повышает вероятность мужского вокала в основной партии.",
+        "zh": "让主唱更倾向于男声。",
+        "ja": "メインボーカルを男性の声に寄せます。",
+        "ko": "남성 리드 보컬이 나오도록 유도합니다.",
+        "pt": "Favorece uma voz principal masculina.",
+        "hu": "A férfi szólóéneket részesíti előnyben.",
+        "de": "Bevorzugt eine männliche Hauptstimme.",
+        "sl": "Daje prednost moškemu glavnemu vokalu."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/male_step3400_comfyui.safetensors",
+          "file": "male_step3400_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "5a37c07e8b9a971030472a74080217647d4f9bb04deead00bf347054bbd950da"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-metal",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Metal",
+        "ru": "Метал",
+        "zh": "金属",
+        "ja": "メタル",
+        "ko": "메탈",
+        "pt": "Metal",
+        "hu": "Metál",
+        "de": "Metal",
+        "sl": "Metal"
+      },
+      "description": {
+        "en": "Steers the composition toward metal.",
+        "ru": "Усиливает в композиции черты метала.",
+        "zh": "让作曲风格更接近金属。",
+        "ja": "曲調をメタルに近づけます。",
+        "ko": "곡을 메탈 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Metal.",
+        "hu": "A kompozíciót a Metál stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Metal.",
+        "sl": "Skladbo približa slogu Metal."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/metal_step2000_comfyui.safetensors",
+          "file": "metal_step2000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "0103010df4a30fe5a57100cbd1182f14c933592846b01e062846d948710de2ca"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-pop-punk",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Pop Punk",
+        "ru": "Поп-панк",
+        "zh": "流行朋克",
+        "ja": "ポップパンク",
+        "ko": "팝 펑크",
+        "pt": "Pop punk",
+        "hu": "Pop-punk",
+        "de": "Pop-Punk",
+        "sl": "Pop punk"
+      },
+      "description": {
+        "en": "Steers the composition toward pop punk.",
+        "ru": "Усиливает в композиции черты поп-панка.",
+        "zh": "让作曲风格更接近流行朋克。",
+        "ja": "曲調をポップパンクに近づけます。",
+        "ko": "곡을 팝 펑크 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Pop punk.",
+        "hu": "A kompozíciót a Pop-punk stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Pop-Punk.",
+        "sl": "Skladbo približa slogu Pop punk."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/pop-punk_step3400_comfyui.safetensors",
+          "file": "pop-punk_step3400_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "25cc0bc576451d5e26852012917ec24d5caf918c6730dc7ab3fc4d1a34439173"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-pop",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Pop",
+        "ru": "Поп",
+        "zh": "流行",
+        "ja": "ポップ",
+        "ko": "팝",
+        "pt": "Pop",
+        "hu": "Pop",
+        "de": "Pop",
+        "sl": "Pop"
+      },
+      "description": {
+        "en": "Steers the composition toward pop.",
+        "ru": "Усиливает в композиции черты попа.",
+        "zh": "让作曲风格更接近流行。",
+        "ja": "曲調をポップに近づけます。",
+        "ko": "곡을 팝 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Pop.",
+        "hu": "A kompozíciót a Pop stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Pop.",
+        "sl": "Skladbo približa slogu Pop."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/pop_step2000_comfyui.safetensors",
+          "file": "pop_step2000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "ffcf13f84b00e2a275c80bddf4f6b529cac9282bfe9da71a765e9942b06fba13"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-reggaeton",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "Reggaeton",
+        "ru": "Реггетон",
+        "zh": "雷鬼动",
+        "ja": "レゲトン",
+        "ko": "레게톤",
+        "pt": "Reggaeton",
+        "hu": "Reggaeton",
+        "de": "Reggaeton",
+        "sl": "Reggaeton"
+      },
+      "description": {
+        "en": "Steers the composition toward reggaeton.",
+        "ru": "Усиливает в композиции черты реггетона.",
+        "zh": "让作曲风格更接近雷鬼动。",
+        "ja": "曲調をレゲトンに近づけます。",
+        "ko": "곡을 레게톤 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo Reggaeton.",
+        "hu": "A kompozíciót a Reggaeton stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung Reggaeton.",
+        "sl": "Skladbo približa slogu Reggaeton."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/reggaeton_step1000_comfyui.safetensors",
+          "file": "reggaeton_step1000_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "fd77e40849c66fe8bed44566d51ffdb5eeb05e2480f0e2e7f5bb9c319e7d9956"
+        }
+      ]
+    },
+    {
+      "id": "mm3-slider-rnb",
+      "engine": "minimaxmusic-cpp",
+      "kind": "slider",
+      "author": "ntc-ai",
+      "page": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders",
+      "name": {
+        "en": "R&B",
+        "ru": "R&B",
+        "zh": "R&B",
+        "ja": "R&B",
+        "ko": "R&B",
+        "pt": "R&B",
+        "hu": "R&B",
+        "de": "R&B",
+        "sl": "R&B"
+      },
+      "description": {
+        "en": "Steers the composition toward R&B.",
+        "ru": "Усиливает в композиции черты R&B.",
+        "zh": "让作曲风格更接近R&B。",
+        "ja": "曲調をR&Bに近づけます。",
+        "ko": "곡을 R&B 스타일에 가깝게 만듭니다.",
+        "pt": "Aproxima a composição do estilo R&B.",
+        "hu": "A kompozíciót az R&B stílus felé tereli.",
+        "de": "Lenkt die Komposition in Richtung R&B.",
+        "sl": "Skladbo približa slogu R&B."
+      },
+      "scales": {
+        "lm": 1
+      },
+      "range": [
+        0,
+        1
+      ],
+      "files": [
+        {
+          "url": "https://huggingface.co/ntc-ai/minimax-music3-particle-sliders/resolve/eca0b88d45794153dddbf365d54be51321d879bf/comfyui/uni16-fresh-selected-v2/rnb_step3400_comfyui.safetensors",
+          "file": "rnb_step3400_comfyui.safetensors",
+          "bytes": 15388872,
+          "sha256": "1b55bf94345cc1af2037b006ce198d2cee3df182453706c64e0069893fb8fc75"
+        }
+      ]
     }
   ]
 }
