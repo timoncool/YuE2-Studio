@@ -361,6 +361,76 @@ fn editor_reads_all_exported_chord_shapes_at_their_exact_onsets() {
 }
 
 #[test]
+fn editor_reads_alternating_basses_and_triads_on_every_beat() {
+    let division = 480;
+    let beat = u64::from(division);
+    let conductor = vec![(0, smf::meter(4, 4)), (0, smf::key(0, false))];
+    let vocal = vec![
+        (0, smf::text(smf::NAME, "Vocal")),
+        (0, smf::note_on(0, 67, 90)),
+        (beat, smf::note_off(0, 67)),
+    ];
+    let mut chords = vec![(0, smf::text(smf::NAME, "Chords"))];
+    let mut start = 0;
+    for (first, third, triad) in [
+        (43, 38, [55, 59, 62]),
+        (41, 36, [53, 57, 60]),
+        (36, 31, [48, 52, 55]),
+        (38, 33, [50, 54, 57]),
+    ] {
+        for pitches in [&[first][..], &triad, &[third], &triad] {
+            for &pitch in pitches {
+                chords.push((start, smf::note_on(2, pitch, 64)));
+                chords.push((start + beat, smf::note_off(2, pitch)));
+            }
+            start += beat;
+        }
+    }
+    let midi = smf::write(&[conductor, vocal, chords], division, start).unwrap();
+    let expected: Vec<_> = [
+        "G", "G", "G/D", "G", "F", "F", "F/C", "F",
+        "C", "C", "C/G", "C", "D", "D", "D/A", "D",
+    ].into_iter().enumerate().map(|(index, name)| (Q::int(index as i64), name.to_string())).collect();
+    let (converted, _) = convert_editor(&smf::read(&midi).unwrap()).unwrap();
+    assert_eq!(abc::parse(&converted.abc).unwrap().voices[abc::VOCAL].chords, expected);
+    let saved = export::midi_of(&converted.abc).unwrap();
+    let (reopened, _) = convert_editor(&smf::read(&saved).unwrap()).unwrap();
+    assert_eq!(abc::parse(&reopened.abc).unwrap().voices[abc::VOCAL].chords, expected);
+}
+
+#[test]
+fn editor_requires_a_chord_tone_and_a_full_chord_on_the_next_beat_in_the_bar() {
+    let mut song = smf::read(&export::midi_of(&editor_score()).unwrap()).unwrap();
+    let index = song.tracks.iter().position(|track| track.name == b"Chords").unwrap();
+    let example = song.tracks[index].notes[0];
+    let beat = u64::from(song.division);
+    for (start, bass, next, pitches, position, name) in [
+        (0, 42, beat, &[55, 59, 62][..], 1, "F#2"),
+        (0, 55, beat, &[55, 59, 62], 1, "G3"),
+        (0, 43, beat, &[38], 1, "G2"),
+        (0, 43, beat, &[55, 59], 1, "G2"),
+        (0, 43, beat, &[55, 56, 57], 1, "G2"),
+        (0, 43, 2 * beat, &[55, 59, 62], 1, "G2"),
+        (3 * beat, 43, 4 * beat, &[55, 59, 62], 4, "G2"),
+        (beat / 2, 43, beat + beat / 2, &[55, 59, 62], 1, "G2"),
+        (0, 43, beat / 2, &[55, 59, 62], 1, "G2"),
+    ] {
+        let notes = &mut song.tracks[index].notes;
+        notes.clear();
+        notes.push(smf::Note { start, end: next, pitch: bass, ..example });
+        notes.extend(pitches.iter().map(|&pitch| smf::Note { start: next, end: next + beat, pitch, ..example }));
+        assert!(matches!(convert_editor(&song),
+            Err(EditorError::ChordUnreadable { bar: 1, beat, notes }) if beat == position && notes == [name]
+        ), "{start} {bass} {next} {pitches:?}");
+    }
+    let notes = &mut song.tracks[index].notes;
+    notes.clear();
+    notes.push(smf::Note { start: 0, end: beat, pitch: 43, ..example });
+    notes.extend([55, 59, 62].map(|pitch| smf::Note { start: 1, end: beat, pitch, ..example }));
+    assert!(matches!(convert_editor(&song), Err(EditorError::ChordsOverlap { bar: 1, beat: 1 })));
+}
+
+#[test]
 fn editor_reads_octave_doubled_bass_without_accepting_an_unsupported_chord() {
     let mut song = smf::read(&export::midi_of(&editor_score()).unwrap()).unwrap();
     let index = song.tracks.iter().position(|track| track.name == b"Chords").unwrap();

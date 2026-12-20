@@ -478,15 +478,18 @@ fn editor_chords(
     subbeats: usize,
     keys: &[(Q, String)],
 ) -> Result<Vec<(usize, String)>, EditorError> {
-    let mut previous = None;
-    chords.into_iter().map(|(tick, mut pitches)| {
+    let mut events = chords.into_iter().map(|(tick, mut pitches)| {
         pitches.sort_unstable();
         pitches.dedup();
-        let start = snap_start(points, tick);
+        let shape = editor_chord_shape(&pitches);
+        (snap_start(points, tick), pitches, shape)
+    }).peekable();
+    let mut symbols = Vec::with_capacity(events.len());
+    while let Some((start, pitches, shape)) = events.next() {
         let row = start / subbeats;
         let bar = downbeats.partition_point(|index| *index <= row);
         let beat = rows[row].1;
-        if previous.replace(start) == Some(start) {
+        if events.peek().is_some_and(|(next, _, _)| *next == start) {
             return Err(EditorError::ChordsOverlap { bar, beat });
         }
         let key = &keys[keys.partition_point(|(tick, _)| *tick <= points[start]) - 1].1;
@@ -501,14 +504,28 @@ fn editor_chords(
             }).collect();
             EditorError::ChordUnreadable { bar, beat, notes }
         };
-        let (root, quality, bass) = editor_chord_shape(&pitches).ok_or_else(unreadable)?;
+        let (root, quality, bass) = if let [bass] = pitches.as_slice()
+            && *bass < export::CHORD_ROOT
+            && start % subbeats == 0
+            && let Some((next, _, Some((root, quality, _)))) = events.peek()
+            && *next == start + subbeats
+            && rows[row + 1].1 != 1
+            && export::QUALITY_STEPS.iter().any(|(name, steps)| {
+                name == quality && steps.contains(&(*bass - *root).rem_euclid(12))
+            })
+        {
+            (*root, *quality, ((*bass - *root).rem_euclid(12) != 0).then_some(*bass))
+        } else {
+            shape.ok_or_else(unreadable)?
+        };
         let mut symbol = format!("{}{quality}", editor_pitch_name(root, &accidentals));
         if let Some(bass) = bass {
             symbol.push('/');
             symbol.push_str(&editor_pitch_name(bass, &accidentals));
         }
-        Ok((start, symbol))
-    }).collect()
+        symbols.push((start, symbol));
+    }
+    Ok(symbols)
 }
 
 pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), EditorError> {
