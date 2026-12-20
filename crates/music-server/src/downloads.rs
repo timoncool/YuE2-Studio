@@ -20,6 +20,7 @@ use std::time::SystemTime;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, Notify};
+pub(crate) mod flash_tools;
 
 /// What a downloadable asset is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
