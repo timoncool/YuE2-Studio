@@ -61,9 +61,10 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const { t, language } = useI18n();
   const say = useCallback((key: string, values: Record<string, string | number> = {}) => Object.entries(values).reduce((text, [name, value]) => text.split(`{${name}}`).join(String(value)), t(key as TranslationKey)), [t]);
   const frame = useRef<HTMLIFrameElement | null>(null);
+  const failurePanel = useRef<HTMLDivElement | null>(null);
   const link = useRef<MidiEditorLink | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [startFailure, setStartFailure] = useState<{ detail: string | null } | null>(null);
+  const [startFailure, setStartFailure] = useState<{ kind: 'timeout' | 'open'; detail: string | null } | null>(null);
   const [ready, setReady] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [name, setName] = useState(source.kind === 'new' ? '' : source.title);
@@ -116,7 +117,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       dispose();
       const message = `[MIDI editor] No ready message after ${START_TIMEOUT_MS} ms.`;
       console.error(detail ? `${message}\n${detail}` : message);
-      setStartFailure({ detail });
+      setStartFailure({ kind: 'timeout', detail });
     }, START_TIMEOUT_MS);
     const finishStartup = () => {
       window.clearTimeout(deadline);
@@ -140,13 +141,12 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       if (opened) return;
       opened = true;
       finishStartup();
-      setReady(true);
       try {
         if (opening.kind === 'track') {
           const { data, revision } = await trackMidiSnapshot(opening.songId);
           if (disposed) return;
-          trackSnapshot.current = { songId: opening.songId, revision };
           editor.open(data, opening.title);
+          trackSnapshot.current = { songId: opening.songId, revision };
         } else if (opening.kind === 'score' && opening.midi) {
           editor.open(opening.midi.slice(0), opening.title);
         } else if (opening.kind === 'score' && opening.abc.trim()) {
@@ -157,16 +157,21 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
         } else {
           editor.newSong(opening.kind === 'score' ? opening.title.trim() : untitled);
         }
+        setReady(true);
       } catch (problem) {
         if (disposed) return;
         const detail = problem instanceof Error ? problem.message : String(problem);
-        setStatus({ error: 'midiEdOpenFailed', detail });
+        setStartFailure({ kind: 'open', detail });
       }
     });
     link.current = editor;
     const stopListening = editor.listen();
     return dispose;
-  }, [attempt]);
+  }, [attempt, startFailure]);
+
+  useLayoutEffect(() => {
+    if (startFailure) failurePanel.current?.focus();
+  }, [startFailure]);
 
   useEffect(() => {
     if (ready) link.current?.look(language, theme());
@@ -384,13 +389,18 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
           )}
           <div className="relative min-h-0 flex-1" inert={busy === 'apply' || pendingApply !== null}>
             {!startFailure && (
-              <iframe key={attempt} ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
+              <iframe key={attempt} ref={frame} inert={!ready} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
             )}
             {!ready && (
               <div className="absolute inset-0 flex items-center justify-center gap-2 overflow-auto bg-white text-sm text-zinc-500 dark:bg-zinc-900">
                 {startFailure ? (
-                  <div className="m-auto max-w-full p-4">
-                    <ErrorNote compact text={say('midiEdStartTimeout')} detail={startFailure.detail} action={{ label: errorNoteStrings[language].retry, run: retry }} />
+                  <div ref={failurePanel} tabIndex={-1} className="m-auto max-w-full p-4">
+                    <ErrorNote
+                      compact
+                      text={startFailure.kind === 'timeout' ? say('midiEdStartTimeout') : ruFixEditorStrings[language].midiEdOpenFailed}
+                      detail={startFailure.detail}
+                      action={{ label: errorNoteStrings[language].retry, run: retry }}
+                    />
                   </div>
                 ) : <><Loader2 size={16} className="animate-spin text-pink-500" /> {say('midiEdLoading')}</>}
               </div>

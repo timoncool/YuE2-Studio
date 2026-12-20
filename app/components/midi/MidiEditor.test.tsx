@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { midiEditorStrings } from '../../i18n/midiEditor';
 import type { EditorEvent } from '../../services/midiEditor';
 import { MidiEditor } from './MidiEditor';
 
@@ -75,13 +76,13 @@ function convertedScore(unusedTracks: string[]) {
   };
 }
 
-async function renderScore(midi: ArrayBuffer | null = null, onApply = vi.fn(async (_abc: string, _lyrics: string | null, _midi: ArrayBuffer) => {})) {
+async function renderScore(midi: ArrayBuffer | null = null, onApply = vi.fn(async (_abc: string, _lyrics: string | null, _midi: ArrayBuffer) => {}), abc = '') {
   const onClose = vi.fn();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<MidiEditor
-    source={{ kind: 'score', title: 'Song', abc: '', midi, chords: false, onApply }}
+    source={{ kind: 'score', title: 'Song', abc, midi, chords: false, onApply }}
     onClose={onClose}
   />));
   return { onApply, onClose };
@@ -199,6 +200,91 @@ it('keeps observed frame errors in timeout details and the console', async () =>
   expect(document.querySelector('[role=alert]')?.textContent).not.toContain(script.src);
   await click('Details');
   expect(document.querySelector('[role=alert]')?.textContent).toContain(detail);
+});
+
+it('blocks Apply until the original ABC opens successfully on explicit retry', async () => {
+  const abc = 'X:1\nK:C\nC D E F|';
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { respond = resolve; });
+  const fetcher = vi.fn().mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ ok: true, data: 'CQgH' }));
+  vi.stubGlobal('fetch', fetcher);
+  const { onApply, onClose } = await renderScore(null, undefined, abc);
+  const [first] = bridge.attempts;
+  expect(first.frame.hasAttribute('inert')).toBe(true);
+  expect(findButton('Apply').disabled).toBe(true);
+  await click('Apply');
+  await act(async () => respond(Response.json({ ok: false, error: 'Missing Vocal and Ins' })));
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Could not open the project in the MIDI editor.');
+  expect(document.body.textContent).not.toContain('did not respond in time');
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(first.stop).toHaveBeenCalledOnce();
+  expect(findButton('Apply').disabled).toBe(true);
+  await click('Apply');
+  await click('Details');
+  expect(document.body.textContent).toContain('Missing Vocal and Ins');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onApply).not.toHaveBeenCalled();
+  expect(bridge.midi).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  await click('Retry');
+  expect(bridge.attempts).toHaveLength(2);
+  const second = bridge.attempts[1];
+  expect(second.frame).not.toBe(first.frame);
+  act(() => {
+    first.receive({ type: 'ready' });
+    second.receive({ type: 'ready' });
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  for (const [url, init] of fetcher.mock.calls) {
+    expect(url).toBe('/v1/score/midi');
+    expect(init.body).toBe(JSON.stringify({ abc }));
+  }
+  expect(bridge.open).toHaveBeenCalledExactlyOnceWith(new Uint8Array([9, 8, 7]).buffer, 'Song');
+  expect(bridge.newSong).not.toHaveBeenCalled();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(second.frame.hasAttribute('inert')).toBe(false);
+  expect(findButton('Apply').disabled).toBe(false);
+});
+
+it('ignores a late score response after closing with the close button', async () => {
+  let respond!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })));
+  const { onApply, onClose } = await renderScore(null, undefined, 'X:1\nK:C\nC|');
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+  expect(onClose).toHaveBeenCalledOnce();
+  act(() => root.render(null));
+  await act(async () => respond(Response.json({ ok: true, data: 'AQID' })));
+  expect(bridge.open).not.toHaveBeenCalled();
+  expect(onApply).not.toHaveBeenCalled();
+});
+
+it('blocks save and cover during track loading and after failure, and allows Escape', async () => {
+  let respond!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })));
+  const { onClose } = await renderTrack();
+  const cover = midiEditorStrings.en.midiEdCover;
+  expect(findButton('Save MIDI').disabled).toBe(true);
+  expect(findButton(cover).disabled).toBe(true);
+  await act(async () => respond(Response.json({ error: 'Track unavailable' }, { status: 503 })));
+  expect(findButton('Save MIDI').disabled).toBe(true);
+  expect(findButton(cover).disabled).toBe(true);
+  expect(findButton('Retry').disabled).toBe(false);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(document.activeElement?.closest('[role=dialog]')).toBe(document.querySelector('[role=dialog]'));
+  await click('Details');
+  expect(document.body.textContent).toContain('Track unavailable');
+  expect(onClose).not.toHaveBeenCalled();
+  findButton('Retry').focus();
+  await click('Retry');
+  await act(async () => respond(Response.json({ error: 'Still unavailable' }, { status: 503 })));
+  expect(document.activeElement?.closest('[role=dialog]')).toBe(document.querySelector('[role=dialog]'));
+  act(() => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(bridge.midi).not.toHaveBeenCalled();
 });
 
 it('warns about unused tracks before applying the returned score on confirmation', async () => {
