@@ -188,6 +188,8 @@ pub(crate) struct AssetPin {
 // The leaked URL's allocation identifies the file even when its Asset is copied or the
 // catalogue is replaced. Equal URL text can name different files in different snapshots.
 static ASSET_PINS: LazyLock<Mutex<HashMap<(usize, usize), AssetPin>>> = LazyLock::new(Mutex::default);
+type ArchiveContents = &'static [(&'static str, &'static str)];
+static ASSET_CONTENTS: LazyLock<Mutex<HashMap<(usize, usize), ArchiveContents>>> = LazyLock::new(Mutex::default);
 
 pub(crate) fn register_pin(url: &'static str, pin: AssetPin) {
     ASSET_PINS.lock().expect("component asset pins").insert((url.as_ptr() as usize, url.len()), pin);
@@ -195,6 +197,10 @@ pub(crate) fn register_pin(url: &'static str, pin: AssetPin) {
 
 pub(crate) fn asset_pin(url: &str) -> Option<AssetPin> {
     ASSET_PINS.lock().expect("component asset pins").get(&(url.as_ptr() as usize, url.len())).copied()
+}
+
+pub(crate) fn asset_contents(url: &str) -> Option<ArchiveContents> {
+    ASSET_CONTENTS.lock().expect("component asset contents").get(&(url.as_ptr() as usize, url.len())).copied()
 }
 
 #[derive(Clone)]
@@ -275,6 +281,14 @@ impl Loaded {
             note: leak(&file.note),
         }));
         let pin = AssetPin { sha256: leak(&file.sha256.to_ascii_lowercase()), bytes: file.bytes };
+        if !file.contents.is_empty() {
+            let contents: Vec<_> = file.contents.iter()
+                .map(|(name, sha)| (leak(name), leak(&sha.to_ascii_lowercase())))
+                .collect();
+            let key = (asset.url.as_ptr() as usize, asset.url.len());
+            ASSET_CONTENTS.lock().expect("component asset contents")
+                .insert(key, Box::leak(contents.into_boxed_slice()));
+        }
         register_pin(asset.url, pin);
         assets.insert(id.to_owned(), asset);
         Ok(Some(asset))
@@ -1407,6 +1421,54 @@ mod tests {
         assert_eq!(problem_of(&answered(404)), NotFound);
         assert_eq!(problem_of(&answered(500)), Unreachable);
         assert_eq!(problem_of(&answered(403)), Unreachable);
+    }
+
+    #[test]
+    fn archive_contents_follow_the_asset_across_snapshots_and_shared_urls() -> Result<()> {
+        let mut source = complete_sample();
+        let load = |source: &serde_json::Value| -> Result<_> {
+            let catalogue = parse(&serde_json::to_vec(source)?)?;
+            assert!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
+            Ok(Loaded::new(catalogue, "test"))
+        };
+        source["files"]["known"]["contents"] = serde_json::json!({"tool": "A".repeat(64)});
+        let first = load(&source)?;
+        let original = first.asset("known")?.unwrap();
+        let copied = *original;
+        let members = asset_contents(original.url).unwrap();
+        assert!(std::ptr::eq(original, first.asset("known")?.unwrap()));
+        assert!(std::ptr::eq(members, asset_contents(copied.url).unwrap()));
+
+        source["sequence"] = 10.into();
+        source["files"]["known"]["sha256"] = "1".repeat(64).into();
+        source["files"]["known"]["bytes"] = 2.into();
+        source["files"]["known"]["contents"] = serde_json::json!({"tool": "B".repeat(64)});
+        source["files"]["empty"] = source["files"]["future"].clone();
+        source["files"]["future"]["contents"] = serde_json::json!({"library": "C".repeat(64)});
+        let second = load(&source)?;
+        let updated = second.asset("known")?.unwrap();
+        let sibling = second.asset("future")?.unwrap();
+        let empty = second.asset("empty")?.unwrap();
+        drop(first);
+        drop(second);
+
+        assert_eq!(copied.url, updated.url);
+        assert_eq!(updated.url, sibling.url);
+        assert_eq!(updated.url, empty.url);
+        for (asset, sha, bytes) in [(&copied, "0".repeat(64), 1), (updated, "1".repeat(64), 2)] {
+            let pin = asset_pin(asset.url).unwrap();
+            assert_eq!(pin.sha256, sha);
+            assert_eq!(pin.bytes, bytes);
+        }
+        assert!(std::ptr::eq(members, asset_contents(copied.url).unwrap()));
+        assert_eq!(members, &[("tool", "a".repeat(64).as_str())]);
+        assert_eq!(asset_contents(updated.url).unwrap(), &[("tool", "b".repeat(64).as_str())]);
+        assert_eq!(asset_contents(sibling.url).unwrap(), &[("library", "c".repeat(64).as_str())]);
+        assert!(asset_contents(empty.url).is_none());
+        let text_copy = copied.url.to_owned();
+        assert!(asset_pin(&text_copy).is_none());
+        assert!(asset_contents(&text_copy).is_none());
+        Ok(())
     }
 
     #[test]
