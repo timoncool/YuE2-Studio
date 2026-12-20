@@ -121,6 +121,8 @@ struct Recipe {
     attribution: Option<BTreeMap<String, String>>,
     lyrics: bool,
     abc: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hot_flash_score_v1: bool,
     adapters: bool,
     #[serde(default)]
     adapter_format: Option<String>,
@@ -191,6 +193,11 @@ impl Recipe {
 
     fn decode(engine: &str, set: &components::ModelSet, raw: &Value) -> anyhow::Result<Self> {
         let mut recipe: Self = serde_json::from_value(raw.clone())?;
+        // Older clients treat abc as a string on the wire and require studio_abc.
+        if engine == hotstep_cover::ENGINE && recipe.route == "flash" {
+            ensure!(!recipe.abc, "HOT-Step Flash must declare score support via hot_flash_score_v1");
+            recipe.abc = recipe.hot_flash_score_v1;
+        }
         ensure!(!recipe.fields.iter().any(|field| duration_option(&field.key)
             || field.wire.as_deref().is_some_and(duration_option)),
             "Declare duration controls separately from runtime parameters");
@@ -251,6 +258,17 @@ impl Recipe {
             set.roles.contains_key(&self.primary) && set.roles.keys().all(|k| identifier(k)),
             "Invalid file roles"
         );
+        let hot_flash = engine == hotstep_cover::ENGINE && self.route == "flash";
+        if self.hot_flash_score_v1 {
+            ensure!(hot_flash && self.family == "ace_music" && self.engine_key.is_none()
+                && ["lm", "dit", "decoder"].iter().all(|role| set.roles.contains_key(*role)),
+                "Invalid hot_flash_score_v1 profile");
+        }
+        if hot_flash {
+            ensure!(self.abc == self.hot_flash_score_v1 && !set.roles.contains_key("score")
+                && !self.fields.iter().any(|field| field.key == "score" || field.wire.as_deref() == Some("score")),
+                "HOT-Step Flash score is reserved for the Studio request");
+        }
         ensure!(
             engine == hotstep_cover::ENGINE
                 || (engine == BRIDGE && self.engine_key.as_deref().is_some_and(identifier) && !self.engine_title.trim().is_empty())
@@ -267,8 +285,8 @@ impl Recipe {
                 "Unknown DiT adapter layout");
         }
         if let Some(runtime) = self.adapter_runtime.as_deref() {
-            ensure!(runtime == "flash-corpus" && self.adapters && engine == hotstep_cover::ENGINE
-                && self.route == "flash" && !self.abc && self.trainer.as_deref() == Some("flash-lm-train")
+            ensure!(runtime == "flash-corpus" && self.adapters && hot_flash
+                && self.trainer.as_deref() == Some("flash-lm-train")
                 && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)),
                 "Invalid adapter runtime");
         }
@@ -283,24 +301,28 @@ impl Recipe {
                 .all(|ids| !ids.is_empty() && ids.iter().all(|id| identifier(id))),
             "Invalid runtime IDs"
         );
-        if self.has_duration_mode() {
+        let duration_modes = self.has_duration_mode();
+        if duration_modes {
             ensure!(!set.roles.contains_key("duration_seconds")
                 && !self.fields.iter().any(|field| field.key == "duration_seconds"
                     || field.wire.as_deref() == Some("duration_seconds")),
                 "duration_seconds is reserved for the Studio request");
+        }
+        if duration_modes || self.hot_flash_score_v1 {
             let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
             let prefix = format!("recipe-{package}-");
-            ensure!(!self.runtimes.is_empty(), "Duration modes require a managed runtime");
+            ensure!(!self.runtimes.is_empty(), "This profile requires a managed runtime");
             for (platform, ids) in &self.runtimes {
                 let [id] = ids.as_slice() else {
-                    anyhow::bail!("Expected one duration runtime for {platform}");
+                    anyhow::bail!("Expected one managed runtime for {platform}");
                 };
                 let (revision, target) = id.strip_prefix(&prefix).and_then(|rest| rest.split_once('-'))
-                    .context("Invalid duration runtime ID")?;
+                    .context("Invalid managed runtime ID")?;
                 ensure!(identifier(platform) && target == platform && revision.len() == 8
                     && revision.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-                    && !matches!(revision, "a6aca20a" | "8f5717dc" | "d8a79c3e"),
-                    "Unsupported duration runtime for {platform}");
+                    && revision != "d8a79c3e"
+                    && (!duration_modes || !matches!(revision, "a6aca20a" | "8f5717dc")),
+                    "Unsupported managed runtime for {platform}");
             }
         }
         ensure!(

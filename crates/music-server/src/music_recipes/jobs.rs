@@ -56,6 +56,8 @@ impl Profile {
         settings: &Value,
         audio_codes: Option<&Value>,
     ) -> anyhow::Result<Payload> {
+        // Only the original input preserves the RNG sequence for a fresh composition.
+        request.abc = settings["input_abc"].as_str().map(str::to_owned);
         let saved_plan = settings["plan"].as_str().filter(|s| !s.trim().is_empty());
         let codes = audio_codes.and_then(Value::as_str).filter(|s| !s.trim().is_empty());
         let Some((saved_plan, codes)) = saved_plan.zip(codes).filter(|_| self.engine == ACEMUSIC
@@ -85,9 +87,12 @@ impl Profile {
     pub(super) fn payload(&self, request: &mut CreateMusicJobRequest, plan: &Plan) -> anyhow::Result<Payload> {
         let recipe = &self.recipe;
         let acpp = self.engine == audio_cpp_music::ENGINE;
+        let hot_flash = self.engine == hotstep_cover::ENGINE && recipe.route == "flash";
         let duration_modes = recipe.has_duration_mode();
-        ensure!(!duration_modes || (plan.exe.is_some() && recipe.runtimes.contains_key(&plan.runtime_key)),
-            "No duration runtime for the selected platform and device.");
+        if duration_modes || recipe.hot_flash_score_v1 {
+            ensure!(plan.exe.is_some() && recipe.runtimes.contains_key(&plan.runtime_key),
+                "No managed runtime for the selected platform and device.");
+        }
         request.lyrics = submitted_lyrics(request).into();
         request.style = request.style.trim().into();
         ensure!(
@@ -99,13 +104,29 @@ impl Profile {
             "Invalid lyrics for this profile."
         );
         let score = request.abc.as_deref().unwrap_or("").trim();
+        let supports_score = if hot_flash { recipe.hot_flash_score_v1 } else { recipe.abc };
         ensure!(
             score.len() <= 65536
-                && (score.is_empty() || recipe.abc)
+                && (score.is_empty() || supports_score)
                 && !score.contains("<|")
                 && !score.contains("</abc>"),
             "Invalid or unsupported ABC score."
         );
+        if recipe.hot_flash_score_v1 && !score.is_empty() {
+            ensure!(score.len() <= 32768 && !score.contains('\0') && !score.contains("<abc>"),
+                "Invalid Flash ABC score (up to 32768 UTF-8 bytes, without control markers).");
+            let mut lines = score.lines().map(|line| line.split('%').next().unwrap().trim());
+            ensure!(lines.any(|line| line.strip_prefix("K:").is_some_and(|key| !key.trim().is_empty())),
+                "Flash ABC requires a K: header.");
+            let complete_bar = lines.any(|line| {
+                if matches!(line.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..]) {
+                    return false;
+                }
+                let Some((notes, _)) = line.rsplit_once('|') else { return false };
+                notes.bytes().any(|note| matches!(note, b'A'..=b'G' | b'a'..=b'g' | b'z' | b'Z' | b'x' | b'X'))
+            });
+            ensure!(complete_bar, "Flash ABC requires a complete bar after K:.");
+        }
         ensure!(
             request.cover_of.is_none() || !score.is_empty(),
             "Covers need an ABC score from the source song."
@@ -151,7 +172,7 @@ impl Profile {
                 "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
         } else {
             let mut body = json!({"caption":request.style,"seed":seed,"lyrics":request.lyrics});
-            if !score.is_empty() {
+            if !hot_flash && !score.is_empty() {
                 body["abc"] = json!(score);
             }
             for (name, path) in &plan.paths {
@@ -178,6 +199,7 @@ impl Profile {
         );
         let offline_adapter = !adapter.is_empty() && recipe.adapter_runtime.is_some();
         if offline_adapter {
+            ensure!(score.is_empty(), "Flash adapters do not support an input ABC score.");
             ensure!(request.parameters.get("stream").is_none_or(|value| value == false),
                 "Flash adapters produce a complete song; turn off streaming.");
         }
@@ -244,7 +266,7 @@ impl Profile {
                 }
             } else if self.engine == ACEMUSIC {
                 acemusic::parameter(&mut body, wire, value)?;
-            } else if self.engine == hotstep_cover::ENGINE && recipe.route == "flash" {
+            } else if hot_flash {
                 match wire.as_str() {
                     "generate_score" => body["abc"] = value.clone(),
                     "redo" => {
@@ -294,7 +316,7 @@ impl Profile {
         if self.engine == ACEMUSIC && body["streaming"] == false {
             body.as_object_mut().context("Invalid Flash request")?.remove("redo");
         }
-        if self.engine == ACEMUSIC && !score.is_empty() {
+        if (self.engine == ACEMUSIC || recipe.hot_flash_score_v1) && !score.is_empty() {
             body["abc"] = json!(true);
             body["score"] = json!(score);
         }
@@ -367,8 +389,6 @@ pub(crate) async fn replay(
     request.output_format = options.output_format.or(request.output_format);
     request.mp3_bitrate = options.mp3_bitrate.or(request.mp3_bitrate);
     request.cover_of = None;
-    // For a fresh composition, only the original input preserves the RNG sequence.
-    request.abc = song.generation_settings["input_abc"].as_str().map(str::to_owned);
     Ok(submit(state, request, attempt, Some(&song), profile).await)
 }
 
@@ -664,6 +684,35 @@ pub(super) fn corpus_available(state: &AppState, plan: &Plan) -> bool {
         && !crate::trainer_runtime_missing(state) && state.training.flash_trainer().is_ok()
 }
 
+pub(super) fn validate_hotstep_props(recipe: &Recipe, body: &Value, props: &Value) -> anyhow::Result<()> {
+    if let Some(key) = &recipe.engine_key {
+        ensure!(props["studio_protocol"] == "recipe-v1" && props["engine_key"].as_str() == Some(key.as_str()),
+            "Installed runtime does not match this engine profile.");
+    }
+    ensure!(
+        props["synth_ready"] == true,
+        "Incompatible {} model files.",
+        recipe.title
+    );
+    if recipe.hot_flash_score_v1 {
+        ensure!(props["backend"] == "flash", "Expected a HOT-Step Flash backend.");
+        for role in ["lm", "dit", "decoder"] {
+            let name = body[role].as_str().with_context(|| format!("Missing Flash model: {role}"))?;
+            ensure!(!name.trim().is_empty() && !name.contains(['/', '\\', ':'])
+                && props[role].as_array().is_some_and(|models|
+                    models.iter().all(Value::is_string) && models.contains(&body[role])),
+                "Flash runtime does not offer the requested {role} model: {name}");
+        }
+    } else {
+        ensure!(!recipe.abc || props["studio_abc"] == true, "Update the runtime for ABC support.");
+    }
+    ensure!(
+        !recipe.adapters || recipe.adapter_runtime.is_some() || props["studio_adapters"] == true,
+        "Update the runtime for adapter support."
+    );
+    Ok(())
+}
+
 async fn hotstep(
     exe: &FsPath,
     models: &FsPath,
@@ -675,23 +724,7 @@ async fn hotstep(
     let route = &recipe.route;
     let (child, http, url, props) = hotstep_runtime::start(exe, models, &format!("/{route}/props"), stop)
         .await.context(RecipeFailure::Runtime)?;
-    if let Some(key) = &recipe.engine_key {
-        ensure!(props["studio_protocol"] == "recipe-v1" && props["engine_key"].as_str() == Some(key.as_str()),
-            "Installed runtime does not match this engine profile.");
-    }
-    ensure!(
-        props["synth_ready"] == true,
-        "Incompatible {} model files.",
-        recipe.title
-    );
-    ensure!(
-        !recipe.abc || props["studio_abc"] == true,
-        "Update the runtime for ABC support."
-    );
-    ensure!(
-        !recipe.adapters || recipe.adapter_runtime.is_some() || props["studio_adapters"] == true,
-        "Update the runtime for adapter support."
-    );
+    validate_hotstep_props(recipe, &body, &props)?;
     let accepted =
         hotstep_runtime::json_response(http.post(format!("{url}/{route}/synth")).json(&body).send().await?).await?;
     let id = accepted["job_id"]

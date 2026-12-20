@@ -36,7 +36,7 @@ fn duration_profile(engine: &'static str, enabled: bool) -> Profile {
     profile(&sets, engine, &sets.sets().unwrap()[0])
 }
 
-fn mode_profile(engine: &'static str) -> Profile {
+fn managed_table(engine: &'static str) -> Value {
     let mut data = table();
     let platform = machine(Build::Cpu);
     let (package, revision) = match engine {
@@ -51,15 +51,172 @@ fn mode_profile(engine: &'static str) -> Profile {
     file["unzip_into"] = json!(new);
     data["files"][&new] = file;
     data["sets"][engine].as_array_mut().unwrap().truncate(1);
+    data["sets"][engine][0]["recipe"]["runtimes"] = json!({(platform):[new]});
+    data
+}
+
+fn mode_profile(engine: &'static str) -> Profile {
+    let mut data = managed_table(engine);
     let recipe = &mut data["sets"][engine][0]["recipe"];
     recipe["auto_duration_control"] = auto_control();
     recipe["duration_mode_control"] = json!({
         "key":"duration_mode","type":"select","options":["target","limit"],"default":"target",
         "label":{"en":"Duration mode","ru":"Режим длительности"},"when":{"auto_duration":false}
     });
-    recipe["runtimes"] = json!({(platform):[new]});
     let snapshot = components::ModelSets::fixture(engine, data);
     profile(&snapshot, engine, &snapshot.sets().unwrap()[0])
+}
+
+fn hot_flash_score_profile() -> Profile {
+    let engine = hotstep_cover::ENGINE;
+    let mut data = managed_table(engine);
+    data["sets"][engine][0]["recipe"]["hot_flash_score_v1"] = json!(true);
+    let snapshot = components::ModelSets::fixture(engine, data);
+    profile(&snapshot, engine, &snapshot.sets().unwrap()[0])
+}
+
+#[test]
+fn hot_flash_score_requires_explicit_opt_in_and_a_managed_flash_runtime() {
+    let engine = hotstep_cover::ENGINE;
+    let p = hot_flash_score_profile();
+    let raw = p.set.recipe.as_ref().unwrap();
+    assert_eq!(raw["abc"], false);
+    assert_eq!(serde_json::to_value(&p.recipe).unwrap()["abc"], true);
+    assert!(validate_set(BRIDGE, &p.set).is_err());
+    let mut disabled = raw.clone();
+    disabled["hot_flash_score_v1"] = json!(false);
+    assert!(!Recipe::decode(engine, &p.set, &disabled).unwrap().abc);
+    let sets = components::ModelSets::fixture(engine, table());
+    let legacy = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    assert!(legacy.set.recipe.as_ref().unwrap().get("hot_flash_score_v1").is_none());
+    assert!(!legacy.recipe.abc && !legacy.recipe.hot_flash_score_v1);
+    let mut mixed = raw["runtimes"].clone();
+    mixed["windows-x86_64-vulkan"] = json!(legacy.recipe.runtimes["windows-x86_64-vulkan"]);
+    for (key, value) in [
+        ("hot_flash_score_v1", json!("true")), ("abc", json!(true)),
+        ("family", json!("other")), ("route", json!("other")), ("engine_key", json!("bridge")),
+        ("runtimes", json!({})), ("runtimes", json!(legacy.recipe.runtimes)), ("runtimes", mixed),
+        ("runtimes", json!({(machine(Build::Cpu)):["unmanaged"]})),
+    ] {
+        let mut set = p.set.clone();
+        set.recipe.as_mut().unwrap()[key] = value;
+        assert!(validate_set(engine, &set).is_err(), "{key}");
+    }
+    for original in [&p.set, &legacy.set] {
+        let mut set = original.clone();
+        set.roles.insert("score".into(), set.roles["lm"].clone());
+        assert!(validate_set(engine, &set).is_err());
+        for key in ["key", "wire"] {
+            let mut set = original.clone();
+            let mut field = json!({
+                "key":"alternate", "wire":"alternate", "label":{"en":"Alternate"}, "type":"text", "default":""
+            });
+            field[key] = json!("score");
+            set.recipe.as_mut().unwrap()["fields"].as_array_mut().unwrap().push(field);
+            assert!(validate_set(engine, &set).is_err());
+        }
+    }
+    let mut bypass = legacy.set.clone();
+    let recipe = bypass.recipe.as_mut().unwrap();
+    recipe["abc"] = json!(true);
+    recipe["adapter_runtime"] = Value::Null;
+    recipe["dit_adapter_format"] = Value::Null;
+    assert!(validate_set(engine, &bypass).is_err());
+}
+
+#[test]
+fn hot_flash_score_keeps_generation_and_replay_inputs_separate() {
+    let p = hot_flash_score_profile();
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let score = "X:1\nT:Вальс\nK:C\nCDEF|";
+    for generate in [false, true] {
+        let mut request = song();
+        request.abc = Some(" \t\n".into());
+        request.parameters.insert("generate_score".into(), json!(generate));
+        let generated = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(generated.body["abc"], generate);
+        assert!(generated.body.get("score").is_none());
+        request.abc = Some(format!("  {score}\n"));
+        let supplied = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(supplied.body["abc"], true);
+        assert_eq!(supplied.body["score"], score);
+        assert_eq!(request.parameters["generate_score"], generate);
+
+        let mut settings = json!(request);
+        settings["abc"] = json!("K:D\nDEFG|");
+        for input in [Value::Null, json!(score)] {
+            settings["input_abc"] = input.clone();
+            let mut replay = serde_json::from_value(settings.clone()).unwrap();
+            let result = p.replay_payload(&mut replay, &plan, &settings, None).unwrap();
+            assert_eq!(&result.body, if input.is_null() { &generated.body } else { &supplied.body });
+        }
+    }
+    let legacy = duration_profile(hotstep_cover::ENGINE, false);
+    let legacy_plan = legacy.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    assert_eq!(legacy.payload(&mut request, &legacy_plan).unwrap().body["abc"], true);
+    request.abc = Some(score.into());
+    assert!(legacy.payload(&mut request, &legacy_plan).is_err());
+}
+
+#[test]
+fn hot_flash_score_checks_utf8_bytes_headers_bars_and_control_markers() {
+    let p = hot_flash_score_profile();
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    let score = format!("T:{}\nK:C\nCDEF|", "я".repeat((32768 - "T:\nK:C\nCDEF|".len()) / 2));
+    assert_eq!(score.len(), 32768);
+    request.abc = Some(format!("\n{score}  "));
+    assert_eq!(p.payload(&mut request, &plan).unwrap().body["score"], score);
+    request.abc = Some(format!("X{score}"));
+    assert!(p.payload(&mut request, &plan).is_err());
+    for invalid in ["CDEF|", "K:\nCDEF|", "K:C\nCDEF", "K:C\n|", "K:C\n% CDEF|", "K:C\nV: Vocal|"] {
+        request.abc = Some(invalid.into());
+        assert!(p.payload(&mut request, &plan).is_err(), "{invalid}");
+    }
+    for marker in ["<|end|>", "<abc>", "</abc>", "\0"] {
+        request.abc = Some(format!("K:C\nCDEF|{marker}"));
+        assert!(p.payload(&mut request, &plan).is_err());
+    }
+}
+
+#[test]
+fn hot_flash_props_require_the_requested_model_in_each_role() {
+    let p = hot_flash_score_profile();
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let body = p.payload(&mut song(), &plan).unwrap().body;
+    let mut props = json!({"backend":"flash", "synth_ready":true});
+    for role in ["lm", "dit", "decoder"] {
+        let name = plan.paths[role].file_name().unwrap().to_str().unwrap();
+        assert_eq!(body[role], name);
+        props[role] = json!(["other.gguf", name]);
+    }
+    jobs::validate_hotstep_props(&p.recipe, &body, &props).unwrap();
+    for role in ["lm", "dit", "decoder"] {
+        let mut missing = body.clone();
+        missing.as_object_mut().unwrap().remove(role);
+        assert!(jobs::validate_hotstep_props(&p.recipe, &missing, &props).is_err());
+        for models in [json!([]), json!(["other.gguf"]), json!([{"name":body[role]}]), Value::Null] {
+            let mut wrong = props.clone();
+            wrong[role] = models;
+            assert!(jobs::validate_hotstep_props(&p.recipe, &body, &wrong).is_err());
+        }
+    }
+    for (key, value) in [("backend", json!("other")), ("synth_ready", json!(false))] {
+        let mut wrong = props.clone();
+        wrong["studio_abc"] = json!(true);
+        wrong[key] = value;
+        assert!(jobs::validate_hotstep_props(&p.recipe, &body, &wrong).is_err());
+    }
+    let mut other = p.recipe.clone();
+    other.hot_flash_score_v1 = false;
+    other.route = "other".into();
+    assert!(jobs::validate_hotstep_props(&other, &body, &props).is_err());
+    props["studio_abc"] = json!(true);
+    jobs::validate_hotstep_props(&other, &body, &props).unwrap();
 }
 
 #[test]
@@ -850,6 +1007,24 @@ fn flash_rejects_malformed_adapter_capabilities() {
     recipe.adapter_runtime = Some("flash-corpus".into());
     recipe.adapters = false;
     assert!(recipe.validate(engine, set).is_err());
+}
+
+#[test]
+fn hot_flash_corpus_adapter_rejects_supplied_score_only() {
+    let p = hot_flash_score_profile();
+    let root = tempfile::tempdir().unwrap();
+    let plan = p.resolve(&Downloader::new(root.path().to_owned()), Build::Cpu).unwrap();
+    let dir = plan.model_dir.join("adapters");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bytes = flash_bytes("blk.0.attn_q", adapter::fixtures::LORA, 1.0, 1.0);
+    std::fs::write(dir.join("choice.safetensors"), bytes).unwrap();
+    let mut request = song();
+    request.parameters.insert("adapter".into(), json!("choice"));
+    let offline = p.payload(&mut request, &plan).unwrap();
+    assert!(!offline.stream && offline.body.get("score").is_none());
+    request.abc = Some("K:C\nCDEF|".into());
+    let error = p.payload(&mut request, &plan).err().unwrap();
+    assert!(error.to_string().contains("Flash adapters do not support an input ABC score"));
 }
 
 #[test]
