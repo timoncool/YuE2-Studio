@@ -3074,6 +3074,58 @@ it('reuses a favourite on another catalogue engine without forcing an old score 
   expect(JSON.stringify(song)).toBe(before);
 });
 
+it('Flash auto_duration omits manual seconds, blocks plans and codes, and restores the manual input', async () => {
+  const recipe: MusicRecipe = {
+    family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: false, adapters: false,
+    min_seconds: 30, max_seconds: 600, default_seconds: 120, fields: [
+      { key: 'auto_duration', type: 'boolean', default: false, label: { en: 'Automatic duration' } },
+      { key: 'plan', type: 'multiline', default: '', label: { en: 'Flash plan' } },
+      { key: 'music_tokens', type: 'multiline', default: '', label: { en: 'Flash codes' } },
+    ],
+  };
+  const flash = { id: 'acemusic-flash-bf16', ready: true, recommended: true, missing: [], adapters: [], recipe };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/v1/music/recipes/acemusic-cpp/profiles') return Response.json({ engine: 'acemusic-cpp', profiles: [flash] });
+    return Response.json({});
+  }));
+  const song = { id: 'saved', title: 'Saved take', ditModel: 'acemusic-cpp', style: 'jazz', lyrics: 'Misty morning',
+    generationParams: { music_source: { kind: 'native', engine: 'acemusic-cpp', model: flash.id },
+      recipe, duration_seconds: 120, parameters: { auto_duration: true } } } as Song;
+  act(() => root.render(panel({ musicEngine: 'acemusic-cpp', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
+  await flush();
+  const toggle = host.querySelector('[role="switch"][aria-label="Automatic duration"]')!;
+  const seconds = () => field('[data-create-field="parameters"] input[placeholder="120"]');
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(seconds()).toBeNull();
+  click(buttonNamed('create')!);
+  expect(sent[0]?.parameters).toMatchObject({ auto_duration: true });
+  expect(sent[0]).not.toHaveProperty('duration_seconds');
+
+  click(toggle);
+  type(seconds()!, '1');
+  expect(seconds()?.getAttribute('aria-invalid')).toBe('true');
+  click(toggle);
+  for (const [label, value] of [['Flash plan', 'verse'], ['Flash codes', '1,2']]) {
+    const input = field(`textarea[aria-label="${label}"]`)!;
+    type(input, value);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    type(input, '');
+  }
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).not.toHaveProperty('duration_seconds');
+  click(toggle);
+  expect(seconds()?.value).toBe('1');
+  type(seconds()!, '153');
+  click(toggle);
+  click(toggle);
+  expect(seconds()?.value).toBe('153');
+  click(buttonNamed('create')!);
+  expect(sent[2]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false } });
+});
+
 const flashTargets = [
   ['audio.cpp', 'ace_music_f16'],
   ['hotstep', 'hotstep-flash-bf16'],

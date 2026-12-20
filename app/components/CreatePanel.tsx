@@ -689,6 +689,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const recipeFamily = recipe && recipes.get(recipeKey(recipe));
   const recipeRoute = recipeFamily?.routes.find(route => route.engine === nativeEngine && route.profiles.some(profile => profile.id === native.selectedId));
   const parameters = recipe && recipeParameters(recipe, native.settings.parameters);
+  const recipeAutoDuration = parameters?.auto_duration === true;
   const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
   const nativeSets = musicEngine === 'acestep-cpp' || musicEngine === 'minimaxmusic-cpp';
@@ -741,7 +742,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     guidance_scale: { min: 0, exclusive: true },
   } as const;
   const controlRanges: Record<string, { min: number; max?: number; integer?: boolean; exclusive?: boolean }> = recipe ? {
-    duration_seconds: { min: recipe.min_seconds, max: recipe.max_seconds },
+    ...(!recipeAutoDuration && { duration_seconds: { min: recipe.min_seconds, max: recipe.max_seconds } }),
     seed: { min: -1, max: 0xffffffff, integer: true },
   } : audioCppAce ? packedAceRanges : dualGuidance ? { cfg_lyrics: { min: 0, max: 20 } } : {};
   const invalidControls = Object.entries(controlRanges).flatMap(([key, range]) => {
@@ -3305,7 +3306,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
       });
       const settings = nativeGenerationSettings(nativeEngine, recipe ? {
-        duration_seconds: native.settings.duration_seconds, seed: native.settings.seed, output_format: native.settings.output_format,
+        duration_seconds: recipeAutoDuration ? undefined : native.settings.duration_seconds,
+        seed: native.settings.seed, output_format: native.settings.output_format,
         } : (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings, dualGuidance);
       generate({
         music_source: nativeEngine === 'audio.cpp'
@@ -4256,7 +4258,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
                   </div>}
                   <div className="grid grid-cols-2 gap-2">
-                    {nativeControls.filter(([key]) => recipe ? key === 'duration_seconds' || key === 'seed' : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
+                    {nativeControls.filter(([key]) => recipe ? Object.hasOwn(controlRanges, key) : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
                       <label key={key} className="space-y-1 text-xs">
                         <span className="flex items-center gap-1">{label}{generationHint(key, language) && <Hint text={generationHint(key, language)!} />}</span>
                         <input type="number" step={key === 'steps' || key === 'seed' || key === 'lm_seed' || key === 'lm_top_k' ? 1 : 'any'}

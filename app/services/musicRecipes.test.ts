@@ -69,7 +69,7 @@ test('Flash keeps legacy route keys and displays only available variants and cap
   }
 });
 
-test('other multi-engine families show catalogue capabilities without the Flash name override', () => {
+test('non-Flash families show only engine names and retain variants and capabilities in profiles', () => {
   const audio = profile('Q8', 'Audio', { adapters: true });
   const hot = profile('F16', 'HOT-Step', { abc: true });
   const { routes } = groupRecipes([audio], [hot]).get('recipe:family')!;
@@ -78,8 +78,35 @@ test('other multi-engine families show catalogue capabilities without the Flash 
     routes, route: routes[0], selected: audio.id, onSelect: vi.fn(), control: '',
   }));
   const buttons = [...host.querySelectorAll('[role="radio"]')];
-  expect(buttons.map(button => [button.firstChild?.textContent, button.querySelector('span')?.textContent]))
-    .toEqual([['Audio', 'Q8 · LoRA'], ['HOT-Step', 'F16 · ABC']]);
+  expect(buttons.map(button => button.textContent)).toEqual(['Audio', 'HOT-Step']);
+  for (const button of buttons) expect(button.querySelector('span')).toBeNull();
+  expect(routes[0].profiles[0].recipe).toMatchObject({ variant: 'Q8', adapters: true, abc: false });
+  expect(routes[1].profiles[0].recipe).toMatchObject({ variant: 'F16', adapters: false, abc: true });
+});
+
+test('Flash reuses auto_duration only between compatible variants and rejects conflicting render inputs', () => {
+  const manual = profile('manual', 'HOT-Step', { family: 'ace_music', fields: [
+    { key: 'plan', type: 'multiline', default: '', label: {} },
+    { key: 'music_tokens', type: 'multiline', default: '', label: {} },
+  ] }).recipe;
+  const automatic: MusicRecipe = { ...manual, variant: 'Q8', fields: [
+    ...manual.fields, { key: 'auto_duration', type: 'boolean', default: false, label: {} },
+  ] };
+  const draft = { auto_duration: true, plan: ' verse ', music_tokens: ' 1,2 ' };
+  expect(recipeParameters(automatic).auto_duration).toBe(false);
+  expect(invalidFields(automatic, recipeParameters(automatic, draft), []).map(field => field.key))
+    .toEqual(['plan', 'music_tokens']);
+  expect(invalidFields(automatic, { ...draft, auto_duration: false }, [])).toEqual([]);
+  expect(invalidFields(automatic, { auto_duration: true, plan: ' ', music_tokens: '\n' }, [])).toEqual([]);
+  const variant = { ...automatic, variant: 'BF16' };
+  expect(reuseRecipeInputs(variant, automatic, draft, '147', '0')).toEqual({
+    duration_seconds: '147', seed: '0', parameters: { auto_duration: true },
+  });
+  for (const unsupported of [manual, { ...automatic, family: 'other' }]) {
+    expect(recipeParameters(unsupported, draft)).not.toHaveProperty('auto_duration');
+    expect(reuseRecipeInputs(unsupported, automatic, draft, '147', '0').parameters).toEqual({});
+    expect(reuseRecipeInputs(automatic, unsupported, draft, '147', '0').parameters).toEqual({});
+  }
 });
 
 test('Flash re-render requires a plan, valid codes and a nonzero tempo before submitting', () => {

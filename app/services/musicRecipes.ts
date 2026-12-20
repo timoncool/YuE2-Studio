@@ -140,6 +140,7 @@ export function activeRecipeFields(recipe: MusicRecipe, draft: RecipeParameters)
   const rendersOffline = flashCorpus && Boolean(draft.adapter);
   return recipe.fields.filter(field => {
     if (!field) return false;
+    if (field.key === 'auto_duration' && (recipe.family !== 'ace_music' || field.type !== 'boolean')) return false;
     if (field.key === 'stream' && rendersOffline) return false;
     if (field.key === 'redo' && (flashCorpus || recipe.family === 'ace_music')
       && (rendersOffline || controllingValue(recipe, draft, 'stream') !== true)) return false;
@@ -193,7 +194,7 @@ export function recipeParameters(recipe: MusicRecipe, draft: RecipeParameters = 
 }
 
 const portableRecipeKeys = new Set([
-  'generate_score', 'bpm', 'keyscale', 'timesignature', 'language', 'lm_seed', 'steps', 'sampler_mode', 'depth',
+  'auto_duration', 'generate_score', 'bpm', 'keyscale', 'timesignature', 'language', 'lm_seed', 'steps', 'sampler_mode', 'depth',
 ]);
 
 type RecipeTransferOptions = { legacy?: Record<string, unknown>; outputFormat?: string };
@@ -246,6 +247,9 @@ export function invalidFields(recipe: MusicRecipe, parameters: RecipeParameters,
     if (!Object.hasOwn(parameters, field.key)) return false;
     const value = parameters[field.key];
     if (recipe.family === 'ace_music') {
+      if (parameters.auto_duration === true && (field.key === 'plan' || field.key === 'music_tokens')
+        && typeof value === 'string' && value.trim()
+        && recipe.fields.some(candidate => candidate.key === 'auto_duration' && candidate.type === 'boolean')) return true;
       if (field.key === 'bpm' && value === 0) return true;
       if (field.key === 'music_tokens' && typeof value === 'string' && value.trim()) {
         const codes = value.trim().split(',');
