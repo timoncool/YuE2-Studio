@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::downloads::{Asset, AssetKind, Downloader};
 
+pub(crate) mod active;
+
 /// What a separation run should produce, and on what.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
