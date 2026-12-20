@@ -3057,7 +3057,13 @@ it('reuses a favourite on another catalogue engine without forcing an old score 
   chooseEngine(engineRadios()[1].dataset.value!);
   await flush();
   const score = host.querySelector('[role="switch"][aria-label="Use the saved score (ABC)"]')!;
+  const statuses = () => [...host.querySelectorAll('[role="status"]')].map(node => node.textContent);
+  const off = 'The notes won’t be sent. Turn on the switch to use this melody.';
+  const on = 'The score will be sent with the request.';
   expect(score?.getAttribute('aria-checked')).toBe('false');
+  expect(statuses()).toContain(off);
+  expect(host.textContent).not.toContain('Add a melody to follow');
+  expect(draftRecord.current?.abc).toBe(song.generationParams?.abc);
   expect(sent).toHaveLength(0);
   click(buttonNamed('create')!);
   expect(sent.at(-1)).toMatchObject({ style: song.style, lyrics: song.lyrics, duration_seconds: 147, seed: 0,
@@ -3069,9 +3075,22 @@ it('reuses a favourite on another catalogue engine without forcing an old score 
   expect(sent.at(-1)).toMatchObject({ lyrics: '', instrumental_only: true });
   click(noVocals);
   click(score);
+  expect(score.getAttribute('aria-checked')).toBe('true');
+  expect(statuses()).toContain(on);
+  expect(statuses()).not.toContain(off);
+  expect(sent).toHaveLength(2);
   click(buttonNamed('create')!);
   expect(sent.at(-1)?.lyrics).toBe(song.lyrics);
   expect(sent.at(-1)?.abc).toBe(song.generationParams?.abc);
+  click(score);
+  expect(score.getAttribute('aria-checked')).toBe('false');
+  expect(statuses()).toContain(off);
+  expect(statuses()).not.toContain(on);
+  expect(draftRecord.current?.abc).toBe(song.generationParams?.abc);
+  expect(sent).toHaveLength(3);
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(4);
+  expect(sent.at(-1)).not.toHaveProperty('abc');
   expect(JSON.stringify(song)).toBe(before);
 });
 
@@ -3116,6 +3135,8 @@ describe('Flash score edits (#766)', () => {
     click(buttonNamed('close editor')!);
     expect(draftRecord.current?.abc).toBe(edited);
     expect(bytesOf(draftRecord.current?.midi)).toEqual(bytes);
+    expect([...host.querySelectorAll('[role="status"]')].map(node => node.textContent))
+      .toContain('The score will be sent with the request.');
 
     click(buttonNamed('scoreEdit')!);
     await flush();

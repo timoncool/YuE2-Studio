@@ -115,7 +115,7 @@ import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
-import { recipeText, useSavedScore } from '../i18n/musicRecipes';
+import { recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
 import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
 import { modelInstallPath } from './ModelRows';
@@ -3626,9 +3626,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     >
       <div className="@container">
         {recipe?.abc ? <>
-          {hasScore && <Switch checked={abc !== inactiveScore} onChange={enabled => setInactiveScore(enabled ? null : abc)}
-            label={useSavedScore[language]} disabled={scoreEditsDisabled} />}
-          <p className="text-xs text-zinc-600 dark:text-zinc-300">{recipeText[language].score}</p>
+          {hasScore ? <>
+            <Switch checked={abc !== inactiveScore} onChange={enabled => setInactiveScore(enabled ? null : abc)}
+              label={useSavedScore[language]} disabled={scoreEditsDisabled} />
+            <p role="status" className="mt-1 whitespace-normal break-words text-xs text-zinc-600 dark:text-zinc-300">
+              {savedScoreStatus[language][abc !== inactiveScore ? 'on' : 'off']}
+            </p>
+          </> : <p className="text-xs text-zinc-600 dark:text-zinc-300">{recipeText[language].score}</p>}
           <RecipeScorePicker control={CONTROL} disabled={scoreEditsDisabled} onPick={(score, song) => {
             setInactiveScore(null);
             cancelCoverRead();

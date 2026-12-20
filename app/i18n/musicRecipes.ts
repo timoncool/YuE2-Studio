@@ -12,6 +12,45 @@ export const useSavedScore: Record<Language | 'sl', string> = {
   sl: 'Uporabi shranjeni notni zapis (ABC)',
 };
 
+export const savedScoreStatus: Record<Language | 'sl', { off: string; on: string }> = {
+  en: {
+    off: 'The notes won’t be sent. Turn on the switch to use this melody.',
+    on: 'The score will be sent with the request.',
+  },
+  ru: {
+    off: 'Ноты не будут отправлены. Включите переключатель, чтобы использовать эту мелодию.',
+    on: 'Партитура будет отправлена вместе с запросом.',
+  },
+  de: {
+    off: 'Die Noten werden nicht gesendet. Aktiviere den Schalter, um diese Melodie zu verwenden.',
+    on: 'Die Partitur wird mit der Anfrage gesendet.',
+  },
+  ja: {
+    off: '楽譜は送信されません。このメロディーを使うにはスイッチをオンにしてください。',
+    on: '楽譜はリクエストと一緒に送信されます。',
+  },
+  zh: {
+    off: '不会发送乐谱。打开开关即可使用这段旋律。',
+    on: '乐谱将随请求一起发送。',
+  },
+  ko: {
+    off: '악보가 전송되지 않습니다. 이 멜로디를 사용하려면 스위치를 켜세요.',
+    on: '악보가 요청과 함께 전송됩니다.',
+  },
+  pt: {
+    off: 'As notas não serão enviadas. Ative a opção para usar esta melodia.',
+    on: 'A partitura será enviada com a solicitação.',
+  },
+  hu: {
+    off: 'A hangjegyeket nem küldjük el. A dallam használatához kapcsold be a kapcsolót.',
+    on: 'A kottát a kéréssel együtt küldjük el.',
+  },
+  sl: {
+    off: 'Note ne bodo poslane. Za uporabo te melodije vklopite stikalo.',
+    on: 'Notni zapis bo poslan skupaj z zahtevo.',
+  },
+};
+
 export const offlineAdapterHint: Record<Language | 'sl', string> = {
   en: 'LoRA needs CUDA and the Flash tools under Training. Installing them does not start training.',
   ru: 'Для LoRA нужны CUDA и инструменты Flash из раздела «Обучение». Установка не запускает обучение.',
