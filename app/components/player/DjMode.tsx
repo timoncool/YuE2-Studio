@@ -24,6 +24,11 @@ import { ErrorNote } from '../kit/ErrorNote';
 const useDj = () => djStrings[useI18n().language];
 
 type DeckIndex = 0 | 1;
+type StemLoad = {
+  refresh?: object;
+  applyInitial?: () => void;
+};
+type StemLoadError = { songId: string; detail: string; retry: () => void };
 type BrowserSource = 'all' | 'unassigned' | 'liked' | 'stems' | `collection:${string}`;
 type SeparationAction =
   | { kind: 'install'; engine: DjSeparationEngine }
@@ -386,15 +391,15 @@ export const DjMode: React.FC<{
   const [statusError, setStatusError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ action: SeparationAction; detail: string } | null>(null);
   const [replaceAsk, setReplaceAsk] = useState<Extract<SeparationAction, { kind: 'separate' }> | null>(null);
-  const [stemLoadErrors, setStemLoadErrors] = useState<Partial<Record<DeckIndex, { songId: string; detail: string } | null>>>({});
+  const [stemLoadErrors, setStemLoadErrors] = useState<Partial<Record<DeckIndex, StemLoadError | null>>>({});
   const pendingMix = useRef<Blob | null>(null);
   const finishing = useRef(false);
   const separationBusyRef = useRef(false);
   const installingRef = useRef<DjSeparationEngine | null>(null);
-  const completedRun = useRef('');
+  const observedRun = useRef('');
   const startedHere = useRef<{ songId: string; engine: DjSeparationEngine } | null>(null);
   const statusRequest = useRef(0);
-  const stemLoadRequests = useRef([0, 0]);
+  const stemLoads = useRef<Partial<Record<DeckIndex, StemLoad>>>({});
   const nativeStemChecks = useRef<Partial<Record<DeckIndex, AbortController>>>({});
   const entry = useRef<{ load: DjLoad | null; resume?: DjDeckResume } | null>(null);
   const temporaryStems = useRef([false, false]);
@@ -413,17 +418,51 @@ export const DjMode: React.FC<{
     setSelected(song);
   };
 
-  const attachStems = useCallback(async (deck: DjDeck, index: DeckIndex, songId: string) => {
-    const request = ++stemLoadRequests.current[index];
+  const attachStems = useCallback(async function lookup(deck: DjDeck, index: DeckIndex, songId: string) {
+    const load: StemLoad = {};
+    stemLoads.current[index] = load;
+    const current = () => stemLoads.current[index] === load && deck.state.song?.id === songId;
     setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
     try {
       const names = await readDjNativeStems(songId);
-      if (stemLoadRequests.current[index] === request) deck.attachNativeStems(songId, names);
+      load.applyInitial = () => {
+        delete load.applyInitial;
+        void deck.attachNativeStems(songId, names);
+      };
     } catch (problem) {
-      if (stemLoadRequests.current[index] === request && deck.state.song?.id === songId) {
-        const detail = problem instanceof Error ? problem.message : String(problem);
-        setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail } }));
+      const detail = problem instanceof Error ? problem.message : String(problem);
+      const retry = () => { if (current() && !load.refresh) void lookup(deck, index, songId); };
+      load.applyInitial = () => setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail, retry } }));
+    }
+    // A completed run has priority only if its files actually validate.
+    if (current() && !load.refresh) load.applyInitial();
+  }, []);
+
+  const refreshDeckStems = useCallback(async function verify(
+    deck: DjDeck, index: DeckIndex, load: StemLoad, run: NonNullable<DjSeparationStatus['run']>,
+    activate: boolean,
+  ) {
+    const songId = run.song_id;
+    const request = {};
+    load.refresh = request;
+    const current = () => stemLoads.current[index] === load && load.refresh === request && deck.state.song?.id === songId;
+    setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
+    try {
+      const pending = deck.attachNativeStems(songId, run.stems, true, run.started_ms);
+      if (activate) deck.stemPreset('all');
+      const outcome = await pending;
+      if (!current()) return;
+      if (outcome === 'attached') {
+        stemLoads.current[index] = {};
+      } else if (outcome === 'stale') {
+        delete load.refresh;
+        load.applyInitial?.();
       }
+    } catch (problem) {
+      if (!current()) return;
+      const detail = problem instanceof Error ? problem.message : String(problem);
+      const retry = () => { if (current()) void verify(deck, index, load, run, false); };
+      setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail, retry } }));
     }
   }, []);
 
@@ -443,7 +482,7 @@ export const DjMode: React.FC<{
     setUnavailableDecks(decks => decks[index] ? { ...decks, [index]: false } : decks);
     if (updateSelection) selectSong(song);
     if (stemOf(song) === null) void attachStems(deck, index, song.id);
-    else ++stemLoadRequests.current[index];
+    else delete stemLoads.current[index];
   };
 
   const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string,
@@ -551,8 +590,7 @@ export const DjMode: React.FC<{
       unsubscribeMode();
       nativeStemChecks.current[0]?.abort();
       nativeStemChecks.current[1]?.abort();
-      ++stemLoadRequests.current[0];
-      ++stemLoadRequests.current[1];
+      stemLoads.current = {};
       created.dispose();
     };
   }, []);
@@ -590,17 +628,16 @@ export const DjMode: React.FC<{
       const run = status.run;
       if (run?.done && !run.error && !run.code && run.stems?.length) {
         const signature = run.song_id + ':' + run.started_ms;
-        if (completedRun.current !== signature) {
+        if (observedRun.current !== signature) {
+          observedRun.current = signature;
+          const activate = startedHere.current?.songId === run.song_id;
+          startedHere.current = null;
           for (const index of [0, 1] as const) {
             const deck = mixer.decks[index];
-            if (deck.state.song?.id !== run.song_id) continue;
-            deck.attachNativeStems(run.song_id, run.stems, true);
-            ++stemLoadRequests.current[index];
-            setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
-            if (startedHere.current?.songId === run.song_id) deck.stemPreset('all');
+            const load = stemLoads.current[index];
+            if (!load || deck.state.song?.id !== run.song_id) continue;
+            void refreshDeckStems(deck, index, load, run, activate);
           }
-          completedRun.current = signature;
-          startedHere.current = null;
           window.dispatchEvent(new Event('yue:library-changed'));
         }
       }
@@ -610,7 +647,7 @@ export const DjMode: React.FC<{
         setStatusError(problem instanceof Error ? problem.message : String(problem));
       }
     }
-  }, [mixer, s.engineDownloadFailed]);
+  }, [mixer, refreshDeckStems, s.engineDownloadFailed]);
 
   useEffect(() => {
     if (!mixer) return;
@@ -729,7 +766,7 @@ export const DjMode: React.FC<{
     }
     const loadError = stemLoadErrors[index];
     if (loadError?.songId === songId) {
-      return { detail: loadError.detail, retry: () => { void attachStems(deck, index, songId); } };
+      return loadError;
     }
     if (statusError && index === firstLoaded) {
       return { detail: statusError, retry: () => { void refreshSeparation(); } };

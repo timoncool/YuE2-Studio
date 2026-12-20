@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DjMode } from './DjMode';
 import { I18nProvider } from '../../context/I18nContext';
 import { apiUrl } from '../../services/apiBase';
+import { readDjNativeStems } from '../../services/djSeparation';
 import { djModeOn, queueDjLoad, rememberDjDecks, setDjModeOn, takeDjLoad } from '../../services/djMode';
 import type { Song } from '../../types';
 
@@ -105,7 +106,10 @@ describe('DJ deck requests', () => {
       deck.load.mockClear();
       deck.seek.mockClear();
       deck.toggle.mockClear();
-      deck.attachNativeStems.mockClear();
+      deck.attachNativeStems.mockReset().mockImplementation(async (songId: string, names: string[], force?: boolean) => {
+        if (force && !(await readDjNativeStems(songId, names)).length) return 'stale';
+        return 'attached';
+      });
     }
     probeNativeStem.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -121,7 +125,94 @@ describe('DJ deck requests', () => {
     setDjModeOn(false);
     rememberDjDecks({});
     takeDjLoad();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  const completedRun = { song_id: currentSong.id, started_ms: 42, done: true, stems: ['strings', 'keys'] };
+  const pollRun = (files: () => Promise<Response>) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const status = vi.fn(async () => Response.json({ run: completedRun }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/v1/separation/status') return status();
+      if (url === '/v1/library/songs/current/stems') return files();
+      return Response.json({ stems: ['vocals'] });
+    }));
+    return status;
+  };
+
+  it.each([
+    { first: 'initial', valid: false }, { first: 'forced', valid: false },
+    { first: 'initial', valid: true }, { first: 'forced', valid: true },
+  ])('uses initial disk stems only for stale runs ($first first, valid: $valid)', async ({ first, valid }) => {
+    const initialNames = ['strings', 'vocals'];
+    let finishInitial!: (response: Response) => void;
+    let finishForced!: (response: Response) => void;
+    const files = vi.fn()
+      .mockReturnValueOnce(new Promise(resolve => { finishInitial = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishForced = resolve; }));
+    const status = pollRun(files);
+    await act(async () => root.render(view([currentSong])));
+    expect(files).toHaveBeenCalledTimes(2);
+    const initial = () => finishInitial(Response.json({ stems: initialNames }));
+    const forced = () => finishForced(Response.json({ stems: valid ? completedRun.stems : initialNames, run: completedRun }));
+    await act(async () => first === 'initial' ? initial() : forced());
+    expect(deckA.attachNativeStems).toHaveBeenCalledTimes(1);
+    await act(async () => first === 'initial' ? forced() : initial());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(deckA.attachNativeStems.mock.calls).toEqual([
+      [currentSong.id, completedRun.stems, true, completedRun.started_ms],
+      ...valid ? [] : [[currentSong.id, initialNames]],
+    ]);
+  });
+
+  it('retries only the failed deck with force and notifies the library once across both decks', async () => {
+    const disk = () => Response.json({ stems: completedRun.stems, run: completedRun });
+    const files = vi.fn(async () => disk())
+      .mockResolvedValueOnce(disk())
+      .mockResolvedValueOnce(disk())
+      .mockRejectedValueOnce(new Error('Temporary read failure'));
+    const status = pollRun(files);
+    status.mockResolvedValueOnce(Response.json({ run: null }));
+    const events = vi.spyOn(window, 'dispatchEvent');
+    await act(async () => root.render(view([currentSong])));
+    await act(async () => queueDjLoad(currentSong.id, 'B'));
+    // Both initial reads precede the first completed status.
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    const controls = host.querySelector('[data-testid="dj-stems-A"]')!;
+    const details = controls.querySelector<HTMLButtonElement>('[role="alert"] button[aria-expanded="false"]')!;
+    await act(async () => details.click());
+    expect(controls.textContent).toContain('Temporary read failure');
+    const retry = [...controls.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry')!;
+    await act(async () => retry.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(controls.querySelector('[role="alert"]')).toBeNull();
+    const forced = [currentSong.id, completedRun.stems, true, completedRun.started_ms];
+    expect(deckA.attachNativeStems.mock.calls).toEqual([[currentSong.id, completedRun.stems], forced, forced]);
+    expect(deckB.attachNativeStems.mock.calls).toEqual([[currentSong.id, completedRun.stems], forced]);
+    expect(events.mock.calls.filter(([event]) => event.type === 'yue:library-changed')).toHaveLength(1);
+  });
+
+  it.each(['success', 'failure'])('notifies once and ignores verification %s after switching tracks', async outcome => {
+    const events = vi.spyOn(window, 'dispatchEvent');
+    let resolve!: (response: Response) => void;
+    let reject!: (error: Error) => void;
+    const files = vi.fn().mockResolvedValueOnce(Response.json({ stems: ['strings'] }))
+      .mockReturnValueOnce(new Promise((finish, fail) => { resolve = finish; reject = fail; }));
+    pollRun(files);
+    await act(async () => root.render(view([currentSong, requestedSong])));
+    expect(files).toHaveBeenCalledTimes(2);
+    await act(async () => queueDjLoad(requestedSong.id, 'A'));
+    await act(async () => {
+      if (outcome === 'success') resolve(Response.json({ stems: completedRun.stems, run: completedRun }));
+      else reject(new Error('Obsolete verification'));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(events.mock.calls.filter(([event]) => event.type === 'yue:library-changed')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="dj-stems-A"] [role="alert"]')).toBeNull();
+    expect(deckA.attachNativeStems).toHaveBeenLastCalledWith(requestedSong.id, ['vocals']);
   });
 
   it('loads the queued stem into B on both StrictMode setups without loading A', async () => {

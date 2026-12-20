@@ -274,6 +274,95 @@ it('rejects malformed and missing forced channels without enabling the previous 
   }
 });
 
+it.each(['vocals', 'original', 'automatic'] as const)('applies only the active selection to stale-run disk stems (%s)', async selection => {
+  const { mix, deck } = mixer();
+  try {
+    const song = deck.state.song!;
+    deck.load(song, ['vocals', 'drums'].map(stem => ({
+      ...song, id: stem, audioUrl: '/' + stem, createdAt: new Date(0),
+      derived: { from: song.id, fromTitle: 'Song', tool: 'stems', settings: { stem } },
+    })));
+    const disk = ['vocals', 'strings'];
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: disk }));
+    const pending = deck.attachNativeStems(song.id, ['vocals', 'keys'], true, 42);
+    deck.stemPreset('all');
+    if (selection !== 'automatic') deck.stemPreset('vocals');
+    if (selection === 'original') deck.stemPreset('original');
+    await expect(pending).resolves.toBe('stale');
+    await deck.attachNativeStems(song.id, disk);
+    expect(deck.state.stems.map(stem => stem.label)).toEqual(disk);
+    expect(deck.state.stemMode).toBe(selection === 'vocals');
+    if (selection === 'vocals') {
+      expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
+    }
+  } finally {
+    mix.dispose();
+  }
+});
+
+it.each([42, 43])('only restores automatic All for a retry of the failed run (next run: %i)', async runId => {
+  const { mix, deck } = mixer();
+  try {
+    const names = ['vocals', 'drums'];
+    deck.attachNativeStems('song', names);
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
+    const pending = deck.attachNativeStems('song', names, true, 42);
+    deck.stemPreset('all');
+    await expect(pending).rejects.toThrow('Interrupted');
+    expect(deck.state.stemMode).toBe(false);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: names }));
+    await expect(deck.attachNativeStems('song', names, true, runId)).resolves.toBe('attached');
+    expect(deck.state.stemMode).toBe(runId === 42);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('reports a failed verification without a playback error and replaces same-name voices on retry', async () => {
+  const { mix, deck, graph } = mixer();
+  try {
+    deck.attachNativeStems('song', ['keys']);
+    const old = graph.media[2];
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
+    const pending = deck.attachNativeStems('song', ['keys'], true);
+    deck.stemPreset('all');
+    await expect(pending).rejects.toThrow('Interrupted');
+    expect(deck.state).toMatchObject({ stemMode: false, error: null });
+    expect(old.src).toMatch(/\/stems\/keys$/);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: ['keys'] }));
+    await expect(deck.attachNativeStems('song', ['keys'], true)).resolves.toBe('attached');
+    expect(old.src).toBe('');
+    expect(graph.media[3].src).toMatch(/\/stems\/keys$/);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it.each(['vocals', 'original', 'all'] as const)('keeps the latest preset (%s) through a verification failure and retry', async preset => {
+  const { mix, deck } = mixer();
+  try {
+    const names = ['vocals', 'drums'];
+    deck.attachNativeStems('song', names);
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Interrupted'));
+    const pending = deck.attachNativeStems('song', names, true, 42);
+    deck.stemPreset('all');
+    deck.stemPreset('vocals');
+    await expect(pending).rejects.toThrow('Interrupted');
+    if (preset !== 'vocals') deck.stemPreset(preset);
+    expect(deck.state.stemMode).toBe(preset !== 'original');
+    if (preset === 'all') expect(deck.state.stems.every(stem => !stem.mute)).toBe(true);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
+    await expect(deck.attachNativeStems('song', [...DEFORMER_STEMS], true, 42)).resolves.toBe('attached');
+    expect(deck.state.stemMode).toBe(preset !== 'original');
+    if (preset !== 'original') {
+      expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label))
+        .toEqual(preset === 'vocals' ? ['vocals'] : DEFORMER_STEMS);
+    }
+  } finally {
+    mix.dispose();
+  }
+});
+
 it('keeps the latest preset when verified channels replace the playing set', async () => {
   const { mix, deck } = mixer();
   try {
