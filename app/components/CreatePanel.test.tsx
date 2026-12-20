@@ -5433,6 +5433,8 @@ describe('Create file import problems', () => {
     click(buttonNamed('coverMode')!);
     await flush();
     type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
+    await uploadStyle('broken.json', '{}');
+    expect(host.textContent).toContain('promptFileInvalid');
     let finish!: (text: string) => void;
     await uploadStyle('slow.yaml', new Promise<string>(resolve => { finish = resolve; }));
     const input = host.querySelector<HTMLInputElement>('input[type="file"][accept$=",audio/midi,audio/x-midi"]')!;
@@ -5443,7 +5445,7 @@ describe('Create file import problems', () => {
     click(buttonNamed(file.name)!);
     await act(async () => { finish('style: late'); });
     expect(bridgeCommands.get('create_get')!({})).toMatchObject({
-      mode: 'cover', fields: { abc: 'X:1\nK:D\nDEFG|', style: 'folk' },
+      mode: 'cover', fields: { abc: 'X:1\nK:D\nDEFG|', style: 'folk' }, file_problem: null,
     });
   });
 
@@ -5459,12 +5461,35 @@ describe('Create file import problems', () => {
     expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { title: song.title }, file_problem: null });
   });
 
-  it.each(['edit', 'prompt', 'engine', 'resing'])('ignores late style reads after a newer %s', async change => {
+  it.each(['edit', 'prompt', 'engine', 'resing', 'score', 'abc', 'midi'])('ignores late style reads after a newer %s', async change => {
     act(() => root.render(panel({})));
     await flush();
     type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
+    const replacesScore = change === 'score' || change === 'abc' || change === 'midi';
+    if (replacesScore) {
+      await uploadStyle('broken.json', '{}');
+      expect(host.textContent).toContain('promptFileInvalid');
+    }
     let finish!: (text: string) => void;
     await uploadStyle('slow.yaml', new Promise<string>(resolve => { finish = resolve; }));
+    if (replacesScore) {
+      const abc = 'X:1\nK:D\nDEFG|';
+      if (change === 'score') {
+        act(() => root.render(panel({ request: { id: 1, kind: 'score', abc, lyrics: 'one line' } })));
+        await flush();
+      } else if (change === 'abc') {
+        await upload('score', abc);
+      } else {
+        const input = host.querySelector<HTMLInputElement>('input[type="file"][accept^=".mid"]:not([accept=".mid,.midi"])')!;
+        Object.defineProperty(input, 'files', { value: [new File(['midi'], 'replacement.mid')], configurable: true });
+        await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+        click(buttonNamed('Apply fixture MIDI')!);
+      }
+      expect(host.textContent).not.toContain('promptFileInvalid');
+      expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+        mode: 'studio', fields: { abc, style: 'folk' }, file_problem: null,
+      });
+    }
     if (change === 'edit') type(field('textarea[aria-label="styleCardTitle"]')!, 'new');
     if (change === 'prompt') await upload('prompt', '{"style":"new"}');
     if (change === 'resing') {

@@ -1432,6 +1432,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [styleFileInvalid, setStyleFileInvalid] = useState(false);
   const promptRead = useRef(0);
   const pendingStyleRead = useRef<number | null>(null);
+  const resetStyleImport = useCallback(() => {
+    pendingStyleRead.current = null;
+    setStyleFileInvalid(false);
+  }, []);
   useLayoutEffect(() => () => {
     pendingStyleRead.current = null;
   }, [musicEngine, mode, coverSongId, coverFile, initialData?.timestamp, style]);
@@ -1819,7 +1823,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin,
       attachment: { draftId: scoreDoc.draftId, midi: scoreDoc.midi }, fix: fix && { abc: value, ...fix } });
     setAbc(value, importedMidi === undefined ? undefined : { draftId: newDraftToken(), midi: importedMidi });
-    if (!keepOrigin) setScoreCover(null);
+    if (!keepOrigin) {
+      resetStyleImport();
+      setScoreCover(null);
+    }
     setScoreOpening(keepOrigin && scoreOpening);
     setScoreOrigin(null);
     setSemanticTokens('');
@@ -2091,7 +2098,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (request.kind === 'score' && request.edit && editingScore) return;
     if (request.kind === 'lyrics' && lyricsProfilePending) return;
     appliedRequest.current = request.id;
-    if ('song' in request) pendingStyleRead.current = null;
     if (request.kind !== 'cross-model-cover') setCrossCover(null);
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
@@ -2099,6 +2105,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       else setPendingLyrics({ text: request.text });
       return;
     }
+    resetStyleImport();
     setPendingLyrics(null);
     if (request.kind === 'cross-model-cover') {
       cancelCoverRead();
@@ -2134,7 +2141,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
       void runTranscription({ songId: song.id }, melodyOnly, song.title);
     } else if (request.kind === 'resing') {
-      setStyleFileInvalid(false);
       setSkipRecipeVocals(false);
       setInactiveScore(null);
       // the song again with other words: its score and seeds stay, its sung take goes, as the take would
@@ -2261,8 +2267,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const loadExample = (id?: string) => {
-    pendingStyleRead.current = null;
-    setStyleFileInvalid(false);
+    resetStyleImport();
     const example = (id && EXAMPLES.find(entry => entry.id === id)) || randomExample();
     applyRequest({ style: example.style, lyrics: example.lyrics, cot: example.cot, abc: example.abc }, example.title);
     setExamplesOpen(false);
@@ -5306,7 +5311,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           keepLyricsByDefault
           onCancel={() => setMidiCover(null)}
           onOpen={imported => {
-            pendingStyleRead.current = null;
+            resetStyleImport();
             setMidiCover(null);
             composeRun.current?.abort();
             setAbc(imported.abc.trimEnd());
