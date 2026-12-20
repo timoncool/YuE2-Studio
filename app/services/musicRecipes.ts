@@ -215,7 +215,10 @@ export function reuseRecipeInputs(target: MusicRecipe, source: MusicRecipe | und
   };
   for (const field of target.fields) {
     const key = field.key;
-    if (!portableRecipeKeys.has(key) && !/^(plan|abc|music)_sampling_/.test(key)) continue;
+    if (key === 'duration_mode') {
+      if (matching?.family !== 'ace_music' || field.type !== 'select'
+        || (draft[key] !== 'target' && draft[key] !== 'limit')) continue;
+    } else if (!portableRecipeKeys.has(key) && !/^(plan|abc|music)_sampling_/.test(key)) continue;
     const declared = matching?.fields.some(candidate => candidate.key === key);
     if (declared && (activeSource.get(key)?.type !== field.type || !Object.hasOwn(draft, key))) continue;
     const raw = declared ? draft[key] : legacyValues[key];

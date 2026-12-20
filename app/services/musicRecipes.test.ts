@@ -109,6 +109,33 @@ test('Flash reuses auto_duration only between compatible variants and rejects co
   }
 });
 
+test('Flash transfers only active manual duration choices supported by both profiles', () => {
+  const legacy = profile('old', 'HOT-Step', { family: 'ace_music', fields: [
+    { key: 'auto_duration', type: 'boolean', default: false, label: {} },
+  ] }).recipe;
+  const source: MusicRecipe = { ...legacy, fields: [...legacy.fields,
+    { key: 'duration_mode', type: 'select', default: 'target', options: ['target', 'limit'],
+      when: { auto_duration: false }, label: {} },
+  ] };
+  const target = { ...source, variant: 'Q8' };
+  const limited = { ...target, fields: [legacy.fields[0], { ...source.fields[1], options: ['target'] }] };
+  const other = { ...source, family: 'other' };
+  const transfer = (to: MusicRecipe, from: MusicRecipe, duration_mode = 'limit', auto_duration = false) =>
+    reuseRecipeInputs(to, from, { duration_mode, auto_duration }, '153', '0').parameters;
+  for (const duration_mode of ['target', 'limit']) {
+    expect(transfer(target, source, duration_mode)).toEqual({ auto_duration: false, duration_mode });
+  }
+  for (const incompatible of [legacy, limited, other]) {
+    expect(transfer(incompatible, source)).not.toHaveProperty('duration_mode');
+    expect(transfer(source, incompatible)).not.toHaveProperty('duration_mode');
+  }
+  expect(transfer(other, other)).not.toHaveProperty('duration_mode');
+  expect(transfer(target, source, 'junk')).toEqual({ auto_duration: false });
+  expect(transfer(target, source, 'limit', true)).toEqual({ auto_duration: true });
+  expect(recipeParameters(source, { auto_duration: true, duration_mode: 'limit' })).toEqual({ auto_duration: true });
+  expect(recipeParameters(legacy, { duration_mode: 'limit' })).toEqual({ auto_duration: false });
+});
+
 test('Flash re-render requires a plan, valid codes and a nonzero tempo before submitting', () => {
   const { recipe } = profile('flash', 'acemusic-cpp', { family: 'ace_music', fields: [
     { key: 'bpm', type: 'integer', default: -1, min: -1, max: 300, label: {} },

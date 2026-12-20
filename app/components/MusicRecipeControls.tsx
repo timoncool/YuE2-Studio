@@ -138,6 +138,12 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
       const slot = adapterSlots?.[value];
       return slot === 'lm' || slot === 'dit' ? value + ' · ' + recipeText[language].adapterSlot[slot] : value;
     }
+    if (recipe.family === 'ace_music' && key === 'duration_mode' && (value === 'target' || value === 'limit')) {
+      const modes = { en: ['About', 'At most'], ru: ['Примерно', 'Не дольше'], zh: ['约', '最多'],
+        ja: ['約', '最大'], ko: ['약', '최대'], pt: ['Cerca de', 'No máximo'], hu: ['Kb.', 'Legfeljebb'],
+        de: ['Etwa', 'Höchstens'], sl: ['Približno', 'Največ'] };
+      return modes[language][value === 'target' ? 0 : 1];
+    }
     if (key === 'low_vram' && (value === 'on' || value === 'off')) {
       const modes = { en: ['On', 'Off'], ru: ['Вкл.', 'Выкл.'], zh: ['开启', '关闭'], ja: ['オン', 'オフ'],
         ko: ['켜기', '끄기'], pt: ['Ativado', 'Desativado'], hu: ['Be', 'Ki'], de: ['Ein', 'Aus'], sl: ['Vklopljeno', 'Izklopljeno'] };
