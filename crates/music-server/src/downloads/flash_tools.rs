@@ -3,15 +3,12 @@
 use super::{
     ArchiveFormat, Asset, AssetKind, DownloadAsset, Downloader, archive_format, make_programs_executable,
 };
-use crate::{install_record, native_runtime_archive};
+use crate::{install_record, model_storage, native_runtime_archive};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
-
-static PUBLICATION: Mutex<()> = Mutex::new(());
 
 struct Flash<'a> {
     downloader: &'a Downloader,
@@ -69,18 +66,41 @@ fn directory(path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+// Studio moves entire storage roots, never a generation or a member within one.
+fn storage_directory(path: &Path) -> Result<PathBuf> {
+    let Some(target) = model_storage::link_target(path) else {
+        directory(path)?;
+        return Ok(path.to_owned());
+    };
+    let name = ["hotstep", "training/runtime", "midi"].into_iter()
+        .find(|name| path.ends_with(name)).context("unexpected Flash storage link")?;
+    ensure!(target.is_absolute() && directory(&target)?, "invalid Flash storage target");
+    let resolved = fs::canonicalize(path)?;
+    let home = resolved.ancestors().nth(Path::new(name).components().count()).context("missing storage home")?;
+    ensure!(
+        resolved.ends_with(name) && model_storage::home_in(home) == home && resolved == fs::canonicalize(target)?,
+        "unexpected Flash storage target: {}", resolved.display()
+    );
+    Ok(resolved)
+}
+
 // Capture identity before a move, without keeping an open child handle across
 // a Windows directory rename. Rollback must not remove a restored replacement.
-#[derive(PartialEq)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Identity(u64, u64);
 
 fn identity(path: &Path, meta: &fs::Metadata) -> Result<Identity> {
+    let (id, links) = identity_and_links(path, meta)?;
+    ensure!(meta.is_dir() || links == 1, "linked Flash file: {}", path.display());
+    Ok(id)
+}
+
+fn identity_and_links(path: &Path, meta: &fs::Metadata) -> Result<(Identity, u64)> {
     ensure!(meta.is_dir() || meta.is_file(), "unexpected file type: {}", path.display());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        ensure!(meta.is_dir() || meta.nlink() == 1, "linked Flash file: {}", path.display());
-        Ok(Identity(meta.dev(), meta.ino()))
+        Ok((Identity(meta.dev(), meta.ino()), meta.nlink()))
     }
     #[cfg(windows)]
     {
@@ -96,9 +116,8 @@ fn identity(path: &Path, meta: &fs::Metadata) -> Result<Identity> {
         }
         // SAFETY: GetFileInformationByHandle succeeded and initialized all fields.
         let info = unsafe { info.assume_init() };
-        ensure!(meta.is_dir() || info.nNumberOfLinks == 1, "linked Flash file: {}", path.display());
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-        Ok(Identity(info.dwVolumeSerialNumber.into(), index))
+        Ok((Identity(info.dwVolumeSerialNumber.into(), index), info.nNumberOfLinks.into()))
     }
 }
 
@@ -152,6 +171,7 @@ impl<'a> Flash<'a> {
             );
             format!("../hotstep/{generation}")
         };
+        let destination = storage_directory(&d.runtime_root)?.join(&generation);
         Ok(Self {
             downloader: d, asset, sha, corpus, destination, record: d.record_of(asset),
             prefix: format!("{prefix}/"), hashes, directories,
@@ -160,18 +180,35 @@ impl<'a> Flash<'a> {
 
     fn check_roots(&self) -> Result<()> {
         let root = self.downloader.root();
-        directory(root)?;
+        storage_directory(root)?;
         let parent = &self.downloader.runtime_root;
         if let Ok(relative) = parent.strip_prefix(root) {
             let mut path = root.to_owned();
             for part in relative.components() {
                 path.push(part);
-                directory(&path)?;
+                if path != *parent {
+                    directory(&path)?;
+                }
             }
-        } else {
-            directory(parent)?;
         }
+        ensure!(self.destination.parent() == Some(storage_directory(parent)?.as_path()), "Flash storage moved");
         Ok(())
+    }
+
+    fn lock_publication(&self) -> Result<fs::File> {
+        self.check_roots()?;
+        let parent = self.destination.parent().context("missing Flash runtime directory")?;
+        fs::create_dir_all(parent)?;
+        // Keep the lock file across runs: unlinking it could split waiting processes
+        // across different inodes. The OS releases the lock on exit, including crashes.
+        let path = parent.join(".flash-tools.lock");
+        if let Some(meta) = metadata(&path)? {
+            ensure!(meta.is_file() && meta.len() == 0, "foreign Flash lock");
+            identity(&path, &meta)?;
+        }
+        let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(&path)?;
+        fs2::FileExt::lock_exclusive(&lock)?;
+        Ok(lock)
     }
 
     fn check_receipt(&self, present: &BTreeMap<String, u64>) -> Result<bool> {
@@ -195,12 +232,14 @@ impl<'a> Flash<'a> {
         Ok(true)
     }
 
-    fn inventory(&self, dir: &Path) -> Result<BTreeMap<String, u64>> {
+    fn inventory(&self, dir: &Path, publishing: bool) -> Result<BTreeMap<String, u64>> {
         let mut present = BTreeMap::new();
         let mut pending = vec![dir.to_path_buf()];
         while let Some(parent) = pending.pop() {
             for entry in fs::read_dir(parent)? {
-                self.downloader.check_cancelled()?;
+                if publishing {
+                    self.downloader.check_cancelled()?;
+                }
                 let path = entry?.path();
                 let relative = path.strip_prefix(dir)?.to_str().context("invalid Flash member name")?;
                 let name = relative.replace(std::path::MAIN_SEPARATOR, "/");
@@ -214,7 +253,17 @@ impl<'a> Flash<'a> {
                 identity(&path, &meta)?;
                 if name == self.asset.marker || name == self.corpus {
                     ensure!(meta.len() > 0, "empty Flash program: {name}");
-                    #[cfg(unix)]
+                    #[cfg(target_os = "linux")]
+                    if self.asset.marker == "music-train" {
+                        use std::ffi::CString;
+                        use std::os::unix::ffi::OsStrExt;
+                        let executable = CString::new(path.as_os_str().as_bytes())?;
+                        // SAFETY: the path is NUL-terminated and live throughout the access check.
+                        if unsafe { libc::faccessat(libc::AT_FDCWD, executable.as_ptr(), libc::X_OK, libc::AT_EACCESS) } != 0 {
+                            return Err(io::Error::last_os_error()).with_context(|| format!("not executable: {name}"));
+                        }
+                    }
+                    #[cfg(all(unix, not(target_os = "linux")))]
                     if self.asset.marker == "music-train" {
                         use std::os::unix::fs::PermissionsExt;
                         ensure!(meta.permissions().mode() & 0o100 != 0, "not executable: {name}");
@@ -227,11 +276,11 @@ impl<'a> Flash<'a> {
         Ok(present)
     }
 
-    fn inspect(&self) -> Result<State<'a>> {
+    fn inspect(&self, publishing: bool) -> Result<State<'a>> {
         self.check_roots()?;
         let exists = directory(&self.destination)?;
         let present = if exists {
-            self.inventory(&self.destination)?
+            self.inventory(&self.destination, publishing)?
         } else {
             BTreeMap::new()
         };
@@ -251,25 +300,30 @@ impl<'a> Flash<'a> {
         Ok(State { exists, recorded, installing, missing })
     }
 
-    fn write_receipt(&self, recorded: bool) -> Result<()> {
+    fn write_receipt(&self, state: &State<'_>) -> Result<()> {
         let root = self.downloader.root();
         fs::create_dir_all(root)?;
-        let files: Vec<_> = self.hashes.keys().map(|name| self.destination.join(name)).collect();
-        // install_record::write opens this fixed name for truncation.
-        let partial = self.record.with_extension("json.tmp");
-        self.downloader.check_cancelled()?;
-        let temp = same_file::Handle::from_file(fs::File::create_new(&partial)?)?;
-        if let Err(error) = install_record::write(&self.record, self.asset.url, self.sha, &files, root) {
-            for path in [&partial, &self.record] {
-                if path == &self.record && recorded {
-                    break;
-                }
-                if metadata(path)?.is_some() && same_file::Handle::from_path(path)? == temp {
-                    fs::remove_file(path)?;
-                    break;
-                }
+        let logical = self.downloader.picked_into(self.asset);
+        let files: Vec<_> = self.hashes.keys().map(|name| logical.join(name)).collect();
+        // Never truncate a leftover .json.tmp or follow a link there. Only a
+        // complete record leaves our private directory on the receipt volume.
+        if let Some(meta) = metadata(&self.record.with_extension("json.tmp"))? {
+            ensure!(meta.is_file(), "foreign Flash receipt temporary path");
+        }
+        let private = tempfile::tempdir_in(root)?;
+        let staged = private.path().join("receipt.json");
+        install_record::write(&staged, self.asset.url, self.sha, &files, root)?;
+        let id = identity(&staged, &fs::symlink_metadata(&staged)?)?;
+        if state.recorded {
+            fs::rename(&staged, &self.record)?;
+        } else {
+            move_new(&staged, &self.record)?;
+        }
+        if state.installing && let Err(error) = fs::remove_file(self.record.with_extension("json.installing")) {
+            if !state.recorded {
+                remove_owned(&self.record, &id)?;
             }
-            return Err(error);
+            return Err(error.into());
         }
         Ok(())
     }
@@ -277,14 +331,13 @@ impl<'a> Flash<'a> {
 
 pub(super) fn ready(d: &Downloader, download: DownloadAsset<'_>, contents: &[(&str, &str)]) -> Result<bool> {
     let flash = Flash::new(d, download, contents)?;
-    let _guard = PUBLICATION.lock().map_err(|_| anyhow::anyhow!("Flash publication lock poisoned"))?;
-    let state = flash.inspect()?;
+    let _guard = flash.lock_publication()?;
+    let state = flash.inspect(false)?;
     if state.installing || !state.missing.is_empty() {
         return Ok(false);
     }
     if !state.recorded {
-        d.check_cancelled()?;
-        flash.write_receipt(false)?;
+        flash.write_receipt(&state)?;
     }
     Ok(true)
 }
@@ -335,20 +388,57 @@ fn move_new(stage: &Path, destination: &Path) -> Result<()> {
 }
 
 impl Flash<'_> {
+    // unpack turns tar sibling aliases into hard links. Split them only if
+    // every link belongs to this signed payload, before changing permissions.
+    fn materialize_aliases(&self, stage: &Path, files: &[PathBuf]) -> Result<()> {
+        let mut groups: BTreeMap<Identity, (u64, Vec<&Path>)> = BTreeMap::new();
+        for file in files {
+            let meta = metadata(file)?.context("missing staged Flash member")?;
+            ensure!(meta.is_file(), "invalid staged Flash member");
+            let (id, count) = identity_and_links(file, &meta)?;
+            if count > 1 {
+                let name = file.strip_prefix(stage)?.to_str().context("invalid Flash alias")?
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                let hash = self.hashes.get(name.as_str()).context("unsigned Flash alias")?;
+                ensure!(install_record::sha256_of(file)?.eq_ignore_ascii_case(hash), "wrong Flash alias SHA-256: {name}");
+                let (links, members) = groups.entry(id).or_insert_with(|| (count, Vec::new()));
+                ensure!(*links == count && !members.contains(&file.as_path()), "ambiguous Flash alias");
+                members.push(file);
+            }
+        }
+        for (count, members) in groups.into_values() {
+            ensure!(count == members.len() as u64, "external link to staged Flash member");
+            for member in members.into_iter().skip(1) {
+                self.downloader.check_cancelled()?;
+                let mut copy = tempfile::NamedTempFile::new_in(stage)?;
+                let mut source = fs::File::open(member)?;
+                io::copy(&mut source, &mut copy)?;
+                copy.as_file().set_permissions(source.metadata()?.permissions())?;
+                drop(source);
+                copy.persist(member)?;
+            }
+        }
+        Ok(())
+    }
+
     fn stage(&self, archive: &Path, stage: &Path) -> Result<()> {
         let meta = metadata(archive)?.context("missing Flash archive")?;
         ensure!(meta.is_file() && meta.len() == self.asset.bytes, "wrong Flash archive size");
         ensure!(install_record::sha256_of(archive)?.eq_ignore_ascii_case(self.sha), "wrong Flash archive SHA-256");
         self.downloader.check_cancelled()?;
-        if archive_format(archive)? == ArchiveFormat::Zip {
+        let format = archive_format(archive)?;
+        if format == ArchiveFormat::Zip {
             // The ZIP index itself can collapse repeated raw member names.
             let zip = zip::ZipArchive::new(fs::File::open(archive)?)?;
             ensure!(!zip.has_duplicate_names(), "duplicate Flash ZIP member");
         }
         let files = native_runtime_archive::unpack(archive, stage)?;
         self.downloader.check_cancelled()?;
+        if format == ArchiveFormat::TarGz {
+            self.materialize_aliases(stage, &files)?;
+        }
         make_programs_executable(self.asset.marker, &files)?;
-        ensure!(self.inventory(stage)?.len() == self.hashes.len(), "incomplete Flash archive");
+        ensure!(self.inventory(stage, true)?.len() == self.hashes.len(), "incomplete Flash archive");
         Ok(())
     }
 
@@ -384,19 +474,19 @@ impl Flash<'_> {
                 added.push((path, id));
             }
         }
-        let verified = self.inspect()?;
+        let verified = self.inspect(true)?;
         ensure!(verified.missing.is_empty(), "incomplete Flash publication");
         d.check_cancelled()?;
-        self.write_receipt(verified.recorded)
+        self.write_receipt(&verified)
     }
 
     fn commit(&self, stage: &Path) -> Result<()> {
-        let _guard = PUBLICATION.lock().map_err(|_| anyhow::anyhow!("Flash publication lock poisoned"))?;
-        let state = self.inspect()?;
+        let _guard = self.lock_publication()?;
+        let state = self.inspect(true)?;
         self.downloader.check_cancelled()?;
         if state.missing.is_empty() {
             if !state.recorded || state.installing {
-                self.write_receipt(state.recorded)?;
+                self.write_receipt(&state)?;
             }
             return Ok(());
         }
@@ -626,6 +716,20 @@ mod tests {
                 assert_eq!(permissions.mode() & 0o111, 0o111);
                 fs::set_permissions(&program, fs::Permissions::from_mode(0o644))?;
                 assert!(f.ready().is_err());
+                #[cfg(target_os = "linux")]
+                {
+                    use std::ffi::CString;
+                    use std::os::unix::ffi::OsStrExt;
+                    // With no owner execute bit, a privileged caller can still have execute access.
+                    fs::set_permissions(&program, fs::Permissions::from_mode(0o411))?;
+                    let path = CString::new(program.as_os_str().as_bytes())?;
+                    // SAFETY: path is a live NUL-terminated string. Tests run without set-ID transitions.
+                    if unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0 {
+                        assert!(f.ready()?);
+                    } else {
+                        assert!(f.ready().is_err());
+                    }
+                }
                 fs::set_permissions(program, permissions)?;
             }
         }
@@ -650,6 +754,136 @@ mod tests {
         assert_eq!(restored, same_file::Handle::from_path(f.dir.join("flash-corpus.exe"))?);
         assert!(f.ready()?);
         assert_eq!(install_record::sha256_of(&f.archive)?, f.sha);
+        Ok(())
+    }
+
+    #[test]
+    fn readiness_and_adoption_ignore_an_earlier_cancellation_and_private_write_debris() -> Result<()> {
+        let f = Fixture::new(true)?;
+        f.publish()?;
+        f.d.cancel();
+        assert!(f.ready()?);
+        fs::remove_file(&f.record)?;
+        let orphan = f.record.with_extension("json.tmp");
+        fs::write(&orphan, b"interrupted or unrelated")?;
+        assert!(f.ready()?);
+        assert_eq!(install_record::matches(&f.record, f.asset.url, f.d.root()), Some(true));
+        fs::remove_file(f.dir.join("flash-corpus.exe"))?;
+        assert!(!f.ready()?);
+        assert!(f.publish().is_err());
+        f.d.cancel.store(false, Ordering::Relaxed);
+        f.publish()?;
+        assert!(f.ready()?);
+        assert_eq!(fs::read(orphan)?, b"interrupted or unrelated");
+        Ok(())
+    }
+
+    #[test]
+    fn publication_lock_excludes_independent_file_handles_until_drop() -> Result<()> {
+        let f = Fixture::new(true)?;
+        f.publish()?;
+        fs::remove_file(&f.record)?;
+        let flash = Flash::new(&f.d, f.download(), &f.pins())?;
+        let guard = flash.lock_publication()?;
+        let other = fs::File::options().read(true).write(true)
+            .open(f.d.runtime_root.join(".flash-tools.lock"))?;
+        let error = fs2::FileExt::try_lock_exclusive(&other).unwrap_err();
+        assert_eq!(error.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+        drop(guard);
+        fs2::FileExt::try_lock_exclusive(&other)?;
+        std::thread::scope(|scope| -> Result<()> {
+            let (start, started) = std::sync::mpsc::channel();
+            let (send, result) = std::sync::mpsc::channel();
+            let fixture = &f;
+            scope.spawn(move || {
+                start.send(()).unwrap();
+                send.send(fixture.ready()).unwrap();
+            });
+            started.recv()?;
+            let early = result.recv_timeout(std::time::Duration::from_millis(100));
+            let rollback = fs::rename(&f.dir, f.root.path().join("rolled-back"));
+            drop(other);
+            rollback?;
+            assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+            assert!(!result.recv()??);
+            Ok(())
+        })?;
+        assert!(!f.record.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_hotstep_keeps_portable_receipt_but_generation_links_are_rejected() -> Result<()> {
+        let f = Fixture::new(true)?;
+        let volume = tempfile::tempdir()?;
+        let target = model_storage::home_in(volume.path()).join("hotstep");
+        fs::create_dir_all(&target)?;
+        #[cfg(windows)]
+        junction::create(&target, &f.d.runtime_root)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &f.d.runtime_root)?;
+        f.publish()?;
+        let generation = target.join(f.asset.unzip_into.unwrap());
+        assert!(generation.join(f.asset.marker).is_file());
+        assert!(f.ready()?);
+        assert_eq!(install_record::matches(&f.record, f.asset.url, f.d.root()), Some(true));
+        fs::remove_file(generation.join("flash-corpus.exe"))?;
+        assert!(!f.ready()?);
+        f.publish()?;
+        let moved = target.join("other");
+        fs::rename(&generation, &moved)?;
+        #[cfg(windows)]
+        junction::create(&moved, &generation)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&moved, &generation)?;
+        assert!(f.ready().is_err());
+        assert!(f.publish().is_err());
+        assert_eq!(fs::read(moved.join("flash-corpus.exe"))?, b"flash-corpus.exe");
+        Ok(())
+    }
+
+    #[test]
+    fn signed_tar_sibling_aliases_are_published_as_independent_files() -> Result<()> {
+        let mut f = Fixture::new(false)?;
+        let encoder = flate2::write::GzEncoder::new(fs::File::create(&f.archive)?, flate2::Compression::fast());
+        let mut tar = tar::Builder::new(encoder);
+        let library = "libggml.so.1.0";
+        f.contents.clear();
+        for name in ["music-train", "flash-corpus", library] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(name.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, name.as_bytes())?;
+            let file = f.root.path().join(name);
+            fs::write(&file, name)?;
+            f.contents.push((name, install_record::sha256_of(&file)?));
+        }
+        for (alias, target) in [("libggml.so", "libggml.so.1"), ("libggml.so.1", library)] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_mode(0o777);
+            tar.append_link(&mut header, alias, target)?;
+            f.contents.push((alias, install_record::sha256_of(&f.root.path().join(library))?));
+        }
+        tar.into_inner()?.finish()?;
+        f.sha = install_record::sha256_of(&f.archive)?.leak();
+        f.asset.bytes = fs::metadata(&f.archive)?.len();
+        f.asset.unzip_into = Some(format!("flash-training-{}", &f.sha[..12]).leak());
+        f.dir = f.d.picked_into(&f.asset);
+        f.publish()?;
+        assert!(f.ready()?);
+        for alias in ["libggml.so", "libggml.so.1"] {
+            assert_eq!(fs::read(f.dir.join(alias))?, library.as_bytes());
+            assert!(!same_file::is_same_file(f.dir.join(library), f.dir.join(alias))?);
+        }
+        let stage = tempfile::tempdir_in(f.root.path())?;
+        let linked = stage.path().join(library);
+        fs::hard_link(f.root.path().join(library), &linked)?;
+        let flash = Flash::new(&f.d, f.download(), &f.pins())?;
+        assert!(flash.materialize_aliases(stage.path(), std::slice::from_ref(&linked)).is_err());
+        assert!(same_file::is_same_file(f.root.path().join(library), linked)?);
         Ok(())
     }
 
