@@ -1428,7 +1428,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [midiCover, setMidiCover] = useState<{ name: string; data: string } | null>(null);
   const [midiScore, setMidiScore] = useState<File | null>(null);
   const promptFile = useRef<HTMLInputElement | null>(null);
+  const styleFile = useRef<HTMLInputElement | null>(null);
+  const [styleFileInvalid, setStyleFileInvalid] = useState(false);
   const promptRead = useRef(0);
+  const pendingStyleRead = useRef<number | null>(null);
+  useLayoutEffect(() => () => {
+    pendingStyleRead.current = null;
+  }, [musicEngine, mode, coverSongId, coverFile, initialData?.timestamp, style]);
   const scoreFile = useRef<HTMLInputElement | null>(null);
   const midiScoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
@@ -1973,6 +1979,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     appliedReuse.current = initialData.timestamp;
     reuseTargets.current = new Set();
     promptRead.current += 1;
+    setStyleFileInvalid(false);
     cancelCoverRead();
     setFileProblem(null);
     const song = initialData.song;
@@ -2084,6 +2091,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (request.kind === 'score' && request.edit && editingScore) return;
     if (request.kind === 'lyrics' && lyricsProfilePending) return;
     appliedRequest.current = request.id;
+    if ('song' in request) pendingStyleRead.current = null;
     if (request.kind !== 'cross-model-cover') setCrossCover(null);
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
@@ -2126,6 +2134,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
       void runTranscription({ songId: song.id }, melodyOnly, song.title);
     } else if (request.kind === 'resing') {
+      setStyleFileInvalid(false);
       setSkipRecipeVocals(false);
       setInactiveScore(null);
       // the song again with other words: its score and seeds stay, its sung take goes, as the take would
@@ -2188,6 +2197,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     cancelCoverRead();
     composeRun.current?.abort();
     promptRead.current += 1;
+    setStyleFileInvalid(false);
     setFileProblem(null);
     setResingFrom(null);
     typeName('');
@@ -2251,6 +2261,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const loadExample = (id?: string) => {
+    pendingStyleRead.current = null;
+    setStyleFileInvalid(false);
     const example = (id && EXAMPLES.find(entry => entry.id === id)) || randomExample();
     applyRequest({ style: example.style, lyrics: example.lyrics, cot: example.cot, abc: example.abc }, example.title);
     setExamplesOpen(false);
@@ -2331,11 +2343,32 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (read !== promptRead.current) return;
       const parsed = parseRequestFile(file.name, text);
       applyRequest(parsed, requestFileTitle(file.name, parsed), undefined, 'file');
+      setStyleFileInvalid(false);
       setFileProblem(null);
       setError(null);
     } catch {
       if (read !== promptRead.current) return;
       setFileProblem({ field: 'prompt', text: t('promptFileInvalid') });
+    }
+  };
+
+  const openStyle = async (file: File) => {
+    const read = ++promptRead.current;
+    pendingStyleRead.current = read;
+    const current = () => read === promptRead.current && read === pendingStyleRead.current;
+    try {
+      const text = await file.text();
+      if (!current()) return;
+      const { style } = parseRequestFile(file.name, text);
+      const value = typeof style === 'string' && finishedStyle(style);
+      if (!value) {
+        setStyleFileInvalid(true);
+        return;
+      }
+      setStyle(value);
+      setStyleFileInvalid(false);
+    } catch {
+      if (current()) setStyleFileInvalid(true);
     }
   };
 
@@ -3501,7 +3534,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     request: seedProblem ? null : buildRequest(),
     ready: !seedProblem && !pair.blocked && (cloud ? Boolean(selectedMusicModel) : nativeEngine ? native.ready : ready),
     error: seedProblem ?? (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? pair.error ?? pair.status?.error,
-    file_problem: fileProblem?.text ?? null,
+    file_problem: fileProblem?.text ?? (yue && styleFileInvalid ? t('promptFileInvalid') : null),
     music_pair: pair.status,
     variations: { ready: canVary, presets: variationChoices.map(([name]) => name) },
     style_hints: styleHints,
@@ -4679,16 +4712,37 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   className="hidden"
                   onChange={event => { const file = event.target.files?.[0]; if (file) void openPrompt(file); event.target.value = ''; }}
                 />
+                {yue && <input
+                  ref={styleFile}
+                  type="file"
+                  accept={REQUEST_FILE_ACCEPT}
+                  aria-label={createLocale.styleFromFile}
+                  className="hidden"
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) void openStyle(file);
+                  }}
+                />}
               </>
             }
           >
-            {fileProblem?.field === 'prompt' && <FieldError>{fileProblem.text}</FieldError>}
+            {(fileProblem?.field === 'prompt' || (yue && styleFileInvalid)) && <FieldError>{t('promptFileInvalid')}</FieldError>}
             {examplesOpen && (
               <div className="mb-3 rounded-lg border border-zinc-200 bg-zinc-50 p-2 dark:border-white/10 dark:bg-black/25">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">{tt('officialExamples')} · {EXAMPLES.length}</span>
                   <button type="button" onClick={() => loadExample()} className="inline-flex items-center gap-1 text-[11px] font-semibold text-pink-600 hover:text-pink-500 dark:text-pink-300"><Dices size={12} />{tt('randomExample')}</button>
                 </div>
+                {yue && (
+                  <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[11px]">
+                    <button type="button" onClick={() => styleFile.current?.click()}
+                      className="text-left font-semibold text-pink-600 hover:underline dark:text-pink-300">
+                      {createLocale.styleFromFile}
+                    </button>
+                    <span className="text-zinc-500 dark:text-zinc-400">{createLocale.styleFromFileHint}</span>
+                  </div>
+                )}
                 <div className="grid max-h-52 grid-cols-2 gap-1 overflow-y-auto custom-scrollbar">
                   {EXAMPLES.map(example => (
                     <button
@@ -5252,6 +5306,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           keepLyricsByDefault
           onCancel={() => setMidiCover(null)}
           onOpen={imported => {
+            pendingStyleRead.current = null;
             setMidiCover(null);
             composeRun.current?.abort();
             setAbc(imported.abc.trimEnd());

@@ -115,7 +115,10 @@ vi.mock('./midi/MidiEditor', () => ({
 }));
 vi.mock('./MidiImportDialog', () => ({
   MidiImportDialog: ({ initial, initialFile, onOpen }: React.ComponentProps<typeof import('./MidiImportDialog')['MidiImportDialog']>) =>
-    <div role="dialog" aria-label="MIDI import">{initial?.name ?? initialFile?.name}
+    <div role="dialog" aria-label="MIDI import">{initialFile?.name}
+      {initial && <button onClick={() => onOpen({
+        abc: 'X:1\nK:D\nDEFG|', lyrics: null, summary: '', mode: 'full',
+      })}>{initial.name}</button>}
       {initialFile && <button onClick={() => onOpen({
         abc: 'X:1\nK:D\nDEFG|', lyrics: null, summary: '', mode: 'full',
         editorMidi: initialFile.name === 'precise.mid' ? smf(0xff, 0x51, 3, 7, 0xa1, 0xff) : undefined,
@@ -5356,6 +5359,134 @@ describe('Create file import problems', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   };
+
+  const styleLabel = 'Style only from file…';
+  const uploadStyle = async (name: string, contents: string | Promise<string>) => {
+    const input = host.querySelector<HTMLInputElement>(`input[type="file"][aria-label="${styleLabel}"]`)!;
+    const file = new File([], name);
+    Object.defineProperty(file, 'text', { value: async () => contents });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+
+  it.each(['json', 'yaml'])('imports only the %s style over a song with a score and singer', async extension => {
+    librarySongs = [{
+      id: 'clip-source', title: 'First take', audioUrl: '/test.wav', durationSeconds: 12,
+      ditModel: 'yue2-cpp', nativeReplayAvailable: true,
+    } as Song];
+    act(() => root.render(panel({})));
+    await flush();
+    const song = { title: 'My song', lyrics: 'My words', abc: 'X:1\nK:C\nCDEF|', style: 'folk', steps: 32, cot: 'full' };
+    await upload('prompt', JSON.stringify({ ...song, lm_seed: 17, seed: 42 }));
+    const section = [...host.querySelectorAll('details')].find(el => el.textContent?.includes('Continue a YuE2 excerpt'))!;
+    click(section.querySelector('summary')!);
+    type(section.querySelector('input[maxlength="100"]')!, 'Singer');
+    pickSong('YuE2 song with replay data', 'First take');
+    click([...section.querySelectorAll('button')].find(button => button.textContent === 'save')!);
+    const before = bridgeCommands.get('create_get')!({}) as { mode: string; fields: object; request: object };
+    expect(before.fields).toMatchObject({ ...song, steps: '32' });
+    expect(before.request).toMatchObject({ lm_seed: 17, seed: 42, artist_reference: { song_id: 'clip-source' } });
+    expect(buttonNamed(styleLabel)).toBeUndefined();
+    click(host.querySelector('button[title="examplePrompt"]')!);
+    const input = field(`input[aria-label="${styleLabel}"]`)!;
+    const opened = vi.fn();
+    input.addEventListener('click', opened);
+    click(buttonNamed(styleLabel)!);
+    expect(opened).toHaveBeenCalledOnce();
+    const preset = {
+      style: ' Country cover, ', lyrics: 'Other words', title: 'Other title', abc: 'X:1\nK:D\nD',
+      steps: 12, cot: 'off', lm_seed: 23, seed: 99, adapters: [{ id: 'other' }], artist_reference: { song_id: 'other' },
+    };
+    await uploadStyle(`preset.${extension}`, extension === 'json' ? JSON.stringify(preset)
+      : Object.entries(preset).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n'));
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+      mode: before.mode, fields: { ...before.fields, style: 'Country cover' },
+      request: { ...before.request, style: 'Country cover' }, file_problem: null,
+    });
+    await upload('prompt', JSON.stringify(preset));
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+      fields: { title: preset.title, lyrics: preset.lyrics, abc: preset.abc, steps: '12' },
+    });
+  });
+
+  it('rejects invalid styles and clears only its own file error on success', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    const style = field('textarea[aria-label="styleCardTitle"]')!;
+    type(style, 'folk');
+    for (const contents of ['{', '{}', '{"style":42}', '{"style":" , "}']) {
+      await uploadStyle('preset.json', contents);
+      expect(host.textContent).toContain('promptFileInvalid');
+      expect(style.value).toBe('folk');
+      await uploadStyle('preset.json', '{"style":"folk"}');
+      expect(host.textContent).not.toContain('promptFileInvalid');
+    }
+    await upload('score', 'not an ABC score');
+    await uploadStyle('preset.json', '{"style":"country"}');
+    expect(style.value).toBe('country');
+    expect(host.textContent).toContain('scoreFileInvalid');
+  });
+
+  it('discards a pending style when a local MIDI cover is confirmed in cover mode', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    click(buttonNamed('coverMode')!);
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
+    let finish!: (text: string) => void;
+    await uploadStyle('slow.yaml', new Promise<string>(resolve => { finish = resolve; }));
+    const input = host.querySelector<HTMLInputElement>('input[type="file"][accept$=",audio/midi,audio/x-midi"]')!;
+    const file = new File(['midi'], 'replacement.mid');
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(4) });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    click(buttonNamed(file.name)!);
+    await act(async () => { finish('style: late'); });
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+      mode: 'cover', fields: { abc: 'X:1\nK:D\nDEFG|', style: 'folk' },
+    });
+  });
+
+  it('clears an invalid style file warning when re-singing another song', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    await uploadStyle('broken.json', '{}');
+    expect(host.textContent).toContain('promptFileInvalid');
+    const song = { id: 'other', title: 'Another song', style: 'folk', lyrics: 'Other words', ditModel: 'yue2-cpp' } as Song;
+    act(() => root.render(panel({ request: { id: 1, kind: 'resing', song } })));
+    await flush();
+    expect(host.textContent).not.toContain('promptFileInvalid');
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { title: song.title }, file_problem: null });
+  });
+
+  it.each(['edit', 'prompt', 'engine', 'resing'])('ignores late style reads after a newer %s', async change => {
+    act(() => root.render(panel({})));
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
+    let finish!: (text: string) => void;
+    await uploadStyle('slow.yaml', new Promise<string>(resolve => { finish = resolve; }));
+    if (change === 'edit') type(field('textarea[aria-label="styleCardTitle"]')!, 'new');
+    if (change === 'prompt') await upload('prompt', '{"style":"new"}');
+    if (change === 'resing') {
+      const song = { id: 'other', title: 'Another song', style: 'folk', lyrics: 'Other words', ditModel: 'yue2-cpp' } as Song;
+      act(() => root.render(panel({ request: { id: 1, kind: 'resing', song } })));
+      await flush();
+      expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+        mode: 'studio', fields: { title: song.title, lyrics: song.lyrics, style: song.style },
+      });
+    }
+    if (change === 'engine') {
+      act(() => root.render(panel({ musicEngine: 'openrouter' })));
+      await flush();
+      expect(field(`input[aria-label="${styleLabel}"]`)).toBeNull();
+      act(() => root.render(panel({})));
+      await flush();
+    }
+    const style = field('textarea[aria-label="styleCardTitle"]')!;
+    const before = style.value;
+    await act(async () => { finish('style: late'); });
+    expect(style.value).toBe(before);
+  });
 
   it('unfolds the score card to show an invalid score', async () => {
     localStorage.setItem('studio.createFolded', JSON.stringify(['score']));
