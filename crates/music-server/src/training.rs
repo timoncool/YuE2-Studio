@@ -58,6 +58,8 @@ pub struct DatasetItem {
     /// What the listening model heard, kept until the style is written from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heard: Option<HeardNote>,
+    #[serde(default, skip_serializing_if = "FlashMeta::is_empty")]
+    pub flash_meta: FlashMeta,
 }
 
 /// Where a song's lyrics stand.
@@ -207,6 +209,8 @@ fn dataset_format() -> String {
     "music-dataset-v1".into()
 }
 
+mod album_meta;
+pub use album_meta::FlashMeta;
 mod recipe_schema;
 pub use recipe_schema::Recipe;
 
@@ -1799,6 +1803,7 @@ impl Training {
             lyrics_state: lyrics_state_of(lyrics, instrumental),
             style_state: style_state_of(style),
             heard: None,
+            flash_meta: FlashMeta::default(),
         });
         self.save_dataset(&dataset)?;
         Ok(dataset)
@@ -1832,6 +1837,7 @@ impl Training {
         if let Some(state) = patch.style_state {
             item.style_state = state;
         }
+        item.flash_meta.update(patch.flash_meta, patch.heard.as_ref().and_then(Option::as_ref))?;
         if let Some(heard) = patch.heard {
             item.heard = heard;
         }
@@ -1913,6 +1919,7 @@ impl Training {
             bail!("the dataset has no songs");
         }
         for item in &dataset.items {
+            item.flash_meta.validate()?;
             if !is_plain_wav_name(&item.file) {
                 bail!("{} is not a dataset audio file", item.file);
             }
@@ -2889,6 +2896,7 @@ fn refusal(code: &str) -> &'static str {
 /// What an edit of a dataset song may change.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ItemPatch {
+    pub flash_meta: Option<FlashMeta>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub lyrics_source: Option<String>,
@@ -4014,6 +4022,75 @@ mod tests {
             .collect();
         let expected = [("done", "done"), ("found", "wanted"), ("done", "wanted"), ("wanted", "wanted"), ("found", "heard")];
         assert_eq!(states, expected.map(|(lyrics, style)| (lyrics.to_string(), style.to_string())));
+    }
+    #[test]
+    fn flash_metadata_round_trips_without_changing_old_songs() {
+        let mut manifest = serde_json::json!({
+            "id": "album", "name": "Песни", "created_at": "",
+            "items": [{"id": "a", "title": "Зима", "file": "a.wav", "seconds": 32,
+                       "lyrics": "Снег\nидёт", "style": "рок"}]
+        });
+        settle_states(&mut manifest);
+        let mut album: super::Dataset = serde_json::from_value(manifest).unwrap();
+        let song = &mut album.items[0];
+        assert!(song.flash_meta.is_empty());
+        assert!(serde_json::to_value(&*song).unwrap().get("flash_meta").is_none());
+        let metadata = serde_json::json!({
+            "language": "ru", "bpm": 102, "keyscale": "D♭ / C♯", "timesignature": "4/4",
+            "abc": "X:1\r\nT:Зима\nK:C\nC2\tD2|\n"
+        });
+        let patch: super::ItemPatch = serde_json::from_value(serde_json::json!({
+            "flash_meta": metadata, "lyrics_state": "done", "style_state": "wanted",
+            "heard": {"genre":"", "caption":"", "bpm":80}
+        })).unwrap();
+        assert!(patch.lyrics_state.is_none() && patch.style_state.is_none() && patch.heard.is_none());
+        song.flash_meta.update(patch.flash_meta, None).unwrap();
+        let empty: super::ItemPatch = serde_json::from_str("{}").unwrap();
+        song.flash_meta.update(empty.flash_meta, None).unwrap();
+        let saved = serde_json::to_vec(&album).unwrap();
+        let restored: super::Dataset = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.format, "music-dataset-v1");
+        let song = &restored.items[0];
+        assert_eq!(song.lyrics, "Снег\nидёт");
+        assert_eq!(song.style, "рок");
+        assert_eq!(serde_json::to_value(&song.flash_meta).unwrap(), metadata);
+    }
+    #[test]
+    fn hearing_only_fills_an_unset_tempo_without_an_explicit_metadata_edit() {
+        let mut meta = super::FlashMeta::default();
+        let mut note = super::HeardNote { genre: String::new(), caption: String::new(), bpm: 0 };
+        meta.update(None, Some(&note)).unwrap();
+        assert_eq!(meta.bpm, None);
+        note.bpm = 110;
+        meta.update(None, Some(&note)).unwrap();
+        meta.update(None, None).unwrap();
+        assert_eq!(meta.bpm, Some(110));
+        let manual: super::ItemPatch = serde_json::from_str(r#"{"flash_meta":{"bpm":90,"language":"ru"}}"#).unwrap();
+        meta.update(manual.flash_meta, Some(&note)).unwrap();
+        note.bpm = 120;
+        meta.update(None, Some(&note)).unwrap();
+        assert_eq!(meta.bpm, Some(90));
+        assert_eq!(meta.language, "ru");
+        let clear: super::ItemPatch = serde_json::from_str(r#"{"flash_meta":{}}"#).unwrap();
+        meta.update(clear.flash_meta, Some(&note)).unwrap();
+        assert!(meta.is_empty());
+    }
+    #[test]
+    fn invalid_flash_metadata_cannot_replace_the_previous_annotation() {
+        use serde_json::json;
+        assert!(serde_json::from_value::<super::ItemPatch>(json!({"flash_meta":{"path":"song.abc"}})).is_err());
+        let original = super::FlashMeta { language: "ru".into(), ..Default::default() };
+        let mut meta = original.clone();
+        for invalid in [
+            json!({"bpm":0}), json!({"language":"рус"}), json!({"language":"a".repeat(17)}),
+            json!({"keyscale":"♭".repeat(14)}), json!({"timesignature":"4".repeat(13)}),
+            json!({"abc":"x".repeat(65537)}), json!({"abc":"a\u{0}b"}), json!({"keyscale":"C\n"}),
+            json!({"abc":"<|end"}), json!({"abc":"<abc>"}), json!({"abc":"</abc>"}),
+        ] {
+            let replacement = serde_json::from_value(invalid).unwrap();
+            assert!(meta.update(Some(replacement), None).is_err());
+            assert_eq!(meta, original);
+        }
     }
 
     #[test]

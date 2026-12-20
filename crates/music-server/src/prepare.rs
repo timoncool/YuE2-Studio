@@ -1634,6 +1634,7 @@ mod tests {
             lyrics_state: lyrics,
             style_state: style,
             heard: None,
+            flash_meta: Default::default(),
         }
     }
 
