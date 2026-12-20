@@ -505,6 +505,11 @@ pub(super) fn original_dataset(
         let path = audio.join(&item.file).canonicalize()
             .with_context(|| format!("Missing recording: {}", item.title))?;
         ensure!(path.starts_with(&audio), "Recording outside audio: {}", item.title);
+        ensure!(
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")),
+            "Recording must resolve to a WAV file: {}",
+            item.title
+        );
         let metadata = path.metadata()?;
         ensure!(
             metadata.is_file() && metadata.len() > 0,
@@ -1004,10 +1009,16 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn originals_reject_links_escaping_audio_or_dataset() {
+    fn originals_reject_links_to_non_wav_or_outside_audio_or_dataset() {
         use std::os::unix::fs::symlink;
         let (dir, mut dataset, settings) = recordings();
         let root = dir.path();
+        fs::write(root.join("audio/song.mp3"), b"song").unwrap();
+        symlink("song.mp3", root.join("audio/track.wav")).unwrap();
+        dataset.items[1].file = "track.wav".into();
+        let error = original_dataset(&dataset, root, &settings).unwrap_err();
+        assert!(error.to_string().contains("must resolve to a WAV file"), "{error:#}");
+
         fs::write(root.join("outside.wav"), b"outside").unwrap();
         symlink(root.join("outside.wav"), root.join("audio/link.wav")).unwrap();
         dataset.items[1].file = "link.wav".into();
