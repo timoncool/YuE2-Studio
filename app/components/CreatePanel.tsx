@@ -2886,39 +2886,59 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const timer = window.setInterval(() => setDescribeElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [describing]);
-  const descriptionRun = useRef<AbortController | null>(null);
+  const descriptionRun = useRef<{ controller: AbortController; deadline: number } | null>(null);
+  const cancelDescription = () => {
+    const run = descriptionRun.current;
+    if (!run) return;
+    descriptionRun.current = null;
+    window.clearTimeout(run.deadline);
+    run.controller.abort();
+  };
+  const stopWaiting = () => {
+    cancelDescription();
+    setDescribing(false);
+  };
   React.useLayoutEffect(() => {
     setDescribing(false);
-    return () => {
-      descriptionRun.current?.abort();
-      descriptionRun.current = null;
-    };
+    return cancelDescription;
   }, [coverSongId, coverFile, mode, lyrics, style, describeQuality]);
   const describeByEar = async () => {
     if (descriptionRun.current || (!coverSongId && !coverFile)) return;
-    const run = new AbortController();
-    descriptionRun.current = run;
+    const controller = new AbortController();
+    const minutes = describeQuality === 'fast' ? 5 : 8;
+    const deadline = window.setTimeout(() => {
+      if (descriptionRun.current?.controller !== controller) return;
+      stopWaiting();
+      setError(failText.describeTimeout.replace('{minutes}', String(minutes)));
+    }, minutes * 60_000);
+    descriptionRun.current = { controller, deadline };
     setDescribeElapsed(0);
     setDescribing(true);
     setError(null);
     try {
       let response: Response;
       if (coverSongId) {
-        response = await fetch(`/v1/library/songs/${encodeURIComponent(coverSongId)}/describe-style?quality=${describeQuality}`, { method: 'POST', signal: run.signal });
+        response = await fetch(`/v1/library/songs/${encodeURIComponent(coverSongId)}/describe-style?quality=${describeQuality}`, { method: 'POST', signal: controller.signal });
       } else {
         const form = new FormData();
         form.append('audio', coverFile!, coverFile!.name);
         form.append('lyrics', lyrics);
-        response = await fetch(`/v1/describe-style?quality=${describeQuality}`, { method: 'POST', body: form, signal: run.signal });
+        response = await fetch(`/v1/describe-style?quality=${describeQuality}`, { method: 'POST', body: form, signal: controller.signal });
       }
+      if (controller.signal.aborted) return;
       const body = await response.json().catch(() => null);
-      if (run.signal.aborted) return;
-      if (!response.ok || typeof body?.style !== 'string') throw new Error(body?.error || `HTTP ${response.status}`);
+      if (controller.signal.aborted) return;
+      if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+      if (typeof body?.style !== 'string' || !body.style.trim()) {
+        setError(failText.describeEmpty, body?.error);
+        return;
+      }
       setStyle(body.style);
     } catch (reason) {
-      if (!run.signal.aborted) setError(failText.describeByEar, reason);
+      if (!controller.signal.aborted) setError(failText.describeByEar, reason);
     } finally {
-      if (descriptionRun.current === run) {
+      if (descriptionRun.current?.controller === controller) {
+        window.clearTimeout(deadline);
         descriptionRun.current = null;
         setDescribing(false);
       }
@@ -4705,9 +4725,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   </div>
                 )}
                 {describing && (
-                  <p role="status" className="text-[11px] text-zinc-500">
-                    {tt('describeByEarWorking').replace('{seconds}', String(describeElapsed))}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                    <span role="status">{tt('describeByEarWorking').replace('{seconds}', String(describeElapsed))}</span>
+                    <button type="button" onClick={stopWaiting}
+                      className="rounded border border-zinc-500/30 px-2 py-1 font-medium hover:text-pink-500">
+                      {failText.describeStopWaiting}
+                    </button>
+                  </div>
                 )}
               </div>
             )}

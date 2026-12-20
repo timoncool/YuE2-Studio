@@ -3732,6 +3732,160 @@ describe('an instrumental (#217)', () => {
 });
 
 describe('selecting a second cover source', () => {
+  describe('waiting for a style description', () => {
+    const requests: {
+      signal: AbortSignal;
+      body: RequestInit['body'];
+      reply: (response: Response) => void;
+      fail: (reason: Error) => void;
+    }[] = [];
+    const describeButton = () => buttonNamed('describeByEar')!;
+    const style = () => field('textarea[aria-label="styleCardTitle"]')!;
+    const problem = () => host.querySelector('[role="alert"]');
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+    beforeEach(async () => {
+      const song = { id: 'cover', title: 'Cover', lyrics: '' } as Song;
+      act(() => root.render(panel({ request: { id: 1, kind: 'transcribe', song, melodyOnly: true } })));
+      await flush();
+      type(style(), 'my style');
+      requests.length = 0;
+      vi.mocked(fetch).mockImplementation(async (url, options) => {
+        if (!String(url).split('?')[0].endsWith('/describe-style')) return Response.json({});
+        return new Promise<Response>((reply, fail) => {
+          requests.push({ signal: options!.signal!, body: options!.body, reply, fail });
+        });
+      });
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('releases Fast after five minutes even if fetch ignores abort and answers during the retry', async () => {
+      click(describeButton());
+      advance(299_999);
+      expect(describeButton().disabled).toBe(true);
+      expect(requests[0].signal.aborted).toBe(false);
+      advance(1);
+      expect(requests[0].signal.aborted).toBe(true);
+      expect(describeButton().disabled).toBe(false);
+      expect(buttonNamed('Stop waiting')).toBeUndefined();
+      expect(problem()?.textContent).toContain('within 5 minutes');
+      expect(style().value).toBe('my style');
+
+      click(describeButton());
+      await act(async () => requests[0].reply(Response.json({ style: 'late' })));
+      expect(problem()).toBeNull();
+      expect(style().value).toBe('my style');
+      expect(describeButton().disabled).toBe(true);
+      await act(async () => requests[1].reply(Response.json({ style: 'heard style' })));
+      expect(style().value).toBe('heard style');
+      expect(describeButton().disabled).toBe(false);
+      advance(300_000);
+      expect(problem()).toBeNull();
+    });
+
+    it('shares the eight-minute Detailed deadline between uploading a recording and reading JSON', async () => {
+      vi.stubGlobal('URL', class extends URL {
+        static createObjectURL() { return 'blob:recording'; }
+        static revokeObjectURL() {}
+      });
+      const input = field('input[type="file"][accept*="audio/x-midi"]')!;
+      Object.defineProperty(input, 'files', { value: [new File(['RIFF'], 'track.wav', { type: 'audio/wav' })] });
+      await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { field('input[aria-label="describeByEarDetailed"]')!.click(); });
+      click(describeButton());
+      expect(requests[0].body).toBeInstanceOf(FormData);
+      advance(300_000);
+      let finish!: (body: unknown) => void;
+      const response = new Response();
+      vi.spyOn(response, 'json').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+      await act(async () => requests[0].reply(response));
+      expect(response.json).toHaveBeenCalledOnce();
+      advance(179_999);
+      expect(describeButton().disabled).toBe(true);
+      advance(1);
+      expect(requests[0].signal.aborted).toBe(true);
+      expect(problem()?.textContent).toContain('within 8 minutes');
+      expect(describeButton().disabled).toBe(false);
+      click(describeButton());
+      await act(async () => finish({ style: 'late JSON' }));
+      expect(style().value).toBe('my style');
+      expect(describeButton().disabled).toBe(true);
+      expect(problem()).toBeNull();
+      await act(async () => requests[1].reply(Response.json({ style: 'detailed' })));
+      expect(style().value).toBe('detailed');
+    });
+
+    it('stops waiting quietly, ignores a late failure and cancels the retry on unmount', async () => {
+      const timeouts = vi.spyOn(window, 'setTimeout');
+      const intervals = vi.spyOn(window, 'setInterval');
+      const clearTimeout = vi.spyOn(window, 'clearTimeout');
+      const clearInterval = vi.spyOn(window, 'clearInterval');
+      const start = () => {
+        timeouts.mockClear();
+        intervals.mockClear();
+        click(describeButton());
+        const deadline = timeouts.mock.calls.findIndex(([, delay]) => delay === 300_000);
+        const counter = intervals.mock.calls.findIndex(([, delay]) => delay === 1000);
+        expect(deadline).toBeGreaterThanOrEqual(0);
+        expect(counter).toBeGreaterThanOrEqual(0);
+        return { deadline: timeouts.mock.results[deadline].value, counter: intervals.mock.results[counter].value };
+      };
+      try {
+        expect(buttonNamed('Stop waiting')).toBeUndefined();
+        const first = start();
+        advance(60_000);
+        click(buttonNamed('Stop waiting')!);
+        expect(requests[0].signal.aborted).toBe(true);
+        expect(clearTimeout).toHaveBeenCalledWith(first.deadline);
+        expect(clearInterval).toHaveBeenCalledWith(first.counter);
+        expect(buttonNamed('Stop waiting')).toBeUndefined();
+        expect(describeButton().disabled).toBe(false);
+        expect(problem()).toBeNull();
+        const retry = start();
+        await act(async () => requests[0].fail(new Error('late failure')));
+        advance(240_000);
+        expect(requests[1].signal.aborted).toBe(false);
+        expect(describeButton().disabled).toBe(true);
+        expect(style().value).toBe('my style');
+        expect(problem()).toBeNull();
+        expect(clearTimeout).not.toHaveBeenCalledWith(retry.deadline);
+        expect(clearInterval).not.toHaveBeenCalledWith(retry.counter);
+        act(() => root.render(null));
+        expect(requests[1].signal.aborted).toBe(true);
+        expect(clearTimeout).toHaveBeenCalledWith(retry.deadline);
+        expect(clearInterval).toHaveBeenCalledWith(retry.counter);
+      } finally {
+        timeouts.mockRestore();
+        intervals.mockRestore();
+        clearTimeout.mockRestore();
+        clearInterval.mockRestore();
+      }
+    });
+
+    it('keeps the draft for empty or invalid results, preserves HTTP reasons and accepts a retry', async () => {
+      for (const response of [Response.json({ style: '' }), Response.json({ style: '  \n ' }),
+        Response.json({}), Response.json({ style: 42 }), new Response('not JSON')]) {
+        click(describeButton());
+        await act(async () => requests.at(-1)!.reply(response));
+        expect(problem()?.textContent).toContain('no usable style description');
+        expect(style().value).toBe('my style');
+        expect(describeButton().disabled).toBe(false);
+      }
+      click(describeButton());
+      await act(async () => requests.at(-1)!.reply(Response.json({ error: 'decoder failed' }, { status: 500 })));
+      expect(problem()?.textContent).toContain('Could not describe the style by ear');
+      click(buttonNamed('Details')!);
+      expect(problem()?.textContent).toContain('decoder failed');
+      expect(style().value).toBe('my style');
+      click(describeButton());
+      await act(async () => requests.at(-1)!.reply(Response.json({ style: 'folk' })));
+      expect(problem()).toBeNull();
+      expect(style().value).toBe('folk');
+      expect(buttonNamed('Stop waiting')).toBeUndefined();
+    });
+  });
+
   it('keeps the edited style while a newer description is pending', async () => {
     const song = { id: 'cover', title: 'Cover', lyrics: '' } as Song;
     act(() => root.render(panel({ request: { id: 1, kind: 'transcribe', song, melodyOnly: true } })));
