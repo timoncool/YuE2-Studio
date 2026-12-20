@@ -45,6 +45,63 @@ class BuildCatalogueTest(unittest.TestCase):
         self.assertTrue(generated["engines"])
         self.assertEqual(generated["adapter_catalog"], json.loads((build_catalogue.ROOT / "config" / "adapter-catalog.json").read_bytes()))
 
+        files = generated["files"]
+        mert_hash = "aaea8c9fb75bf83baf3b99bac27a0eba61029e747df703a11e91a53309695687"
+        self.assertEqual([key for key, entry in files.items() if entry["sha256"] == mert_hash],
+                         ["yue2-semantic-tokenizer"])
+        self.assertEqual(files["yue2-semantic-tokenizer"]["bytes"], 1211632224)
+
+        base_url = ("https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/"
+                    "8a6eb3204b38ac4929d7508afd66509e77cbbcf0/")
+        expected = {
+            "flash-token-head-f16": (
+                "flash-token-head-f16.gguf", 86339776,
+                "653503c5989602c916bb8ccff3a8826e685366b2bb35d4e0ade1836b1d49892e",
+            ),
+            "flash-latent-encoder-ms2-f16": (
+                "flash-latent-encoder-ms2-f16.gguf", 81960352,
+                "1c5679aa031211eac451891e30ea0c722cd26b6ca081530556d7eac58faddba5",
+            ),
+            "flash-training-license": (
+                "LICENSE", 14145,
+                "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16",
+            ),
+            "flash-training-notice": (
+                "NOTICE", 145,
+                "5a3168bd6b1ed1c87aba00582de8de44fecbbd36c5964f89534686b575c50809",
+            ),
+            "flash-ms2-encoder-notice": (
+                "flash-ms2-encoder-NOTICE", 796,
+                "70386b9b96b7c287e1e78dfc8b4da50478f5cd331887fd0d97fefc5831ff04e3",
+            ),
+        }
+        for file_id, (filename, size, digest) in expected.items():
+            with self.subTest(file_id=file_id):
+                entry = files[file_id]
+                self.assertEqual(entry["kind"], "model")
+                self.assertEqual(entry["path"], "models/flash-training/" + filename)
+                self.assertEqual(entry["url"], base_url + filename)
+                self.assertEqual(entry["bytes"], size)
+                self.assertEqual(entry["sha256"], digest)
+                self.assertIn("ACE Music v1 Flash Community License Agreement", entry["note"])
+                self.assertIn("TimeDomain", entry["note"])
+                if "ms2" in file_id:
+                    self.assertIn("mcnameface", entry["note"])
+
+        for engine_sets in generated["sets"].values():
+            for model_set in engine_sets:
+                self.assertFalse(expected.keys() & model_set["roles"].values(), model_set["id"])
+
+        lm_ids = {"yue2-semantic-tokenizer", "flash-token-head-f16",
+                  "flash-training-license", "flash-training-notice"}
+        dit_ids = lm_ids | {"flash-latent-encoder-ms2-f16", "flash-ms2-encoder-notice"}
+        for profile, ids in (("LM", lm_ids), ("DiT", dit_ids)):
+            with self.subTest(profile=profile):
+                names = {Path(files[key]["path"]).name for key in ids}
+                self.assertIn("LICENSE", names)
+                self.assertIn("NOTICE", names)
+                self.assertEqual("flash-ms2-encoder-NOTICE" in names, profile == "DiT")
+
     def assemble(self, engines):
         (self.sources / "engines.json").write_text(json.dumps({"engines": engines}), encoding="utf-8")
         with (

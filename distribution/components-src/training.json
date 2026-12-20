@@ -24,6 +24,51 @@
       "sha256": "aaea8c9fb75bf83baf3b99bac27a0eba61029e747df703a11e91a53309695687",
       "path": "models/yue2-tok-f16.gguf"
     },
+    "flash-token-head-f16": {
+      "label": "ACE Music v1 Flash token head (F16)",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-token-head-f16.gguf",
+      "bytes": 86339776,
+      "sha256": "653503c5989602c916bb8ccff3a8826e685366b2bb35d4e0ade1836b1d49892e",
+      "path": "models/flash-training/flash-token-head-f16.gguf",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement."
+    },
+    "flash-latent-encoder-ms2-f16": {
+      "label": "ACE Music v1 Flash MS2 latent encoder (F16)",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-latent-encoder-ms2-f16.gguf",
+      "bytes": 81960352,
+      "sha256": "1c5679aa031211eac451891e30ea0c722cd26b6ca081530556d7eac58faddba5",
+      "path": "models/flash-training/flash-latent-encoder-ms2-f16.gguf",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. MS2 encoder credit: mcnameface."
+    },
+    "flash-training-license": {
+      "label": "ACE Music v1 Flash training license",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE",
+      "bytes": 14145,
+      "sha256": "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16",
+      "path": "models/flash-training/LICENSE",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement."
+    },
+    "flash-training-notice": {
+      "label": "ACE Music v1 Flash attribution notice",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/NOTICE",
+      "bytes": 145,
+      "sha256": "5a3168bd6b1ed1c87aba00582de8de44fecbbd36c5964f89534686b575c50809",
+      "path": "models/flash-training/NOTICE",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement."
+    },
+    "flash-ms2-encoder-notice": {
+      "label": "ACE Music v1 Flash MS2 encoder attribution notice",
+      "kind": "model",
+      "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/8a6eb3204b38ac4929d7508afd66509e77cbbcf0/flash-ms2-encoder-NOTICE",
+      "bytes": 796,
+      "sha256": "70386b9b96b7c287e1e78dfc8b4da50478f5cd331887fd0d97fefc5831ff04e3",
+      "path": "models/flash-training/flash-ms2-encoder-NOTICE",
+      "note": "ACE Music v1 Flash by TimeDomain. ACE Music v1 Flash Community License Agreement. MS2 encoder credit: mcnameface."
+    },
     "yue2-sheetsage": {
       "label": "SheetSage2 score transcriber",
       "kind": "model",
