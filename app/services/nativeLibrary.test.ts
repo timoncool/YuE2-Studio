@@ -84,6 +84,37 @@ it('recovers a catalogue song duration without copying replay-only fields', () =
   expect(song.generationParams).toEqual({ recipe: { title: 'Orchid' }, duration_seconds: 147 });
 });
 
+describe.each(['acemusic-cpp', 'hotstep', 'audio.cpp'])('%s Flash plan duration', engine_id => {
+  const recipe = { family: 'ace_music', fields: [
+    { key: 'duration_mode', type: 'select', options: ['target', 'limit'] },
+    { key: 'auto_duration', type: 'boolean' },
+  ] };
+  const record = { ...nativeSong, engine_id, metadata: { duration_seconds: 97 },
+    replay_request: { duration_seconds: 115, music_tokens: 'not reusable' } };
+
+  describe.each([{ duration_mode: 'target' }, { duration_mode: 'limit' }, { auto_duration: true }])(
+    'with parameters %j', parameters => {
+      it.each([{}, { duration_seconds: 0 }, { duration_seconds: 'invalid' },
+        { duration_seconds: 180 }, { duration_seconds: 97 }])('preserves the original timing %j', timing => {
+        const settings = Object.freeze({ recipe, parameters, ...timing });
+        const song = mapNativeLibrarySong({ ...record, generation_settings: settings });
+        expect(song.generationParams).toEqual(settings);
+        expect(song).toMatchObject({ durationSeconds: 97, duration: '1:37' });
+        expect(mapNativeLibrarySong({ ...record, generation_settings: settings, replay_request: null })
+          .generationParams).toEqual(settings);
+      });
+    });
+
+  it.each([{ fields: [] }, { fields: [null, { key: 'duration_mode', type: 'text' }] }, { fields: 'invalid' }])(
+    'keeps replay then recording precedence without declared controls (%j)', ({ fields }) => {
+      const settings = { recipe: { ...recipe, fields }, parameters: { duration_mode: 'target', auto_duration: true } };
+      const legacy = { ...record, generation_settings: settings };
+      expect(mapNativeLibrarySong(legacy).generationParams).toEqual({ ...settings, duration_seconds: 115 });
+      expect(mapNativeLibrarySong({ ...legacy, replay_request: null }).generationParams)
+        .toEqual({ ...settings, duration_seconds: 97 });
+    });
+});
+
 describe('song reactions in the library cache', () => {
   const library = { queryKey: ['library', 'songs'], exact: true };
   const emptyReaction = { liked: false, liked_at: null, rating: null, revision: 'unlike' };

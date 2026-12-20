@@ -121,6 +121,17 @@ export function cloudMusicModelName(song: Song): string | undefined {
 function savedParameters(song: NativeLibrarySong) {
   const settings = song.generation_settings ?? undefined;
   if (!settings?.recipe && !['yue2-cpp', 'acestep-cpp', 'audio.cpp', 'hotstep', 'acemusic-cpp', 'recipe-v1'].includes(song.engine_id)) return settings;
+  const recipe = settings?.recipe as import('./musicRecipes').MusicRecipe | undefined;
+  if (recipe?.family === 'ace_music' && Array.isArray(recipe.fields)
+      && ['acemusic-cpp', 'hotstep', 'audio.cpp'].includes(song.engine_id)) {
+    const parameters = settings?.parameters as import('./musicRecipes').RecipeParameters | undefined;
+    const mode = parameters?.duration_mode;
+    // Neither replay timing nor the recording can reconstruct the original plan.
+    if ((mode === 'target' || mode === 'limit')
+        && recipe.fields.some(field => field?.key === 'duration_mode' && field.type === 'select')) return settings;
+    if (parameters?.auto_duration === true
+        && recipe.fields.some(field => field?.key === 'auto_duration' && field.type === 'boolean')) return settings;
+  }
   const replay = song.replay_request as Record<string, unknown> | undefined;
   const resolved: Record<string, unknown> = {};
   if (savedSongDuration(settings) === undefined) {
