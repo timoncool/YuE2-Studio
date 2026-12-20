@@ -5365,6 +5365,62 @@ it('refuses an inexact seed before changing the MCP form or drawing a replacemen
   expect(sent.at(-1)).toMatchObject({ seed: 0, lm_seed: Number.MAX_SAFE_INTEGER });
 });
 
+it('sends the YuE2 lyric timing choice before the first score and keeps it while scoring is off', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const set = (fields: Record<string, unknown>) => act(() => { bridgeCommands.get('create_set')!({ fields }); });
+  set({ style: 'folk', lyrics: 'First words', cot: 'full' });
+  click(buttonNamed('advanced')!);
+  const timing = () => host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Words follow the score"]')!;
+  expect(timing().disabled).toBe(false);
+  expect(timing().getAttribute('aria-checked')).toBe('true');
+  click(timing());
+  expect(bridgeCommands.get('create_get')!({})).toMatchObject({
+    fields: { lyric_timing: false }, request: { lyric_timing: false },
+  });
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ lyric_timing: false });
+  expect(sent.at(-1)).not.toHaveProperty('abc');
+  set({ cot: 'off' });
+  expect(timing().disabled).toBe(true);
+  expect(timing().getAttribute('aria-checked')).toBe('false');
+  set({ cot: 'full' });
+  expect(timing().disabled).toBe(false);
+  expect(timing().getAttribute('aria-checked')).toBe('false');
+  click(buttonNamed('resetToDefaults')!);
+  expect(timing().getAttribute('aria-checked')).toBe('true');
+});
+
+it('keeps lyric timing across new prompts, remounts and legacy songs until explicitly changed or reset', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const read = () => bridgeCommands.get('create_get')!({}) as { request: YueRequest };
+  act(() => { bridgeCommands.get('create_set')!({ fields: { lyric_timing: false } }); });
+  click(host.querySelector('button[title="resetPrompt"]')!);
+  expect(read().request.lyric_timing).toBe(false);
+  act(() => root.render(null));
+  act(() => root.render(panel({})));
+  await flush();
+  expect(read().request.lyric_timing).toBe(false);
+
+  const reuse = async (timestamp: number, generationParams: Record<string, unknown>) => {
+    const song = { id: 'timing', title: 'Timing', ditModel: 'yue2-cpp', style: 'folk', lyrics: 'Words', generationParams } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp } })));
+    await flush();
+  };
+  await reuse(1, {});
+  expect(read().request.lyric_timing).toBe(false);
+  await reuse(2, { lyric_timing: 'true' });
+  expect(read().request.lyric_timing).toBe(false);
+  await reuse(3, { lyric_timing: true });
+  expect(read().request).not.toHaveProperty('lyric_timing');
+  await reuse(4, { lyric_timing: false });
+  expect(read().request.lyric_timing).toBe(false);
+  click(host.querySelector('button[aria-label="resetCreateForm"]')!);
+  expect(bridgeCommands.get('create_get')!({})).toMatchObject({ fields: { lyric_timing: true } });
+  expect(read().request).not.toHaveProperty('lyric_timing');
+});
+
 it('keeps saved duration and current library text when reusing a YuE2 song', async () => {
   const song = { id: 'old', title: 'Old', ditModel: 'yue2-cpp', style: 'folk', lyrics: 'New words',
     generationParams: { seed: 42, duration_seconds: 147, style: 'old style', lyrics: 'Old words' } } as Song;

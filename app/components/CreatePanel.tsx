@@ -1926,7 +1926,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setBackingSongId(typeof request.backing_song_id === 'string' ? request.backing_song_id : '');
     setFadeIn(request.fade_in ? asText(request.fade_in) : '');
     setFadeOut(request.fade_out ? asText(request.fade_out) : '');
-    setLyricTiming(request.lyric_timing !== false);
+    if (typeof request.lyric_timing === 'boolean') setLyricTiming(request.lyric_timing);
     setRealaudio(request.companion_scale === undefined ? 'auto' : request.companion_scale === 0 ? 'off' : 'on');
     if (request.mp3_bitrate !== undefined) setMp3Bitrate(asText(request.mp3_bitrate));
     if (request.output_format === 'mp3' || request.output_format === 'flac' || request.output_format === 'wav32') setFormat(request.output_format);
@@ -2202,15 +2202,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     resetParameters();
   };
 
-  /** The settings back to their defaults; `keepChoices` (a new prompt) leaves the length and the file format the
-   *  user keeps for every song. */
+  /** A new prompt keeps the user's length, file format and lyric timing. */
   const resetParameters = (keepChoices = false) => {
-    if (!keepChoices) { chooseDuration(String(DEFAULT_DURATION_SECONDS)); chooseFormat('flac'); }
+    if (!keepChoices) {
+      chooseDuration(String(DEFAULT_DURATION_SECONDS));
+      chooseFormat('flac');
+      setLyricTiming(true);
+    }
     setLmBatch(''); setSynthBatch(''); setSteps(''); setSolver(''); setCfgScale('');
     setRandomizeSeed(true); setLmSeed(''); setSeed(''); setSemanticTokens('');
     setAbcSampling(emptySampling()); setSemanticSampling(emptySampling()); setHarmony(emptyHarmony());
     setMp3Bitrate('320');
-    setTranspose('0'); setVocalsOnly(false); setLyricTiming(true); setRealaudio('auto');
+    setTranspose('0'); setVocalsOnly(false); setRealaudio('auto');
     setBackingSongId('');
   };
 
@@ -2233,7 +2236,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (!forFile && yue && artistReference) request.artist_reference = artistReference;
     if (abc.trim() && effectiveCot !== 'off') request.abc = abc.trim();
     if (abc.trim() && effectiveCot !== 'off' && !semanticTokens.trim() && Number(transpose) !== 0) request.transpose = Number(transpose);
-    if (abc.trim() && effectiveCot !== 'off' && !lyricTiming) request.lyric_timing = false;
+    if (yue && !lyricTiming) request.lyric_timing = false;
     if (companionSupported && realaudio !== 'auto') request.companion_scale = realaudio === 'on' ? 1 : 0;
     if (vocalsOnly) request.vocals_only = true;
     const fadeInValue = numberOrUndefined(fadeIn);
@@ -4893,7 +4896,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       disabled={!abc.trim() || effectiveCot === 'off' || Boolean(semanticTokens.trim())} onChange={setTranspose} />
                     <p className="mt-1 text-[11px] leading-4 text-zinc-500">{engineParityLabels[language].transposeHint}</p>
                   </div>
-                  <div className="mb-3"><Switch checked={lyricTiming} disabled={!abc.trim() || effectiveCot === 'off' || Boolean(semanticTokens.trim()) || Number(cfgScale.trim() || presetDefaults?.cfg_scale || 1) !== 1} onChange={setLyricTiming} label={engineParityLabels[language].lyricTiming} hint={engineParityLabels[language].lyricTimingHint} /></div>
+                  <div className="mb-3"><Switch checked={lyricTiming} disabled={effectiveCot === 'off' || Boolean(semanticTokens.trim()) || Number(cfgScale.trim() || presetDefaults?.cfg_scale || 1) !== 1} onChange={setLyricTiming} label={engineParityLabels[language].lyricTiming} hint={engineParityLabels[language].lyricTimingHint} /></div>
                   <SamplingGrid value={abcSampling} defaults={defaults.abc_sampling} onChange={setAbcSampling} t={t as never} language={language} />
                   <div className={`mt-4 space-y-3 border-t border-zinc-100 pt-3 dark:border-white/5 ${effectiveCot === 'off' ? 'opacity-50' : ''}`}>
                     <div>
