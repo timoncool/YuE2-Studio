@@ -252,21 +252,32 @@ pub struct RunSource {
     pub stems: Vec<(String, PathBuf)>,
 }
 
+impl RunSource {
+    pub(super) fn validate_remix_stems(&self) -> Result<&str> {
+        let stem = self.stem.as_deref()
+            .context("the stages must run on one stem: a remix of a whole mix would double it")?;
+        ensure!(!self.stems.is_empty(), "this track has no stems to put back together; separate it first");
+        let mut names = std::collections::HashSet::new();
+        for (name, _) in &self.stems {
+            ensure!(crate::separation::known_stems().contains(&name.as_str()), "unknown stem {name}");
+            ensure!(names.insert(name.as_str()), "duplicate stem {name}");
+        }
+        ensure!(names.contains(stem), "The source stem is missing.");
+        ensure!(
+            crate::separation::STEM_FAMILIES.iter().any(|family| names.iter().all(|name| family.contains(name))),
+            "Cannot remix stems from different separators."
+        );
+        Ok(stem)
+    }
+}
+
 /// Sums the stems back together: the processed audio in place of the stem it
 /// came from, the rest at their own levels, and the whole under the peak.
 ///
 /// An untouched remix is the mix the stems were separated from, which is what
 /// makes the levels worth trusting: a stem turned down is heard as turned down.
 pub fn remix(source: &RunSource, processed: &Stereo, settings: &RemixSettings) -> Result<Stereo> {
-    let stem = source
-        .stem
-        .as_deref()
-        .context("the stages must run on one stem: a remix of a whole mix would double it")?;
-    if source.stems.is_empty() {
-        bail!("this track has no stems to put back together; separate it first");
-    }
-
-    ensure!(source.stems.iter().any(|(name,_)|name==stem), "The source stem is missing.");
+    let stem = source.validate_remix_stems()?;
     ensure!(settings.levels.values().all(|level| (0.0..=2.0).contains(level)), "Stem levels must be between zero and two.");
     let mut parts: Vec<(Stereo, f32)> = Vec::with_capacity(source.stems.len());
     for (name, path) in &source.stems {
@@ -311,6 +322,9 @@ pub fn render_preview(
     on_stage: impl Fn(&'static str),
 ) -> Result<()> {
     request.validate_mix_scope()?;
+    if request.remix.is_some() {
+        source.validate_remix_stems()?;
+    }
     if let Some(region) = request.region {
         let (mut planes, rate) = crate::audio_pcm::decode_channels(&source.path)?;
         ensure!((1..=2).contains(&planes.len()), "Range processing requires a mono or stereo recording.");
@@ -428,6 +442,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stem_remix_accepts_each_family_and_shared_subsets() {
+        for names in crate::separation::STEM_FAMILIES.into_iter().chain([&["vocals"][..], &["bass", "piano"]]) {
+            let source = RunSource {
+                path: PathBuf::from("source.wav"),
+                stem: Some(names[0].into()),
+                stems: names.iter().map(|name| (name.to_string(), PathBuf::from(format!("{name}.wav")))).collect(),
+            };
+            assert_eq!(source.validate_remix_stems().unwrap(), names[0]);
+        }
+    }
+
+    #[test]
+    fn stem_remix_rejects_incompatible_duplicate_and_unknown_parts_before_reading() {
+        let root = tempfile::tempdir().unwrap();
+        let preview = root.path().join("preview.wav");
+        let processed = Stereo::new(vec![0.1], vec![0.1], 44_100);
+        for (first, second, problem) in [
+            ("instrumental", "drums", "different separators"),
+            ("other", "ac_guitar", "different separators"),
+            ("vocals", "vocals", "duplicate stem"),
+            ("vocals", "unknown", "unknown stem"),
+        ] {
+            let source = RunSource {
+                path: root.path().join("missing.wav"),
+                stem: Some(first.into()),
+                stems: vec![(first.into(), root.path().join("missing.wav")), (second.into(), root.path().join("rest.wav"))],
+            };
+            let request = ProcessRequest {
+                source: Source::Stem(first.into()), remix: Some(Default::default()), ..Default::default()
+            };
+            let error = remix(&source, &processed, &RemixSettings::default()).unwrap_err();
+            assert!(error.to_string().contains(problem), "{error}");
+            let error = render_preview(&source, &preview, None, &request, None, |_| panic!()).unwrap_err();
+            assert!(error.to_string().contains(problem), "{error}");
+            assert!(!preview.exists());
+        }
+    }
+
+    #[test]
+    fn stem_processing_without_remix_leaves_unrelated_parts_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ac_guitar.wav");
+        crate::separation::write_wav_stereo(&path, &[0.25; 2048]).unwrap();
+        let other = root.path().join("other.wav");
+        std::fs::write(&other, b"untouched").unwrap();
+        let source = RunSource {
+            path: path.clone(),
+            stem: Some("ac_guitar".into()),
+            stems: vec![("ac_guitar".into(), path), ("other".into(), other.clone())],
+        };
+        let request = ProcessRequest {
+            source: Source::Stem("ac_guitar".into()),
+            normalize: Some(NormalizeSettings { peak_clip: 0 }),
+            ..Default::default()
+        };
+        render_preview(&source, &root.path().join("preview.flac"), None, &request, None, |_| {}).unwrap();
+        assert_eq!(std::fs::read(other).unwrap(), b"untouched");
+    }
+
+    #[test]
     fn region_and_remix_are_refused_before_the_source_is_read_or_a_preview_is_written() {
         let root = tempfile::tempdir().unwrap();
         let preview = root.path().join("preview.wav");
@@ -528,7 +602,7 @@ mod tests {
 /// has to come back as the mix the stems were separated from, and a level set
 /// has to be heard as that level.
 #[test]
-    fn an_untouched_remix_gives_the_mix_back_and_levels_are_heard() {
+    fn an_untouched_stem_remix_gives_the_mix_back_and_levels_are_heard() {
         let dir = std::env::temp_dir().join(format!("remix-{}", uuid::Uuid::now_v7().simple()));
         std::fs::create_dir_all(&dir).expect("temp folder");
         let tone = |hz: f32, frames: usize| {

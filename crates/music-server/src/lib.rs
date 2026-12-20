@@ -3156,9 +3156,8 @@ fn roformer_set(gpu: bool) -> Vec<&'static downloads::Asset> {
 }
 
 fn stems_on_disk(state: &AppState, song_id: &str) -> Vec<String> {
-    separation::STEMS
+    separation::known_stems()
         .iter()
-        .chain(separation::ROFORMER_STEMS.iter().filter(|stem| !separation::STEMS.contains(stem)))
         .filter(|stem| stem_path(state, song_id, stem).is_file())
         .map(|stem| (*stem).to_string())
         .collect()
@@ -4278,7 +4277,7 @@ async fn start_processing(
                 .media_path_for_song(&song)
                 .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no stored audio".into()))?,
             processing::Source::Stem(name) => {
-                if !crate::separation::STEMS.contains(&name.as_str()) {
+                if !separation::known_stems().contains(&name.as_str()) {
                     return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {name}")));
                 }
                 let path = stem_path(&state, &id, name);
@@ -4309,6 +4308,7 @@ async fn start_processing(
         if source.stems.is_empty() {
             return Err(api_error(StatusCode::BAD_REQUEST, "this track has no stems to put back together".into()));
         }
+        source.validate_remix_stems().map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     }
     if let Some(region) = request.region {
         if request.remix.is_some() {
@@ -5741,7 +5741,7 @@ async fn read_stem_audio(
     Path((id, stem)): Path<(String, String)>,
     request: Request,
 ) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
-    if !separation::STEMS.contains(&stem.as_str()) && !separation::ROFORMER_STEMS.contains(&stem.as_str()) {
+    if !separation::known_stems().contains(&stem.as_str()) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {stem}")));
     }
     let read_error = |error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read stem audio: {error}"));
@@ -7713,8 +7713,8 @@ fn unshared_song_files(
 fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> {
     let media = library.media_dir();
     let id = &song.id;
-    let mut files: Vec<PathBuf> = separation::STEMS.iter().chain(["instrumental"].iter())
-        .map(|stem| media.join(format!("{id}-{stem}.wav"))).collect();
+    let mut files: Vec<PathBuf> = separation::known_stems().iter()
+        .map(|stem| library_stem_path(library, id, stem)).collect();
     if let Some(audio) = library.media_path_for_song(song) {
         files.push(audio);
     }
@@ -19703,6 +19703,55 @@ mod tests {
             .route("/v1/library/songs/{id}/stems/{stem}", get(read_stem_audio))
             .with_state((library, revisions.clone()));
         (directory, path, revisions, app)
+    }
+
+    #[tokio::test]
+    async fn stem_media_serves_all_known_stems_and_refuses_unknown_files() {
+        let (_directory, path, _, app) = stem_media_fixture();
+        let bytes = fs::read(&path).unwrap();
+        let request = |name: &str, range: bool| {
+            let mut builder = axum::http::Request::builder().uri(format!("/v1/library/songs/fixture/stems/{name}"));
+            if range {
+                builder = builder.header(header::RANGE, "bytes=0-3");
+            }
+            app.clone().oneshot(builder.body(Body::empty()).unwrap())
+        };
+        for name in separation::known_stems() {
+            fs::write(path.with_file_name(format!("fixture-{name}.wav")), &bytes).unwrap();
+            let full = request(name, false).await.unwrap();
+            assert_eq!(full.status(), StatusCode::OK, "{name}");
+            assert_eq!(axum::body::to_bytes(full.into_body(), 512).await.unwrap().as_ref(), bytes);
+            let part = request(name, true).await.unwrap();
+            assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT, "{name}");
+            assert_eq!(axum::body::to_bytes(part.into_body(), 512).await.unwrap().as_ref(), &bytes[..4]);
+        }
+        let unknown = path.with_file_name("fixture-unknown.wav");
+        fs::write(&unknown, &bytes).unwrap();
+        assert_eq!(request("unknown", false).await.unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(fs::read(unknown).unwrap(), bytes);
+    }
+
+    #[test]
+    fn stem_cleanup_only_selects_known_unshared_song_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media).unwrap();
+        let song = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Source", "engine_id": "test",
+        })).unwrap()).unwrap();
+        let mut survivor = song.clone();
+        survivor.id = "survivor".into();
+        survivor.metadata = serde_json::json!({"audio_versions": [{"file": format!("{}-strings.wav", song.id)}]});
+        let owned = library_stem_path(&library, &song.id, "ac_guitar");
+        let shared = library_stem_path(&library, &song.id, "strings");
+        let foreign = library.media_dir().join(format!("{}-unknown.wav", song.id));
+        for path in [&owned, &shared, &foreign] {
+            fs::write(path, b"fixture").unwrap();
+        }
+        let selected = unshared_song_files(&[song], &[survivor], |song| song_files(&library, song)).unwrap();
+        assert_eq!(selected, vec![owned]);
+        assert!(shared.is_file() && foreign.is_file());
     }
 
     #[tokio::test]

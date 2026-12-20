@@ -319,6 +319,21 @@ pub const DEFORMER_STEMS: [&str; 12] = [
     "wind", "pitched_perc", "keys", "sitar", "sfx", "strings",
 ];
 
+pub(super) const STEM_FAMILIES: [&[&str]; 3] = [&STEMS, &ROFORMER_STEMS, &DEFORMER_STEMS];
+
+pub(super) fn known_stems() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names = Vec::new();
+        for &name in STEM_FAMILIES.into_iter().flatten() {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    })
+}
+
 fn deformer_task(
     model: &Path, variant: &str, mix: &Path, overlap_seconds: f32,
 ) -> Result<(acpp_server::ModelEntry, serde_json::Value)> {
@@ -438,6 +453,14 @@ pub fn write_wav_stereo(path: &Path, samples: &[f32]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stem_inventory_preserves_first_occurrence_across_families() {
+        assert_eq!(known_stems(), &[
+            "drums", "bass", "other", "vocals", "guitar", "piano", "instrumental",
+            "ac_guitar", "e_guitar", "wind", "pitched_perc", "keys", "sitar", "sfx", "strings",
+        ]);
+    }
 
     #[test]
     fn deformer_serializes_both_offline_models_and_preserves_overlap() {
