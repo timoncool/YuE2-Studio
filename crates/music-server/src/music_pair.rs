@@ -418,9 +418,9 @@ async fn prepare(state: AppState, revision: u64, source: MusicSource) {
 /// The window's code for a pair that could not be prepared: the OpenRouter choices checked here, else what the
 /// engine's startup failed on.
 fn error_code(text: &str) -> &'static str {
-    if text.contains("Select an OpenRouter music model") {
+    if text.starts_with("Select an OpenRouter music model") {
         "openrouter_model_missing"
-    } else if text.contains("Configure the OpenRouter API key") {
+    } else if text.starts_with("Configure the OpenRouter API key") {
         "openrouter_key_missing"
     } else if text.starts_with("Unknown ") {
         "unknown_model"
@@ -795,7 +795,8 @@ mod tests {
     }
 
     /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.
-    const CODES: [&str; 23] = [
+    const CODES: [&str; 27] = [
+        "engine_spawn_missing", "engine_spawn_denied", "engine_spawn_invalid", "engine_spawn_os",
         "engine_no_answer", "engine_start_stalled", "engine_start_cap", "cuda_backend_missing", "runtime_libraries_failed", "device_missing", "cuda_unsupported",
         "engine_port_busy", "engine_runtime_missing", "model_set_not_selected", "chosen_card_missing", "engine_exited",
         "engine_failed", "yue2_model_set_missing", "yue2_hip_missing", "yue2_runtime_missing", "ace_files_missing",
@@ -821,7 +822,25 @@ mod tests {
         for (_, _, code) in crate::ENGINE_FAILURES {
             assert!(CODES.contains(&code), "{code}");
         }
+        for (reason, code) in [
+            ("not found", "engine_spawn_missing"),
+            ("permission denied", "engine_spawn_denied"),
+            ("invalid executable", "engine_spawn_invalid"),
+            ("OS refused", "engine_spawn_os"),
+        ] {
+            assert!(CODES.contains(&code));
+            let direct = format!("start yue-server: {reason}");
+            assert_eq!(super::error_code(&direct), code);
+            let wrapped = format!("the local engine did not start: {direct} (OS error 5)");
+            assert_eq!(super::error_code(&wrapped), code);
+            let chain = anyhow::anyhow!(r"C:\Private\Configure the OpenRouter API key").context(wrapped);
+            assert_eq!(super::error_code(&format!("{chain:#}")), code);
+        }
         let cases = [
+            (r"start yue-server C:\Private\yue-server.exe", "engine_failed"),
+            ("FATAL: start yue-server: not found", "engine_failed"),
+            ("did not pass GET /health; last line: start yue-server: OS refused", "engine_no_answer"),
+            ("yue-server exited during startup with status exit code: 3; start yue-server: not found", "engine_exited"),
             ("the local engine runtime was not found: yue-server.exe was not found below D:\\x", "engine_runtime_missing"),
             ("the local engine runtime was not found: the engine's CUDA backend C:\\x\\ggml-cuda.dll is missing", "cuda_backend_missing"),
             ("yue-server exited during startup with status exit code: 3", "engine_exited"),

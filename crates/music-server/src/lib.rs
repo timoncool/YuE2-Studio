@@ -8332,6 +8332,9 @@ fn failure_is_new(complained: &mut bool, started: bool) -> bool {
 
 /// What an engine that did not start died of, for the hub, without local paths.
 fn engine_failure_code(error: &str) -> String {
+    if let Some((kind, _)) = engine_spawn_failure(error) {
+        return kind.into();
+    }
     let error = engine_error_summary(error);
     if let Some((library, _)) = error.strip_prefix("Missing bundled library ")
         .and_then(|detail| detail.split_once(": "))
@@ -8366,7 +8369,7 @@ fn engine_failure_code(error: &str) -> String {
             return format!("{KIND}: no visible NVIDIA GPU");
         }
     }
-    let startup = error.strip_prefix("the local engine did not start: ").unwrap_or(error);
+    let startup = error.strip_prefix(LOCAL_START_PREFIX).unwrap_or(error);
     if let Some(rest) = startup.strip_prefix("yue-server exited during startup with status ") {
         let (status, detail) = rest.split_once("; ").map_or((rest, ""), |(status, detail)| (status, detail));
         let status = status.trim_start_matches("exit code:").trim();
@@ -8475,6 +8478,28 @@ const ENGINE_FAILURES: [(&str, &str, &str); 12] = [
     ("graphics card chosen in Settings", "chosen card not present", "chosen_card_missing"),
 ];
 
+const LOCAL_START_PREFIX: &str = "the local engine did not start: ";
+
+fn engine_spawn_failure(error: &str) -> Option<(&'static str, &'static str)> {
+    let startup = error.strip_prefix(LOCAL_START_PREFIX).unwrap_or(error);
+    let detail = startup.strip_prefix("start yue-server: ")?;
+    // Only the outer spawn context is trusted; an anyhow cause can contain arbitrary paths or log text.
+    let marker = detail.split_once(": ").map_or(detail, |(marker, _)| marker);
+    let reason = if let Some((reason, code)) = marker.split_once(" (OS error ") {
+        code.strip_suffix(')')?.parse::<i32>().ok()?;
+        reason
+    } else {
+        marker
+    };
+    match reason {
+        "not found" => Some(("engine spawn not found", "engine_spawn_missing")),
+        "permission denied" => Some(("engine spawn permission denied", "engine_spawn_denied")),
+        "invalid executable" => Some(("engine spawn invalid executable", "engine_spawn_invalid")),
+        "OS refused" => Some(("engine spawn OS refused", "engine_spawn_os")),
+        _ => None,
+    }
+}
+
 fn engine_error_summary(error: &str) -> &str {
     error.split_once("; last line: ")
         .filter(|(summary, _)| summary.contains("did not pass GET /health"))
@@ -8483,6 +8508,9 @@ fn engine_error_summary(error: &str) -> &str {
 
 /// The window's code for an engine that did not start.
 pub(crate) fn engine_error_code(error: &str) -> &'static str {
+    if let Some((_, code)) = engine_spawn_failure(error) {
+        return code;
+    }
     let error = engine_error_summary(error);
     if error.contains("exited during startup with status") {
         return "engine_exited";
@@ -21526,12 +21554,51 @@ mod tests {
     }
 
     #[test]
+    fn engine_spawn_failures_keep_only_the_outer_category() {
+        for (reason, number, kind, code) in [
+            ("not found", 2, "engine spawn not found", "engine_spawn_missing"),
+            ("permission denied", 5, "engine spawn permission denied", "engine_spawn_denied"),
+            ("invalid executable", 193, "engine spawn invalid executable", "engine_spawn_invalid"),
+            ("OS refused", 99999, "engine spawn OS refused", "engine_spawn_os"),
+        ] {
+            for prefix in ["", "the local engine did not start: "] {
+                for suffix in [String::new(), format!(" (OS error {number})")] {
+                    let error = anyhow::Error::new(std::io::Error::other(r"C:\Users\Private Name\CUDA backend\yue-server.exe"))
+                        .context(format!("{prefix}start yue-server: {reason}{suffix}"));
+                    for text in [error.to_string(), format!("{error:#}")] {
+                        assert_eq!(engine_failure_code(&text), kind);
+                        assert_eq!(engine_error_code(&text), code);
+                    }
+                }
+            }
+        }
+        for text in [
+            r"the local engine did not start: start yue-server C:\Users\Private Name\yue-server.exe",
+            "FATAL: start yue-server: permission denied",
+            "/home/Private/start yue-server: OS refused",
+            "start yue-server: not found.gguf",
+            "start yue-server: OS refused (OS error private)",
+        ] {
+            assert_eq!(engine_failure_code(text), "other");
+            assert_eq!(engine_error_code(text), "engine_failed");
+        }
+    }
+
+    #[test]
     fn an_engine_that_did_not_start_is_counted_by_a_reason_without_paths() {
         let crashed = "the local engine did not start: yue-server exited during startup with status exit code: 0xc000001d; faulting module ggml-cpu-haswell.dll, exception 0xc000001d, offset 0x0000000000012345";
         assert_eq!(engine_failure_code(crashed), "exited during startup 0xc000001d; faulting module ggml-cpu-haswell.dll, exception 0xc000001d, offset 0x0000000000012345");
         let unrecorded = "the local engine did not start: yue-server exited during startup with status exit code: 0xc0000005";
         assert_eq!(engine_failure_code(unrecorded), "exited during startup 0xc0000005");
         for (error, reason, window) in [
+            ("Missing bundled library ggml-base.dll: the local engine did not start: start yue-server: not found",
+                "engine runtime not found: ggml-base.dll", "engine_failed"),
+            ("the engine's CUDA backend /Private/start yue-server: not found/ggml-cuda.dll is missing; reinstall the studio",
+                "CUDA backend missing: ggml-cuda.dll", "cuda_backend_missing"),
+            ("did not pass GET /health; last line: start yue-server: permission denied",
+                "no answer before the startup timeout", "engine_no_answer"),
+            ("yue-server exited during startup with status exit code: 1; FATAL: start yue-server: OS refused",
+                "exited during startup 1; FATAL: start yue-server: OS refused", "engine_exited"),
             (r"the local engine runtime was not found: yue-server.exe was not found below C:\Users\Private Name\Studio",
                 "engine runtime not found: engine executable", "engine_runtime_missing"),
             (r"the local engine runtime was not found: configured yue-server executable is not a file: C:\Users\Private Name\my-build.exe",
