@@ -1,3 +1,5 @@
+import { compatibleNativeStems } from './separationStems';
+
 /** The DJ UI uses the studio's existing native stem-separation endpoints. */
 export type DjSeparationEngine = 'htdemucs' | 'roformer';
 export interface DjSeparationStatus {
@@ -43,17 +45,30 @@ export async function readDjSeparationStatus(): Promise<DjSeparationStatus> {
   return status;
 }
 
-export async function readDjNativeStems(songId: string): Promise<string[]> {
+export async function readDjNativeStems(songId: string, expectedRun?: string[]): Promise<string[]> {
+  let expected: string[] | undefined;
+  if (expectedRun !== undefined) {
+    expected = compatibleNativeStems(expectedRun);
+    if (!expected.length || new Set(expectedRun).size !== expected.length) return [];
+  }
   const response = await fetch('/v1/library/songs/' + encodeURIComponent(songId) + '/stems');
   await requireDjSeparationResponse(response, 'Could not load native stem information');
   const body: { stems?: string[]; run?: DjSeparationStatus['run'] } = await response.json();
-  if (!Array.isArray(body.stems)) throw new Error('The separator did not return a stem list.');
-  // A re-separation can replace a previous six-stem job with a two-stem job.
-  // Prefer the latest completed job's files to avoid summing stale channels.
-  if (body.run?.done && !body.run.error && !body.run.code && body.run.song_id === songId && body.run.stems.length) return body.run.stems;
-  const stems = body.stems;
-  // Files of both engines on disk are ambiguous; an empty list sends the deck to its grouped library takes.
-  return stems.includes('instrumental') && stems.some(name => name !== 'instrumental' && name !== 'vocals') ? [] : stems;
+  if (!Array.isArray(body?.stems)) throw new Error('The separator did not return a stem list.');
+  const { run, stems } = body;
+  // The global run can disambiguate leftovers only if its entire set is still on disk.
+  if (run?.song_id === songId) {
+    if (run.done === true && !run.error && !run.code && Array.isArray(run.stems)) {
+      const completed = compatibleNativeStems(run.stems);
+      if (completed.length && run.stems.every(name => completed.includes(name) && stems.includes(name))) {
+        if (!expected) return completed;
+        return expected.length === completed.length && expected.every(name => completed.includes(name)) ? expected : [];
+      }
+    }
+    if (expected) return [];
+  }
+  if (expected) return expected.every(name => stems.includes(name)) ? expected : [];
+  return compatibleNativeStems(stems);
 }
 
 /** True only when the native backend confirms this exact engine is installed. */

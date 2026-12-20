@@ -1,5 +1,7 @@
 import type { Song } from '../types';
 import { stemOf } from './songStems';
+import { compatibleNativeStems } from './separationStems';
+import { readDjNativeStems } from './djSeparation';
 import { apiUrl } from './apiBase';
 import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from './playbackTempo';
 import { BufferMediaElement, mediaElementSourceSilences } from './bufferMedia';
@@ -50,6 +52,7 @@ export interface DjDeckSnapshot {
 }
 /** A deck's audio: a media element fed into the graph, or, where such a feed goes silent, a decoded buffer. */
 type DeckMedia = HTMLAudioElement | BufferMediaElement;
+type StemPreset = 'original' | 'all' | 'vocals' | 'instrumental' | 'bass' | 'drums';
 interface StemVoice {
   audio: DeckMedia;
   source: AudioNode | null;
@@ -106,7 +109,7 @@ export class DjDeck {
   private disposed = false;
   private playingRequested = false;
   private pendingSeek: number | null = null;
-  private loadingId = 0;
+  private pendingStemRefresh: { preset?: StemPreset } | null = null;
   private playAttempt = 0;
   private stemAttempt = 0;
   private releaseStemWait: (() => void) | null = null;
@@ -225,7 +228,7 @@ export class DjDeck {
   load(song: Song, library: Song[]): void {
     if (this.disposed || !song.audioUrl) return;
     this.pendingSeek = null;
-    this.loadingId++;
+    this.pendingStemRefresh = null;
     this.playAttempt++;
     this.invalidateStemAttempt();
     this.scratchRequest?.abort();
@@ -273,13 +276,33 @@ export class DjDeck {
   /** Reuse the native separator's files immediately, without needing a DJ-mode restart.
    * Their source track stays on the deck: the main clock remains the transport.
    */
-  attachNativeStems(songId: string, names: string[], force = false): void {
+  async attachNativeStems(songId: string, names: string[], force = false): Promise<void> {
     if (this.disposed || this.state.song?.id !== songId) return;
-    const allowed = new Set(['vocals', 'instrumental', 'drums', 'bass', 'guitar', 'piano', 'other']);
-    const stems = [...new Set(names.filter(name => allowed.has(name)))];
+    let stems: string[];
+    this.pendingStemRefresh = null;
+    let preset: StemPreset | undefined;
+    if (force) {
+      const refresh: { preset?: StemPreset } = {};
+      this.pendingStemRefresh = refresh;
+      try {
+        stems = await readDjNativeStems(songId, Array.isArray(names) ? names : []);
+        if (this.pendingStemRefresh !== refresh) return;
+        preset = refresh.preset;
+      } catch (error) {
+        if (this.pendingStemRefresh === refresh) {
+          this.state.error = error instanceof Error ? error.message : String(error);
+          this.changed();
+        }
+        return;
+      } finally {
+        if (this.pendingStemRefresh === refresh) this.pendingStemRefresh = null;
+      }
+    } else {
+      stems = compatibleNativeStems(names);
+    }
     if (!stems.length) return;
-    const loaded = this.state.stems.map(stem => stem.label).sort();
-    if (!force && loaded.length === stems.length && loaded.every((label, i) => label === [...stems].sort()[i])) return;
+    const loaded = this.state.stems;
+    if (!force && loaded.length === stems.length && loaded.every(stem => stems.includes(stem.label))) return;
     const enabled = this.state.stemMode;
     if (enabled) this.setStemMode(false);
     this.clearStemVoices();
@@ -296,11 +319,17 @@ export class DjDeck {
     }
     this.state.stems = this.stemVoices.map(voice => ({ ...voice.state }));
     this.changed();
-    if (enabled) this.setStemMode(true);
+    if (preset) this.stemPreset(preset);
+    else if (enabled) this.setStemMode(true);
   }
 
   /** The named buttons are actual separated audio, not EQ-only approximations. */
-  stemPreset(preset: 'original' | 'all' | 'vocals' | 'instrumental' | 'bass' | 'drums'): boolean {
+  stemPreset(preset: StemPreset): boolean {
+    // DjMode requests All immediately after submitting the completed run.
+    if (this.pendingStemRefresh) {
+      this.pendingStemRefresh.preset = preset;
+      if (preset === 'all') return true;
+    }
     if (preset === 'original') { this.setStemMode(false); return true; }
     if (!this.stemVoices.length) return false;
     const available = this.stemVoices.some(voice => voice.state.label === preset);
@@ -541,6 +570,10 @@ export class DjDeck {
   }
 
   setStemMode(enabled: boolean): void {
+    if (this.pendingStemRefresh) {
+      if (!enabled) this.pendingStemRefresh.preset = 'original';
+      else if (this.pendingStemRefresh.preset === 'original') this.pendingStemRefresh.preset = 'all';
+    }
     if (!this.stemVoices.length) return;
     this.invalidateStemAttempt();
     if (this.state.stemMode !== enabled) {
@@ -789,7 +822,7 @@ export class DjDeck {
 
   close(): void {
     this.disposed = true;
-    this.loadingId++;
+    this.pendingStemRefresh = null;
     this.scratchRequest?.abort();
     this.pause();
     this.audio.removeAttribute('src');

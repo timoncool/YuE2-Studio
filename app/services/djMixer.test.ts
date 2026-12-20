@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { DjMixer, crossfadeGains, rateForSync, songBpm } from './djMixer';
 import type { Song } from '../types';
+import { DEFORMER_STEMS } from './separationStems';
 
 describe('DJ mixing math', () => {
   it('keeps both decks audible at center and uses equal power through the crossfader', () => {
@@ -199,6 +200,133 @@ it('keeps deck A when reloading B and ignores B stems returned for an older sour
     expect(b.state.song?.id).toBe(current.id);
     expect(b.state.time).toBe(3);
     expect(b.state.stems.map(stem => stem.label)).toEqual(['drums']);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('routes all twelve DeFormer channels through presets, solo and mute on a buffered deck', async () => {
+  const { mix, deck, graph } = mixer(WEBKITGTK);
+  try {
+    deck.attachNativeStems('song', ['../other', ...DEFORMER_STEMS, 'wind', 'unknown']);
+    expect(deck.state.stems.map(stem => stem.label)).toEqual([
+      'drums', 'bass', 'vocals', 'piano', 'ac_guitar', 'e_guitar',
+      'wind', 'pitched_perc', 'keys', 'sitar', 'sfx', 'strings',
+    ]);
+    deck.stemPreset('all');
+    await deck.play();
+    const gains = () => graph.grains.map(source => source.connections[0].gain.value);
+    expect(gains()).toEqual([0, ...DEFORMER_STEMS.map(() => 1)]);
+    deck.stemPreset('instrumental');
+    expect(gains()).toEqual([0, ...DEFORMER_STEMS.map(name => name === 'vocals' ? 0 : 1)]);
+    deck.updateStem('song:strings', { solo: true, level: 0.6 });
+    expect(gains()).toEqual([0, ...DEFORMER_STEMS.map(name => name === 'strings' ? 0.6 : 0)]);
+    deck.updateStem('song:strings', { mute: true });
+    expect(gains().every(value => value === 0)).toBe(true);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('leaves active voices untouched for ambiguous or reordered sets and refreshes valid forced sets', async () => {
+  const { mix, deck, graph } = mixer();
+  try {
+    deck.attachNativeStems('song', ['strings', 'keys']);
+    deck.stemPreset('all');
+    deck.updateStem('song:keys', { solo: true });
+    const voices = deck.state.stems;
+    deck.attachNativeStems('song', ['keys', 'strings']);
+    await deck.attachNativeStems('song', ['strings', 'guitar'], true);
+    await deck.attachNativeStems('song', ['other', 'wind'], true);
+    await deck.attachNativeStems('song', ['instrumental', 'drums'], true);
+    await deck.attachNativeStems('song', ['../vocals'], true);
+    expect(deck.state.stems).toBe(voices);
+    expect(graph.media).toHaveLength(4);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      stems: ['other', 'strings', 'keys'],
+      run: { song_id: 'song', done: true, stems: ['strings', 'keys'] },
+    }));
+    await deck.attachNativeStems('song', ['keys', 'strings'], true);
+    expect(graph.media[2].src).toBe('');
+    expect(graph.media[4].src).toMatch(/\/stems\/keys$/);
+    expect(deck.state.stemMode).toBe(true);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('rejects malformed and missing forced channels without enabling the previous voices', async () => {
+  const { mix, deck, graph } = mixer();
+  try {
+    deck.attachNativeStems('song', ['drums']);
+    const voices = deck.state.stems;
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ stems: ['strings'] }));
+    for (const names of [['strings', '../vocals'], ['strings', 'keys']]) {
+      const refresh = deck.attachNativeStems('song', names, true);
+      deck.stemPreset('all');
+      await refresh;
+      expect(deck.state.stems).toBe(voices);
+      expect(deck.state.stemMode).toBe(false);
+      expect(graph.media[2].src).toMatch(/\/stems\/drums$/);
+    }
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('keeps the latest preset when verified channels replace the playing set', async () => {
+  const { mix, deck } = mixer();
+  try {
+    deck.attachNativeStems('song', ['vocals', 'drums']);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
+    const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
+    deck.stemPreset('all');
+    deck.stemPreset('drums');
+    deck.stemPreset('vocals');
+    expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
+    await refresh;
+    expect(deck.state.stemMode).toBe(true);
+    expect(deck.state.stems).toHaveLength(12);
+    expect(deck.state.stems.filter(stem => !stem.mute).map(stem => stem.label)).toEqual(['vocals']);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it.each([false, true])('cancels pending All when stem mode is switched off (existing voices: %s)', async existing => {
+  const { mix, deck } = mixer();
+  try {
+    if (existing) {
+      deck.attachNativeStems('song', ['vocals', 'instrumental']);
+      deck.stemPreset('vocals');
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
+    const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
+    deck.stemPreset('all');
+    deck.setStemMode(false);
+    await refresh;
+    expect(deck.state.stems).toHaveLength(12);
+    expect(deck.state.stemMode).toBe(false);
+  } finally {
+    mix.dispose();
+  }
+});
+
+it('applies All after disk verification and ignores a refresh from before a same-song reload', async () => {
+  const { mix, deck } = mixer();
+  try {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: DEFORMER_STEMS }));
+    const refresh = deck.attachNativeStems('song', [...DEFORMER_STEMS], true);
+    deck.stemPreset('all');
+    expect(deck.state.stems).toHaveLength(0);
+    await refresh;
+    expect(deck.state.stems).toHaveLength(12);
+    expect(deck.state.stemMode).toBe(true);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ stems: ['keys'] }));
+    const stale = deck.attachNativeStems('song', ['keys'], true);
+    deck.load({ id: 'song', audioUrl: '/new' } as Song, []);
+    await stale;
+    expect(deck.state.stems).toHaveLength(0);
   } finally {
     mix.dispose();
   }

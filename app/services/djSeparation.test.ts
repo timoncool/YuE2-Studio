@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFORMER_STEMS } from './separationStems';
 import { cancelDjSeparation, djEngineReady, installDjSeparationEngine, readDjNativeStems, readDjSeparationStatus, startDjSeparation, type DjSeparationStatus } from './djSeparation';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -38,6 +39,36 @@ describe('DJ native stem separation', () => {
   it('avoids mixing stems left by different engines after restart', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       stems: ['vocals', 'drums', 'bass', 'instrumental'], run: null,
+    })));
+    expect(await readDjNativeStems('song-a')).toEqual([]);
+  });
+
+  it('selects a completed DeFormer run in reported order despite leftover files', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      stems: ['instrumental', 'other', 'guitar', ...DEFORMER_STEMS].reverse(),
+      run: { song_id: 'song-a', done: true, stems: [...DEFORMER_STEMS, 'keys'] },
+    })));
+    expect(await readDjNativeStems('song-a')).toEqual(DEFORMER_STEMS);
+  });
+
+  it.each([
+    ['vocals', 'instrumental'],
+    ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'],
+    ['sfx', 'drums', 'sitar'],
+    [...DEFORMER_STEMS],
+  ].map(stems => ({ stems })))('keeps a compatible disk set without a run: $stems', async ({ stems }) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stems: [...stems, '../keys', stems[0], 'unknown'] })));
+    expect(await readDjNativeStems('song-a')).toEqual(stems);
+  });
+
+  it.each([
+    { done: false }, { done: 'true' }, { error: 'failed' }, { code: 'cancelled' },
+    { song_id: 'song-b' }, { stems: ['vocals', 'keys'] }, { stems: ['guitar', 'strings'] },
+    { stems: null }, { stems: 'strings' }, { stems: [] }, { stems: ['strings', '../vocals'] },
+  ])('does not use an invalid global run to resolve mixed files: %j', async overrides => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      stems: ['vocals', 'strings', 'guitar'],
+      run: { song_id: 'song-a', done: true, stems: ['strings'], ...overrides },
     })));
     expect(await readDjNativeStems('song-a')).toEqual([]);
   });
