@@ -57,7 +57,7 @@ export function updateMarkdown(source, lang) {
     const label = alt.replace(`${once} · ${monthly}.`, `${once}.`);
     if (!label.includes(`${once}.`) || label.includes(monthly)) throw new Error('Unexpected Lava label');
     const lava = `<a href="${checkout}"><img src=".github/donate/${card}" alt="${label}" width="450"></a>`;
-    return lava + boosty + newline + '<br>' + links + newline + '</p>';
+    return lava + boosty + newline + '</p>';
   }, 'Lava button');
   if (!lang) return button;
 

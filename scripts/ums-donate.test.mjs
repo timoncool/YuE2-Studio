@@ -70,7 +70,12 @@ function checkButtons(page, language) {
   assert.ok(height >= 141 && height <= 150);
   assert.ok(first.includes(`${once}. Visa`));
   assert.ok(!first.includes(monthly));
-  assert.equal(lines[index + 1], links);
+  assert.equal(lines[index + 1], '</p>');
+  const newline = page.includes('\r\n') ? '\r\n' : '\n';
+  const withLinks = page.replace(lines[index], lines[index] + newline + links);
+  assert.equal(updateMarkdown(withLinks, language), page);
+  const tampered = withLinks.replace(links, links.replace('tabId=subscriptions', 'tabId=unknown'));
+  assert.throws(() => updateMarkdown(tampered, language), /Lava actions/);
   const donate = language ? page : readFileSync(new URL('../DONATE.md', import.meta.url), 'utf8');
   const compact = donate.match(/^<a href="([^"]+)"><img src="(\.github\/donate\/[a-z]+-lava-[a-f0-9]{8}\.svg)" alt="[^"]+" height="40"><\/a>$/m);
   assert.ok(compact);
@@ -87,17 +92,15 @@ function checkButtons(page, language) {
   assert.equal(updateMarkdown(page, language), page);
   assert.throws(() => updateMarkdown(page.replace(checkout, checkout.replace('USD', 'EUR')), language), /Lava button/);
   assert.throws(() => updateMarkdown(page.replace('boosty.to/neuro_art', 'boosty.to/unknown'), language), /Lava button/);
-  const newline = page.includes('\r\n') ? '\r\n' : '\n';
   const original = first.replace(checkout, profile)
     .replace(`${once}. Visa`, `${once} · ${monthly}. Visa`);
-  return page.replace(links + newline, '').replace(first, original);
+  return page.replace(first, original);
 }
 
-test('README offers separate one-time and monthly actions below the artwork', () => {
+test('README shows the support cards without duplicate text links', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const template = checkButtons(readme);
   assert.equal(updateMarkdown(template), readme);
-  assert.throws(() => updateMarkdown(readme.replace('tabId=subscriptions', 'tabId=unknown')), /Lava actions/);
 });
 
 for (const [lang, [month, prefix]] of Object.entries(locales)) {
@@ -112,7 +115,7 @@ for (const [lang, [month, prefix]] of Object.entries(locales)) {
     const expense = `- ~~Claude Code~~ **Codex** — $500 ${month}. ${description}`;
     assert.ok(page.includes(expense));
     assert.doesNotMatch(page, /Max 20×|\$200/);
-    assert.ok(page.includes(`href="${profile}?tabId=subscriptions"`));
+    assert.ok(page.includes(`href="${profile}?tabId=subscriptions"><img src=".github/donate/${lang}-lavasub-`));
     assert.ok(page.includes('href="https://boosty.to/neuro_art"'));
     for (const currency of ['EUR', 'RUB']) assert.ok(page.includes(checkout.replace('USD', currency)));
 
