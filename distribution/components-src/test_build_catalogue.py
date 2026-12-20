@@ -71,6 +71,25 @@ class BuildCatalogueTest(unittest.TestCase):
         self.assertTrue(generated["engines"])
         self.assertEqual(generated["adapter_catalog"], json.loads((build_catalogue.ROOT / "config" / "adapter-catalog.json").read_bytes()))
 
+        labels = {
+            (engine, model_set["id"]): model_set["label"]
+            for engine, engine_sets in generated["sets"].items()
+            for model_set in engine_sets
+        }
+        for table in ("audio-cpp.json", "hotstep.json", "native-music-sets.json", "yue2.json"):
+            sets = json.loads(self.builder.with_name(table).read_bytes())["sets"]
+            for engine, engine_sets in sets.items():
+                for model_set in engine_sets:
+                    key = (engine, model_set["id"])
+                    with self.subTest(table=table, key=key):
+                        self.assertIn(key, labels)
+                        self.assertEqual(labels[key], model_set["label"])
+                        for language in ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl"):
+                            self.assertIn(language, labels[key])
+                            self.assertIsInstance(labels[key][language], str)
+                            self.assertTrue(labels[key][language].strip(), language)
+        self.assertEqual(labels["yue2-cpp", "native"]["sl"], "Izvirne uteži")
+
         files = generated["files"]
         mert_hash = "aaea8c9fb75bf83baf3b99bac27a0eba61029e747df703a11e91a53309695687"
         self.assertEqual([key for key, entry in files.items() if entry["sha256"] == mert_hash],
