@@ -18,7 +18,24 @@ const en = {
   higherLevel: 'More energy in this band →', flatter: 'More even spectrum →', bit: 'bit',
 };
 
-export const soundComparisonWords: Record<Language, typeof en> = {
+export const soundComparisonWords: Record<Language | 'sl', typeof en> = {
+  sl: {
+    title: 'Primerjava zvoka', tracks: 'Posnetki za prikaz', visible: 'Vidni posnetki: {visible} / {total}', fallbackTitle: 'Posnetek {number}',
+    guide: 'Na vsaki lestvici so manjše vrednosti levo in večje desno. Izberite točko, da njen posnetek poudarite v vseh diagramih.',
+    empty: 'Ni analiziranih posnetkov za primerjavo.', hidden: 'Vsi posnetki so skriti. Prikažite posnetek, da vidite njegove meritve.',
+    unavailable: 'Ni meritve', selected: 'Izbrani posnetek', preview: 'Predogled', group: 'Skupina meritev',
+    indicesUnavailable: 'Indeksi so prikazani le, če je bila za vse vidne posnetke uporabljena ista umerjena analiza.', fewerRisks: 'Manj izmerjenih tveganj →',
+    overview: 'Pregled', spectrum: 'Spekter in barva zvoka', stereoDynamics: 'Stereo in dinamika',
+    loudness: 'Integrirana glasnost', truePeak: 'Pravi vrh', psr: 'Najmanjše razmerje med vrhom in kratkotrajno glasnostjo',
+    lra: 'Obseg glasnosti', plr: 'Razmerje med vrhom in skupno glasnostjo',
+    highs: 'Relativna raven · 10–20 kHz', air: 'Relativna raven · 16–20 kHz', quietHighs: '10–20 kHz v tišjih delih',
+    side: 'Stereo širina (stran/sredina)', bass: 'Korelacija L/D pri nizkih frekvencah',
+    louder: 'Glasneje →', higherPeak: 'Višji vrh →', moreDynamics: 'Večji razmik med vrhom in glasnostjo →',
+    wider: 'Več stranskega signala glede na sredino →', moreContrast: 'Močnejše nihanje glasnosti →',
+    monoCloser: 'Blizu 0 LU se v mono manj spremeni', correlation: 'Blizu +1 so kanali bolj v fazi',
+    moreBands: 'Energija razporejena čez več pasov →', moreChange: 'Močnejša sprememba barve zvoka →',
+    higherLevel: 'Več energije v tem pasu →', flatter: 'Enakomernejši spekter →', bit: 'bit',
+  },
   en,
   ru: {
     title: 'Сравнение звучания', tracks: 'Какие треки показать', visible: 'Видимых треков: {visible} из {total}', fallbackTitle: 'Трек {number}',

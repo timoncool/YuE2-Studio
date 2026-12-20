@@ -75,4 +75,13 @@ export const soundComparisonWords = {
     minimum: '비교할 곡을 두 개 이상 선택하세요.', compare: '곡 비교',
     measuring: '측정 중:', measured: '측정 완료', retry: '다시 시도',
   },
-} satisfies Record<Language, typeof en>;
+  sl: {
+    title: 'Primerjaj zvok',
+    intro: 'Primerjajte bogatost zvoka in meritve masteringa posnetkov v vaši knjižnici.',
+    search: 'Iskanje posnetkov', library: 'Posnetki iz knjižnice', addCurrent: 'Dodaj trenutni posnetek',
+    noMatches: 'Za to iskanje ni posnetkov.', selected: 'Izbrani posnetki', remove: 'Odstrani iz primerjave',
+    version: 'Različica zvoka', original: 'Izvirnik', activeVersion: 'Uporabi aktivno različico',
+    minimum: 'Za primerjavo izberite vsaj dva posnetka.', compare: 'Primerjaj posnetke',
+    measuring: 'Merjenje poteka:', measured: 'Izmerjeno', retry: 'Poskusi znova',
+  },
+} satisfies Record<Language | 'sl', typeof en>;
