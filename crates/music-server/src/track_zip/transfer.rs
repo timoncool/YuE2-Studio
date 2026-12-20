@@ -3,9 +3,9 @@ use std::io::{Read, Seek, SeekFrom};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use zip::unstable::{
-    format::blocks::{Zip32CentralDirectoryEnd, ZipCentralEntryBlock},
-    read::ZipIterable,
+use zip::read::{ArchiveOffset, Config};
+use zip::unstable::format::blocks::{
+    Zip32CentralDirectoryEnd, Zip64CentralDirectoryEndLocator, ZipCentralEntryBlock,
 };
 use zip::{CompressionMethod, ZipArchive};
 
@@ -49,88 +49,133 @@ pub(crate) fn read(reader: impl Read + Seek, index: usize) -> Result<(Item, Vec<
     Ok((item, audio))
 }
 
-fn bound_zip64_metadata(reader: &mut (impl Read + Seek)) -> Result<()> {
-    // Both zip readers can try earlier end records if a later candidate fails.
-    // A ZIP64 record must end at its locator, even with a prepended archive offset.
+struct Directory {
+    start: u64,
+    size: u64,
+    count: u64,
+}
+
+fn directory_bounds(reader: &mut (impl Read + Seek)) -> Result<Directory> {
+    const END: usize = 22;
     const LOCATOR: usize = 20;
-    const WINDOW: usize = LOCATOR + size_of::<Zip32CentralDirectoryEnd>() + 4 + (1 << 16);
+    const WINDOW: usize = END + u16::MAX as usize + LOCATOR;
     let length = reader.seek(SeekFrom::End(0))?;
     let start = length.saturating_sub(WINDOW as u64);
     reader.seek(SeekFrom::Start(start))?;
     let mut tail = vec![0; (length - start) as usize];
     reader.read_exact(&mut tail)?;
-    for (index, candidate) in tail.windows(LOCATOR + 4).enumerate() {
-        if candidate.starts_with(b"PK\x06\x07") && candidate.ends_with(b"PK\x05\x06") {
-            let offset = u64::from_le_bytes(candidate[8..16].try_into()?);
-            let locator = start + index as u64;
-            ensure!(
-                locator.saturating_sub(offset) <= 56 + MIB,
-                "ZIP64 extensible metadata too large"
-            );
-        }
-    }
-    Ok(())
+
+    // zip searches backwards and can accept trailing bytes. Require its last
+    // complete candidate to terminate exactly at EOF, including the comment.
+    let index = tail
+        .windows(END)
+        .enumerate()
+        .rev()
+        .find_map(|(index, bytes)| {
+            let comment = usize::from(u16::from_le_bytes([bytes[20], bytes[21]]));
+            (bytes.starts_with(b"PK\x05\x06") && index + END + comment <= tail.len())
+                .then_some(index)
+        })
+        .context("Missing ZIP end record")?;
+    let mut suffix = &tail[index..];
+    let end = Zip32CentralDirectoryEnd::parse(&mut suffix)?;
+    ensure!(
+        suffix.is_empty()
+            && end.disk_number == 0
+            && end.disk_with_central_directory == 0
+            && end.number_of_files_on_this_disk == end.number_of_files,
+        "Invalid ZIP end record"
+    );
+
+    let (directory, boundary) = if end.may_be_zip64() {
+        let at = index.checked_sub(LOCATOR).context("Missing ZIP64 locator")?;
+        let locator = Zip64CentralDirectoryEndLocator::parse(&mut &tail[at..index])?;
+        let offset = locator.end_of_central_directory_offset;
+        let span = (start + at as u64)
+            .checked_sub(offset)
+            .context("Invalid ZIP64 offset")?;
+        ensure!(span <= 56 + MIB, "ZIP64 extensible metadata too large");
+        ensure!(
+            span >= 56 && locator.disk_with_central_directory == 0 && locator.number_of_disks == 1,
+            "Invalid ZIP64 locator"
+        );
+        reader.seek(SeekFrom::Start(offset))?;
+        let mut record = [0; 56];
+        reader.read_exact(&mut record)?;
+        let count = u64::from_le_bytes(record[32..40].try_into()?);
+        let size = u64::from_le_bytes(record[40..48].try_into()?);
+        let position = u64::from_le_bytes(record[48..56].try_into()?);
+        ensure!(
+            record.starts_with(b"PK\x06\x06")
+                && u64::from_le_bytes(record[4..12].try_into()?) == span - 12
+                && record[16..24] == [0; 8]
+                && record[24..32] == record[32..40]
+                && (end.number_of_files == u16::MAX || u64::from(end.number_of_files) == count)
+                && (end.central_directory_size == u32::MAX
+                    || u64::from(end.central_directory_size) == size)
+                && (end.central_directory_offset == u32::MAX
+                    || u64::from(end.central_directory_offset) == position),
+            "Inconsistent ZIP64 end record"
+        );
+        (
+            Directory {
+                start: position,
+                size,
+                count,
+            },
+            offset,
+        )
+    } else {
+        (
+            Directory {
+                start: u64::from(end.central_directory_offset),
+                size: u64::from(end.central_directory_size),
+                count: u64::from(end.number_of_files),
+            },
+            start + index as u64,
+        )
+    };
+    ensure!((1..=6144).contains(&directory.count), "Invalid ZIP file count");
+    ensure!(directory.size <= 16 * MIB, "ZIP directory too large");
+    ensure!(
+        directory.start.checked_add(directory.size) == Some(boundary),
+        "Wrong ZIP directory size"
+    );
+    Ok(directory)
 }
 
 fn open<R: Read + Seek>(mut reader: R) -> Result<ZipArchive<R>> {
-    bound_zip64_metadata(&mut reader)?;
-    // Bound the raw entry count before ZipArchive builds its in-memory index.
-    let mut directory = ZipIterable::try_new(&mut reader, Default::default())?;
-    let count = directory.len();
-    ensure!((1..=6144).contains(&count), "Invalid ZIP file count");
-    // Both ZIP readers stop at the declared count, even if more records follow.
-    let cursor = directory.files()?.reader_mut();
-    let start = cursor.stream_position()?;
+    let directory = directory_bounds(&mut reader)?;
+    reader.seek(SeekFrom::Start(directory.start))?;
+    let mut remaining = directory.size;
     let mut original_names = Vec::new();
-    for _ in 0..count {
-        let header = ZipCentralEntryBlock::parse(cursor)?;
+    for _ in 0..directory.count {
+        remaining = remaining.checked_sub(46).context("Truncated ZIP directory")?;
+        let header = ZipCentralEntryBlock::parse(&mut reader)?;
+        let skip = u64::from(header.extra_field_length) + u64::from(header.file_comment_length);
+        remaining = remaining
+            .checked_sub(u64::from(header.file_name_length) + skip)
+            .context("ZIP entry exceeds directory bounds")?;
         let mut name = vec![0; usize::from(header.file_name_length)];
-        cursor.read_exact(&mut name)?;
+        reader.read_exact(&mut name)?;
         original_names.push(name);
-        let variable = i64::from(header.extra_field_length) + i64::from(header.file_comment_length);
-        cursor.seek(SeekFrom::Current(variable))?;
+        reader.seek(SeekFrom::Current(skip as i64))?;
     }
-    let end = cursor.stream_position()?;
-    let mut signature = [0; 4];
-    cursor.read_exact(&mut signature)?;
-    let (size, footer_len) = match &signature {
-        b"PK\x05\x06" => {
-            cursor.seek(SeekFrom::Current(8))?;
-            let mut size = [0; 4];
-            cursor.read_exact(&mut size)?;
-            (u64::from(u32::from_le_bytes(size)), 22)
-        }
-        b"PK\x06\x06" => {
-            let mut record = [0; 8];
-            cursor.read_exact(&mut record)?;
-            cursor.seek(SeekFrom::Current(28))?;
-            let mut size = [0; 8];
-            cursor.read_exact(&mut size)?;
-            // ZIP64 record prefix, locator, and classic end record.
-            let footer = u64::from_le_bytes(record)
-                .checked_add(12 + 20 + 22)
-                .context("Invalid ZIP64 footer length")?;
-            (u64::from_le_bytes(size), footer)
-        }
-        _ => anyhow::bail!("Unexpected data after ZIP directory entries"),
+    ensure!(remaining == 0, "Unexpected data after ZIP directory entries");
+
+    // The validated directory abuts its end record. Pin the same offsets so
+    // the reader cannot search for another ZIP64 record in the payload.
+    let config = Config {
+        archive_offset: ArchiveOffset::Known(0),
     };
-    ensure!(
-        start.checked_add(size) == Some(end),
-        "Wrong ZIP directory size"
-    );
-    let file_len = cursor.seek(SeekFrom::End(0))?;
-    let zip = ZipArchive::new(reader)?;
+    let zip = ZipArchive::with_config(config, reader)?;
     // name_raw() already includes Unicode Path overrides in zip 9.
     ensure!(
         zip.file_names_raw().eq(original_names.iter().map(Vec::as_slice)),
         "Duplicate or overridden ZIP name"
     );
     ensure!(
-        zip.len() == count
-            && zip.central_directory_start() == start
-            && end.checked_add(footer_len)
-                .and_then(|offset| offset.checked_add(zip.comment().len() as u64))
-                == Some(file_len),
+        zip.len() as u64 == directory.count && zip.central_directory_start() == directory.start,
         "Inconsistent ZIP directory"
     );
     Ok(zip)
@@ -154,6 +199,9 @@ fn scan(zip: &mut ZipArchive<impl Read + Seek>) -> Result<Vec<(Item, usize)>> {
     let mut folders = HashMap::new();
     let mut manifests = Vec::new();
     let mut remaining = 16 * MIB;
+    // Allow 1% overhead for DEFLATE blocks, including incompressible input.
+    const COMPRESSED_LIMIT: u64 = MIB + MIB / 100;
+    let mut compressed_remaining = 16 * COMPRESSED_LIMIT;
     for entry in 0..zip.len() {
         let file = zip.by_index_data(entry)?;
         ensure!(file.is_file() && !file.encrypted(), "Expected a plain file");
@@ -176,6 +224,12 @@ fn scan(zip: &mut ZipArchive<impl Read + Seek>) -> Result<Vec<(Item, usize)>> {
             "song.json" => {
                 ensure!(manifests.len() < 1024, "Too many songs");
                 ensure!(size <= MIB && size <= remaining, "Song metadata too large");
+                let compressed = file.compressed_size();
+                ensure!(
+                    compressed <= COMPRESSED_LIMIT && compressed <= compressed_remaining,
+                    "Compressed song metadata too large"
+                );
+                compressed_remaining -= compressed;
                 remaining -= size;
                 manifests.push((folder.to_owned(), entry, size));
             }

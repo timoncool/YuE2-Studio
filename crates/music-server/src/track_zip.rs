@@ -212,7 +212,7 @@ fn add_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Read};
+    use std::io::{Cursor, Read, Seek, SeekFrom};
 
     const SONG: &[u8] = br#"{"format":"ums-song-v1","song_id":"1","title":"","caption":"","lyrics":"","audio":"audio.wav"}"#;
 
@@ -329,6 +329,72 @@ mod tests {
         reject(&data);
     }
 
+    struct Counted<'a> {
+        cursor: Cursor<&'a [u8]>,
+        bytes: usize,
+    }
+
+    impl Read for Counted<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = self.cursor.read(buffer)?;
+            self.bytes += count;
+            Ok(count)
+        }
+    }
+
+    impl Seek for Counted<'_> {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.cursor.seek(position)
+        }
+    }
+
+    fn reject_before_payload(data: &[u8], expected: &str) {
+        for inspect in [true, false] {
+            let mut reader = Counted { cursor: Cursor::new(data), bytes: 0 };
+            let error = if inspect {
+                transfer::inspect(&mut reader).unwrap_err()
+            } else {
+                transfer::read(&mut reader, 0).unwrap_err()
+            };
+            assert_eq!(error.to_string(), expected);
+            assert!(reader.bytes < 256 * 1024, "read {} bytes", reader.bytes);
+        }
+    }
+
+    #[test]
+    fn bounds_directory_before_allocating_names_or_skipping_fields() {
+        let mut data = package(&[("a/song.json", SONG), ("a/audio.wav", b"x")]);
+        let footer = data.len() - 22;
+        let central = zip::ZipArchive::new(Cursor::new(&data))
+            .unwrap()
+            .central_directory_start() as usize;
+        for field in [28, 30, 32] {
+            let mut altered = data.clone();
+            altered[central + field..central + field + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+            reject_before_payload(&altered, "ZIP entry exceeds directory bounds");
+        }
+        data[footer + 12..footer + 16].copy_from_slice(&(16 * 1024 * 1024 + 1u32).to_le_bytes());
+        reject_before_payload(&data, "ZIP directory too large");
+    }
+
+    #[test]
+    fn ignores_zip64_signatures_in_stored_audio() {
+        let mut audio = vec![0; 1024 * 1024 + 4096];
+        let at = audio.len() - 512;
+        audio[at..at + 4].copy_from_slice(b"PK\x06\x07");
+        audio[at + 20..at + 24].copy_from_slice(b"PK\x05\x06");
+        audio[at + 32..at + 36].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut data = package(&[("a/song.json", SONG), ("a/audio.wav", &audio)]);
+        let footer = data.len() - 22;
+        data[footer + 20..].copy_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(b"ums");
+        let mut reader = Counted { cursor: Cursor::new(&data), bytes: 0 };
+        let items = transfer::inspect(&mut reader).unwrap();
+        assert_eq!(items[0].bytes, audio.len() as u64);
+        assert!(reader.bytes < 256 * 1024, "read {} bytes", reader.bytes);
+        assert_eq!(transfer::read(Cursor::new(&data), 0).unwrap().1, audio);
+    }
+
     #[test]
     fn bounds_zip64_extensible_sector_before_parsing() {
         for length in [16, 1024 * 1024 + 1] {
@@ -344,12 +410,7 @@ mod tests {
                 assert_eq!(transfer::inspect(Cursor::new(&data)).unwrap().len(), 1);
                 assert_eq!(transfer::read(Cursor::new(&data), 0).unwrap().1, b"x");
             } else {
-                for error in [
-                    transfer::inspect(Cursor::new(&data)).unwrap_err(),
-                    transfer::read(Cursor::new(&data), 0).unwrap_err(),
-                ] {
-                    assert_eq!(error.to_string(), "ZIP64 extensible metadata too large");
-                }
+                reject_before_payload(&data, "ZIP64 extensible metadata too large");
             }
         }
     }
@@ -385,6 +446,26 @@ mod tests {
             transfer::read(Cursor::new(&data), 0).unwrap_err(),
         ] {
             assert_eq!(error.to_string(), "Invalid audio storage or size");
+        }
+    }
+
+    #[test]
+    fn bounds_compressed_manifest_input_individually_and_in_total() {
+        for (count, compressed) in [(1, 2 * 1024 * 1024u32), (17, 1024 * 1024u32)] {
+            let names: Vec<_> = (0..count).map(|i| format!("{i}/song.json")).collect();
+            let entries: Vec<_> = names.iter().map(|name| (name.as_str(), SONG)).collect();
+            let mut data = package(&entries);
+            let zip = zip::ZipArchive::new(Cursor::new(&data)).unwrap();
+            let mut offsets = Vec::new();
+            for index in 0..zip.len() {
+                let file = zip.by_index_data(index).unwrap();
+                offsets.push(file.header_start() as usize + 18);
+                offsets.push(file.central_header_start() as usize + 20);
+            }
+            for offset in offsets {
+                data[offset..offset + 4].copy_from_slice(&compressed.to_le_bytes());
+            }
+            reject_before_payload(&data, "Compressed song metadata too large");
         }
     }
 
