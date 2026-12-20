@@ -1,9 +1,17 @@
 #[macro_use]
 pub mod studio_log;
 mod adapters;
+mod native_adapter_library;
 mod acpp_install;
 mod community;
-mod components;
+#[path = "."]
+mod component_store {
+    pub(crate) mod components;
+}
+mod components {
+    pub(crate) use crate::component_store::components::*;
+    pub(crate) use crate::native_adapter_library::adapter_index;
+}
 #[doc(hidden)]
 mod diagnostics;
 mod problem;
@@ -2159,6 +2167,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/reback/start", post(reback::start))
         .route("/v1/reback/cancel", post(reback::cancel))
         .route("/v1/adapters", get(list_adapters))
+        .merge(native_adapter_library::routes().with_state(state.adapters.clone()))
         .route("/v1/adapters/import", post(import_adapter))
         .route("/v1/adapters/import-folder", post(import_adapter_folder))
         .route("/v1/adapters/cancel", post(cancel_adapter_download))
