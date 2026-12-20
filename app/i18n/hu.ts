@@ -2069,6 +2069,7 @@ export const hu = {
     tracksReady_one: '{count} sáv elkészült',
     tracksReady_few: '{count} sáv elkészült',
     tracksReady_many: '{count} sáv elkészült',
+    tracksReady_two: '{count} sáv elkészült',
     tracksReady_other: '{count} sáv elkészült',
     legacyLibraryWhat: 'Másolandó elemek',
     legacyLibraryEverything: 'minden',

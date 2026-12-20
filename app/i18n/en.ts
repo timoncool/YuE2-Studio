@@ -1236,6 +1236,7 @@ export const en = {
     tracksReady_one: '{count} track ready',
     tracksReady_few: '{count} tracks ready',
     tracksReady_many: '{count} tracks ready',
+    tracksReady_two: '{count} tracks ready',
     tracksReady_other: '{count} tracks ready',
     stageGeneratingAudio: 'Generating audio…',
     searchLocalHint: 'Searches the local Music3 library on this machine: titles, captions, lyrics and tags.',
