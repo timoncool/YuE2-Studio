@@ -166,3 +166,75 @@ it('folds the log of a run under a Disclosure', async () => {
     await unmount();
   }
 });
+
+const stoppedRun = {
+  id: 'run', engine: 'yue2', dataset_id: 'set', dataset_name: 'Test songs', name: 'Run', trigger: '', status: 'failed',
+  stage: 'prepare', stages: ['prepare'], recipe: {}, steps: [], checkpoints: [], installed: [], error: 'prepare stopped (exit code: 1)',
+};
+const tooLong = 'YuE2 native preparation: every track exceeds the YuE2 context; none can train';
+const writeFailure = 'YuE2 native preparation: cannot write dataset manifest: C:/private/songs.json';
+
+it('uses only the last native reason in each old run and keeps log paths out of Details', async () => {
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [
+    { ...stoppedRun, log: [tooLong, writeFailure, 'Safetensors ' + tooLong] },
+    { ...stoppedRun, id: 'next', error: 'prepare stopped (exit status: 1)', log: [writeFailure, tooLong] },
+    { ...stoppedRun, id: 'empty', log: [] },
+    { ...stoppedRun, id: 'missing' },
+    { ...stoppedRun, id: 'unknown', log: [tooLong, 'YuE2 native preparation: unknown', 'progress ' + writeFailure] },
+  ] });
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    const notes = host.querySelectorAll('[role="alert"]');
+    expect(notes).toHaveLength(5);
+    expect(notes[0].textContent).toContain('Check write permissions and free disk space');
+    expect(notes[1].textContent).toContain('Shorten them or split them');
+    for (const note of [...notes].slice(2)) {
+      expect(note.textContent).toContain('Open the log for this run below');
+    }
+    expect(host.querySelector('details')?.open).toBe(false);
+    expect(host.querySelector('details')?.textContent).toContain(writeFailure);
+    await press('Details');
+    expect(notes[0].textContent).toContain(stoppedRun.error);
+    expect(notes[0].textContent).not.toContain('private');
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  ['cannot create payload directory: C:/private', 'Check write permissions'],
+  ['YuE2 native preparation: cannot write prepared latent payload C:/private', 'Check write permissions'],
+  ['unknown error C:/private', 'Open the log for this run below'],
+])('prefers the explicit error over conflicting log lines: %s', async (reason, hint) => {
+  const run = { ...stoppedRun, error: stoppedRun.error + ': ' + reason, log: [writeFailure, tooLong] };
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [run] });
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    const note = host.querySelector('[role="alert"]');
+    expect(note?.textContent).toContain(hint);
+    expect(note?.textContent).not.toContain('private');
+    await press('Details');
+    expect(note?.textContent).toContain(run.error);
+  } finally {
+    await unmount();
+  }
+});
+
+it('keeps the default hint for other engines, statuses, stages and exit codes', async () => {
+  const runs = [
+    { engine: 'hotstep' }, { status: 'cancelled' }, { status: 'running' },
+    { stage: 'train' }, { error: 'train stopped (exit code: 1)' }, { error: 'prepare stopped (exit code: 2)' },
+  ].map((change, index) => ({ ...stoppedRun, id: String(index), log: [tooLong], ...change }));
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs });
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    const notes = host.querySelectorAll('[role="alert"]');
+    expect(notes).toHaveLength(runs.length);
+    for (const note of notes) expect(note.textContent).toContain('What to do: copy the text');
+  } finally {
+    await unmount();
+  }
+});

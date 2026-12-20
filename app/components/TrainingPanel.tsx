@@ -9,6 +9,7 @@ import { Notice } from './kit/Notice';
 import { Skeleton } from './kit/Skeleton';
 import { failureStrings } from '../i18n/failures';
 import { trainingPanelStrings } from '../i18n/training';
+import { trainingPreparationStrings } from '../i18n/trainingPreparation';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Play, Plus, RotateCcw, Square, Trash2, Wand2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -1089,6 +1090,28 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
   );
 };
 
+function preparationHint(run: TrainingRun, language: keyof typeof trainingPreparationStrings) {
+  if (run.engine !== 'yue2' || run.status !== 'failed' || !run.error) return;
+  if (run.stage && run.stage !== 'prepare') return;
+  const stopped = /^prepare stopped \(exit (?:code|status): 1\)(?:: (.+))?$/.exec(run.error);
+  if (!stopped) return;
+
+  const prefix = 'YuE2 native preparation: ';
+  let reason = stopped[1];
+  if (!reason && run.log) {
+    for (const line of run.log) {
+      if (line.startsWith(prefix)) reason = line;
+    }
+  }
+  if (reason?.startsWith(prefix)) reason = reason.slice(prefix.length);
+  const hints = trainingPreparationStrings[language];
+  if (reason === 'every track exceeds the YuE2 context; none can train') return hints.context;
+  if (reason && /^cannot (?:write dataset manifest|create payload directory|write prepared latent payload)(?:$|[: ])/.test(reason)) {
+    return hints.write;
+  }
+  return hints.log;
+}
+
 const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, onChanged, onError, onDelete }) => {
   const { t, tt } = useStrings();
   const [preparingTakes, setPreparingTakes] = useState(false);
@@ -1262,7 +1285,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
 
       {!running && <ContinueRun run={run} onChanged={onChanged} onError={onError} />}
 
-      {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} /></div>}
+      {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} hint={preparationHint(run, language)} /></div>}
       {run.log && run.log.length > 0 && (
         <Disclosure className="mt-2" title={t('trainingLog')}>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-600 dark:bg-black/30 dark:text-zinc-400">{run.log.join('\n')}</pre>
