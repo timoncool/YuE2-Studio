@@ -377,6 +377,15 @@ impl Installation {
         profile: &Profile,
         replay: Option<&serde_json::Value>,
     ) -> Result<Launch> {
+        self.launch_profile_with(profile, replay, |source, target| fs::hard_link(source, target))
+    }
+
+    fn launch_profile_with(
+        &self,
+        profile: &Profile,
+        replay: Option<&serde_json::Value>,
+        hard_link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Launch> {
         let executable = self
             .executable
             .as_ref()
@@ -389,7 +398,14 @@ impl Installation {
             })?;
         let (source, _) = self.profile_root(profile);
         let adapters_root = self.adapter_root(source, replay)?;
-        let models_root = profile.prepare_directory(source)?;
+        let (models_root, direct_revision) = profile.prepare_directory_with(source, hard_link)?;
+        // Launch equality controls server reuse. Direct roots lack the revision
+        // in their path, so keep a separate server log for each such revision.
+        let logs = self.data_root.join("logs");
+        let log_path = match direct_revision {
+            Some(revision) => logs.join(format!("ace-server-{revision:016x}.log")),
+            None => logs.join("ace-server.log"),
+        };
         let managed = crate::native_music_runtime::installed(&self.data_root, ENGINE_ID)
             .is_some_and(|path| path == *executable);
         let mut device = std::env::var("ACE_DEVICE").ok().filter(|value| !value.trim().is_empty());
@@ -407,7 +423,7 @@ impl Installation {
             device,
             cuda_backend,
             managed_data_root: managed.then(|| self.data_root.clone()),
-            log_path: self.data_root.join("logs").join("ace-server.log"),
+            log_path,
         })
     }
 }
@@ -433,18 +449,20 @@ impl Profile {
         }
     }
 
+    #[cfg(test)]
+    fn prepare_directory(&self, root: &Path) -> Result<PathBuf> {
+        self.prepare_directory_with(root, |source, target| fs::hard_link(source, target))
+            .map(|(directory, _)| directory)
+    }
+
     /// The ACE server picks the first text encoder found in its model directory.
     /// Give it one file per role. Keep the view beside the source weights so
     /// opening a profile adds directory entries without duplicating weights.
-    fn prepare_directory(&self, root: &Path) -> Result<PathBuf> {
-        self.prepare_directory_with(root, |source, target| fs::hard_link(source, target))
-    }
-
     fn prepare_directory_with(
         &self,
         root: &Path,
         hard_link: impl Fn(&Path, &Path) -> std::io::Result<()>,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, Option<u64>)> {
         let status = self.status(root);
         if !status.ready {
             bail!(
@@ -483,9 +501,10 @@ impl Profile {
             sources.push((weight, path, metadata.modified()?));
         }
 
+        let revision = revision.finish();
         let directory =
             root.join(".studio-profiles")
-                .join(format!("{}-{:016x}", self.id, revision.finish()));
+                .join(format!("{}-{revision:016x}", self.id));
         fs::create_dir_all(&directory)
             .with_context(|| format!("create the ACE-Step profile view {}", directory.display()))?;
         for (weight, source, modified) in sources {
@@ -494,7 +513,7 @@ impl Profile {
                 let unsupported = error.kind() == std::io::ErrorKind::Unsupported
                     || (cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50)));
                 if unsupported && self.unambiguous_root(&root)? {
-                    return Ok(root);
+                    return Ok((root, Some(revision)));
                 }
                 if error.kind() != std::io::ErrorKind::AlreadyExists {
                     return Err(error).with_context(|| format!("link {} into {}. ACE-Step profile files must be on the model directory's volume, which must support hard links and be writable; ACE_MODELS_ROOT can point to the actual weight directory", source.display(), directory.display()));
@@ -524,7 +543,7 @@ impl Profile {
                 );
             }
         }
-        Ok(directory)
+        Ok((directory, None))
     }
 
     fn unambiguous_root(&self, root: &Path) -> Result<bool> {
@@ -615,16 +634,46 @@ mod tests {
             profile.prepare_directory_with(root, |_, _| Err(Error::from(kind)))
         };
         let canonical = root.canonicalize().unwrap();
-        assert_eq!(prepare(ErrorKind::Unsupported).unwrap(), canonical);
+        assert_eq!(prepare(ErrorKind::Unsupported).unwrap().0, canonical);
         #[cfg(windows)]
         for code in [1, 50] {
             let result = profile.prepare_directory_with(root, |_, _| Err(Error::from_raw_os_error(code)));
-            assert_eq!(result.unwrap(), canonical);
+            assert_eq!(result.unwrap().0, canonical);
         }
         let denied = prepare(ErrorKind::PermissionDenied).unwrap_err();
         assert_eq!(denied.downcast_ref::<Error>().unwrap().kind(), ErrorKind::PermissionDenied);
         fs::write(root.join("another.GGUF"), b"abc").unwrap();
         assert!(prepare(ErrorKind::Unsupported).is_err());
+    }
+
+    #[test]
+    fn direct_launch_identity_changes_when_weights_change_in_place() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let executable = root.join("ace-server");
+        fs::write(&executable, b"fixture").unwrap();
+        let installation = installation_from(
+            root, root.join("package"), Some(executable), None, Some(root.to_owned()), &[],
+        );
+        let profile = test_profile();
+        for weight in profile.weights {
+            fs::write(root.join(weight.name), b"abc").unwrap();
+        }
+        let launch = || {
+            installation.launch_profile_with(&profile, None, |_, _| {
+                Err(std::io::ErrorKind::Unsupported.into())
+            }).unwrap()
+        };
+        let first = launch();
+        assert_eq!(first, launch());
+        let encoder = root.join("encoder.gguf");
+        let modified = fs::metadata(&encoder).unwrap().modified().unwrap();
+        fs::write(&encoder, b"xyz").unwrap();
+        fs::File::options().write(true).open(&encoder).unwrap()
+            .set_modified(modified + std::time::Duration::from_secs(5)).unwrap();
+        let second = launch();
+        assert_eq!(first.models_root, second.models_root);
+        assert_ne!(first, second);
     }
 
     #[test]
