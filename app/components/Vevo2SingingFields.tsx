@@ -46,7 +46,7 @@ const modelStrings = {
   sl: { folder: 'Mapa uteži', set: 'Izberite mapo', reset: 'Uporabi mapo studia', terms: 'Pogoji izvirnega modela', have: 'Ali uteži že imate?', failure: 'Mape Vevo2 ni bilo mogoče shraniti.' },
 };
 
-export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
+export function Vevo2ModelDirectory({ directory, onChanged }: {
   directory: string;
   licenseUrl?: string;
   onChanged: () => void;
@@ -78,7 +78,6 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
 
   return (
     <>
-    {licenseUrl && <a href={licenseUrl} target="_blank" rel="noreferrer" className="block text-xs underline">{strings.terms}</a>}
     {directory ? <div className="grid gap-1 text-xs">
       <FieldLabel>{strings.folder}</FieldLabel>
       <p className="break-all font-mono text-zinc-700 dark:text-zinc-200">{directory}</p>

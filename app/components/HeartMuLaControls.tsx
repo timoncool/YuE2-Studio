@@ -4,7 +4,6 @@ import { apiUrl } from '../services/apiBase';
 import { formatGigabytes } from '../services/fileSize';
 import { queryClient, useCatalogue, type CatalogueModel } from '../services/studioQueries';
 import { useI18n } from '../context/I18nContext';
-import { nativeMusicSourceStrings } from '../i18n/musicSource';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { WorkProgress } from './WorkProgress';
@@ -154,7 +153,7 @@ export type AudioInstallAttempt = { model: string; url: string } & (
   { phase: 'starting' } | { phase: 'pending'; updates: number; cancelled?: true }
 );
 
-export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallTarget & {
+export function AudioCppModelInstall({ model, bytes, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallTarget & {
   bytes: number;
   licenseUrl?: string;
   language: string;
@@ -302,6 +301,9 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
     }
   }
 
+  const catalogueError = !offline && !managedByWindow && catalogue.error && !(catalogue.error instanceof TypeError);
+  if (!busy && !(ready ? windowRow : canInstall) && !catalogueError && !installError) return null;
+
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
   const gb = (value: number) => formatGigabytes(value, language);
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
@@ -315,11 +317,10 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
     )}
     {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling}
       onClick={() => void cancel()} />}
-    {!offline && !managedByWindow && catalogue.error && !(catalogue.error instanceof TypeError) && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
+    {catalogueError && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
     {installError && <FailureNote compact failure={installError} onClose={() => {
       if (error) setError(null);
       else setDismissedDownload(download);
     }} />}
-    {licenseUrl && <a href={licenseUrl} target="_blank" rel="noreferrer" className="block underline">{(nativeMusicSourceStrings[language as keyof typeof nativeMusicSourceStrings] ?? nativeMusicSourceStrings.en).modelLicense}</a>}
   </div>;
 }

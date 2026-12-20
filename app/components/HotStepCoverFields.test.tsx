@@ -24,12 +24,15 @@ it('labels both cover selectors and their actions in Slovenian', () => {
     expect(host.textContent).toContain('Prepiši melodijo in akorde po posluhu');
     expect(host.textContent).toContain('Notni zapis priredbe (ABC)');
     expect(host.textContent).toContain('Namesti HOT-Step in uteži za priredbe');
+    expect(host.textContent).not.toContain('Nekomercialni pogoji');
+    expect(host.querySelector('a[href$="/MODEL_LICENSE"]')).toBeNull();
     mocks.useI18n.mockReturnValueOnce({ language: 'sl' });
     act(() => root.render(<MuLaCoverFields value="" onChange={vi.fn()} onInstall={vi.fn()}
       missingSoxr controlClassName="" />));
     expect(host.querySelector('[role="combobox"]')?.getAttribute('aria-label')).toBe('Izvirna pesem');
     expect(host.textContent).toContain('Namesti prevzorčevalnik');
-    expect(host.textContent).toContain('Nekomercialni pogoji za uteži in rezultate');
+    expect(host.textContent).not.toContain('Nekomercialni pogoji');
+    expect(host.querySelector('a[href$="/MODEL_LICENSE"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     mocks.useI18n.mockReset();

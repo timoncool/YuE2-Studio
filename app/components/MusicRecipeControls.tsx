@@ -18,16 +18,12 @@ import { SliderField } from './kit/SliderField';
 import { recipeFieldHint } from '../i18n/recipeFieldHints';
 
 export function RecipeAttribution({ recipe }: { recipe: MusicRecipe }) {
-  const { language } = useI18n();
   const credit = recipe.attribution;
   if (!credit) return null;
   return <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
     {/^https:\/\//i.test(credit.url)
       ? <a className="underline" href={credit.url} target="_blank" rel="noreferrer">{credit.name}</a>
       : credit.name}
-    {/^https:\/\//i.test(credit.license) && <a className="underline" href={credit.license} target="_blank" rel="noreferrer">
-      {nativeMusicSourceStrings[language].modelLicense}
-    </a>}
   </div>;
 }
 

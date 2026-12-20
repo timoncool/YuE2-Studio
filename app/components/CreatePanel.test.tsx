@@ -2963,7 +2963,8 @@ it('offers one unknown family across runtimes and quants, and sends only declare
   click(entries[0]);
   await flush();
   expect(modelPill().textContent).toContain('Night Singer');
-  expect(host.querySelector('a[href="https://night.test/license"]')).toBeTruthy();
+  expect(host.querySelector('a[href="https://night.test"]')?.textContent).toBe('Night');
+  expect(host.querySelector('a[href="https://night.test/license"]')).toBeNull();
   const routes = engineRadios();
   expect(routes.map(radio => radio.textContent)).toEqual(['audio.cpp', 'Night Runtime']);
   expect(createHeld()).toBe(true);
@@ -3438,7 +3439,8 @@ it('uses a saved Vevo2 weights folder without offering a conversion download', a
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
   await flush();
   expect(createHeld()).toBe(true);
-  expect(host.querySelector(`a[href="${license}"]`)?.textContent).toBe('Original model terms');
+  expect(host.querySelector(`a[href="${license}"]`)).toBeNull();
+  expect(host.textContent).not.toContain('Original model terms');
   click(buttonNamed('Choose folder')!);
   await flush();
   expect(directory).toBe(local);
@@ -4648,7 +4650,7 @@ it.each([
   expect(host.textContent).not.toContain(file);
   expect(buttonNamed(`Download ${model.name} — ${(model.missing_bytes / 2 ** 30).toFixed(1)} GB`)).toBeDefined();
   expect(host.querySelector(`a[href="${model.package_url}"]`)).toBeNull();
-  expect(host.querySelector(`a[href="${model.license_url}"]`)).not.toBeNull();
+  expect(host.querySelector(`a[href="${model.license_url}"]`)).toBeNull();
   expect(createHeld()).toBe(true);
   expect(sent).toHaveLength(0);
 });
@@ -4719,7 +4721,7 @@ it('shows the MuLaCover weights and resampler steps independently', async () => 
   await flush();
   expect(buttonNamed('Download MuLaCover — 7.7 GB')).toBeDefined();
   expect(host.querySelector(`a[href="${package_url}"]`)).toBeNull();
-  expect(host.querySelectorAll(`a[href="${license_url}"]`)).toHaveLength(1);
+  expect(host.querySelector(`a[href="${license_url}"]`)).toBeNull();
   expect(buttonNamed('Install resampler')).toBeDefined();
   expect(createHeld()).toBe(true);
 

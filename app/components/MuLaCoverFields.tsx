@@ -58,8 +58,6 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
           const score = pick?.song?.generationParams?.abc;
           onChange(pick?.songId ?? '', typeof score === 'string' ? score : '');
         }} />
-      <a className="text-xs underline" target="_blank" rel="noreferrer"
-        href="https://github.com/HeartMuLa/MuLaCover/blob/e27fa7fa0da7c9817879cc6210cc5693f9327946/MODEL_LICENSE">{text.license}</a>
       {missingSoxr && <div>
         <button type="button" className="text-xs underline disabled:opacity-50" disabled={installing}
           onClick={() => void install()}>{installing ? text.installing : text.install}</button>

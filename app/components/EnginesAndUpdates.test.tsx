@@ -489,7 +489,8 @@ it('groups catalogue variants by family and retains unknown models under their t
     expect(grouped[0].textContent).toContain('Night Runtime');
     expect(grouped[0].textContent).toContain('BF16');
     expect(grouped[0].textContent).toContain('Q8');
-    expect(grouped[0].parentElement?.querySelector('a[href="https://night.test/license"]')).toBeTruthy();
+    expect(grouped[0].parentElement?.querySelector('a[href="https://night.test"]')?.textContent).toBe('Night');
+    expect(grouped[0].parentElement?.querySelector('a[href="https://night.test/license"]')).toBeNull();
     const family = instrumental.querySelectorAll('ul[aria-label="Stable Audio 3"]');
     expect(family).toHaveLength(1);
     expect(family[0].previousElementSibling?.textContent).toBe('Stable Audio 3');
