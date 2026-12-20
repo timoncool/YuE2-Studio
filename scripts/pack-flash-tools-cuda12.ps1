@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ToolsSha256,
     [Parameter(Mandatory)][string]$BackendZip,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$BackendSha256,
+    [Parameter(Mandatory)][string]$CudaRuntime,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$CudaRuntimeSha256,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$Commit,
     [Parameter(Mandatory)][string]$OutputZip
 )
@@ -70,10 +72,12 @@ $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 if (Test-Path -LiteralPath $outputPath) { throw "Output already exists: $outputPath" }
 $temporary = Join-Path ([Path]::GetDirectoryName($outputPath)) ([Path]::GetRandomFileName())
 $archives = [Collections.Generic.List[ZipArchive]]::new()
-$toolsStream = $backendStream = $null
+$toolsStream = $backendStream = $runtimeStream = $null
 try {
     $toolsStream = [File]::OpenRead((Get-Item -LiteralPath $ToolsZip).FullName)
     $backendStream = [File]::OpenRead((Get-Item -LiteralPath $BackendZip).FullName)
+    $runtimeStream = [File]::OpenRead((Get-Item -LiteralPath $CudaRuntime).FullName)
+    if ($runtimeStream.Length -eq 0) { throw "Empty CUDA runtime: $CudaRuntime" }
     $tools = Get-VerifiedEntries $toolsStream $ToolsSha256 $toolsFiles
     $backend = Get-VerifiedEntries $backendStream $BackendSha256 $backendFiles
     # These entries are not streamed into the output ZIP.
@@ -127,13 +131,25 @@ try {
         try {
             $zip = [ZipArchive]::new($file, [ZipArchiveMode]::Create, $true)
             try {
-                foreach ($name in $toolsFiles) {
+                foreach ($name in $toolsFiles + 'cudart64_12.dll') {
                     $entry = $zip.CreateEntry($name)
                     $entry.LastWriteTime = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
                     $destination = $entry.Open()
                     try {
                         if ($name -eq 'runtime.json') {
                             $destination.Write($stampBytes, 0, $stampBytes.Length)
+                        } elseif ($name -eq 'cudart64_12.dll') {
+                            $digest = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+                            try {
+                                $buffer = [byte[]]::new(128KB)
+                                while (($count = $runtimeStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                                    $digest.AppendData($buffer, 0, $count)
+                                    $destination.Write($buffer, 0, $count)
+                                }
+                                if ($runtimeStream.Position -eq 0 -or [Convert]::ToHexString($digest.GetHashAndReset()) -ne $CudaRuntimeSha256) {
+                                    throw "SHA256 mismatch or empty CUDA runtime: $CudaRuntime"
+                                }
+                            } finally { $digest.Dispose() }
                         } else {
                             $source = if ($name -in 'ggml-cuda.dll', 'CUDA-LICENSE.txt') { $backend[$name] } else { $tools[$name] }
                             Copy-VerifiedEntry $source $destination
@@ -157,6 +173,7 @@ try {
     $result
 } finally {
     foreach ($archive in $archives) { $archive.Dispose() }
+    if ($runtimeStream) { $runtimeStream.Dispose() }
     if ($backendStream) { $backendStream.Dispose() }
     if ($toolsStream) { $toolsStream.Dispose() }
 }

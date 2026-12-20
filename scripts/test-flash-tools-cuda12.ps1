@@ -98,11 +98,17 @@ try {
     $valid = @{
         ToolsZip = Join-Path $root 'Tools.zip'
         BackendZip = Join-Path $root 'Backend.zip'
+        CudaRuntime = Join-Path $root 'redistributable fixture.bin'
         Commit = $commit
         OutputZip = Join-Path $root 'Flash.zip'
     }
     $valid.ToolsSha256 = Write-Fixture $valid.ToolsZip $tools
     $valid.BackendSha256 = Write-Fixture $valid.BackendZip $backend
+    $runtimeBytes = [byte[]]::new(128KB + 3)
+    $runtimeBytes[0] = 12
+    $runtimeBytes[-1] = 255
+    [File]::WriteAllBytes($valid.CudaRuntime, $runtimeBytes)
+    $valid.CudaRuntimeSha256 = (Get-FileHash -LiteralPath $valid.CudaRuntime).Hash.ToLowerInvariant()
     $report = & $packer @valid | ConvertFrom-Json
     $hash = (Get-FileHash -LiteralPath $valid.OutputZip).Hash.ToLowerInvariant()
     if ($report.zip -cne $valid.OutputZip -or $report.commit -cne $commit -or
@@ -112,12 +118,16 @@ try {
     $expectedStamp = $stampTemplate.Replace('"root-build"', '"cuda12"')
     $zip = [ZipFile]::OpenRead($valid.OutputZip)
     try {
-        if (Compare-Object @($tools.Keys) $zip.Entries.FullName -CaseSensitive) { throw 'Wrong inventory' }
+        $expectedNames = @($tools.Keys) + 'cudart64_12.dll'
+        if ($zip.Entries.Count -ne 21 -or (Compare-Object $expectedNames $zip.Entries.FullName -CaseSensitive)) {
+            throw 'Wrong inventory'
+        }
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName
             $expected = switch ($name) {
                 'runtime.json' { [Text.Encoding]::UTF8.GetBytes($expectedStamp) }
                 'ggml-cuda.dll' { $backend[$name] }
+                'cudart64_12.dll' { $runtimeBytes }
                 'CUDA-LICENSE.txt' { $backend[$name] }
                 default { $tools[$name] }
             }
@@ -139,13 +149,23 @@ try {
     & $packer @second | Out-Null
     if ((Get-FileHash -LiteralPath $second.OutputZip).Hash -ne $hash -or
         (Get-FileHash -LiteralPath $valid.ToolsZip).Hash -ne $valid.ToolsSha256 -or
-        (Get-FileHash -LiteralPath $valid.BackendZip).Hash -ne $valid.BackendSha256) {
+        (Get-FileHash -LiteralPath $valid.BackendZip).Hash -ne $valid.BackendSha256 -or
+        (Get-FileHash -LiteralPath $valid.CudaRuntime).Hash -ne $valid.CudaRuntimeSha256) {
         throw 'Non-repeatable package or modified inputs'
     }
-    Write-Output "OK: $($tools.Count) files, bytes, stamp, report, repeatability and unchanged inputs"
+    Write-Output "OK: $($expectedNames.Count) files, bytes, stamp, report, repeatability and unchanged inputs"
 
     Assert-Rejected toolsHash Parameters { $args[0].ToolsSha256 = '0' * 64 }
     Assert-Rejected backendHash Parameters { $args[0].BackendSha256 = '0' * 64 }
+    Assert-Rejected runtimeHash Parameters { $args[0].CudaRuntimeSha256 = '0' * 64 }
+    Assert-Rejected missingRuntime Parameters { $args[0].CudaRuntime = Join-Path $root 'missing.bin' }
+    Assert-Rejected emptyRuntime Parameters {
+        $args[0].CudaRuntime = Join-Path $root 'empty.bin'
+        [File]::WriteAllBytes($args[0].CudaRuntime, [byte[]]@())
+        $args[0].CudaRuntimeSha256 = (Get-FileHash -LiteralPath $args[0].CudaRuntime).Hash
+    }
+    Assert-Rejected toolsRuntime Tools { $args[0]['cudart64_12.dll'] = $runtimeBytes }
+    Assert-Rejected backendRuntime Backend { $args[0]['cudart64_12.dll'] = $runtimeBytes }
     Assert-Rejected commit Parameters { $args[0].Commit = 'b' * 40 }
     Assert-Rejected occupied Parameters { $args[0].OutputZip = $valid.OutputZip }
     Assert-Rejected license Backend { $args[0]['LICENSE'] = [byte[]](1, 2) }
