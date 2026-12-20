@@ -152,6 +152,10 @@ pub struct Recipe {
     pub grad_accum: u32,
     /// Warmup updates, fixed when the run starts so a continuation keeps them.
     pub warmup: u32,
+    /// Keep the joint trainer's activation tape in host memory.
+    pub low_vram: bool,
+    /// Planner window in frames for tuned runs; zero uses the whole song.
+    pub ar_crop_frames: u32,
 }
 
 fn tuned_preset() -> String {
@@ -169,6 +173,7 @@ pub const PRESETS: [(&str, u32, u32, u32); 3] = [("fast", 100, 4, 10), ("balance
 /// The decoder window of a base-matched run, 60 s: HOT-Step's presets crop
 /// to it since a blind test scored it level with whole songs.
 const BASE_MATCHED_DECODER_CROP: &str = "1500";
+const MAX_AR_CROP_FRAMES: u32 = 15_000;
 
 /// The adapter every base-matched preset trains: LoKr dim 128, factor 4,
 /// alpha 256.
@@ -196,6 +201,8 @@ impl Default for Recipe {
             cursor_weight: 0.08,
             grad_accum: 4,
             warmup: 0,
+            low_vram: false,
+            ar_crop_frames: 0,
         }
     }
 }
@@ -290,6 +297,17 @@ pub fn recipe_fields() -> Vec<RecipeField> {
     ]
 }
 
+/// Additional settings for trainers verified to support host tape and AR cropping.
+pub fn memory_recipe_fields() -> Vec<RecipeField> {
+    vec![
+        toggle("low_vram", "stop"),
+        RecipeField {
+            shown_when: [Some(FieldCondition { field: "preset", values: &["tuned"] }), None],
+            ..integer("ar_crop_frames", "window", 0.0, f64::from(MAX_AR_CROP_FRAMES), 500.0)
+        },
+    ]
+}
+
 impl Recipe {
     /// The recipe the trainer runs for a dataset of `songs`: by epochs, the
     /// steps are the epochs times the songs and nothing stops it earlier.
@@ -304,6 +322,7 @@ impl Recipe {
             recipe.target_kl = 0.0;
             recipe.lyric_timing = false;
             recipe.cursor_weight = 0.0;
+            recipe.ar_crop_frames = 0;
             // the base's joint phase warmed up over about 3% of its updates
             recipe.warmup = ((f64::from(*updates) * 0.03).round() as u32).max(1);
             return recipe;
@@ -332,6 +351,14 @@ impl Recipe {
         if self.grad_accum == 0 {
             return Err("songs per update must be at least 1".into());
         }
+        if !self.base_matched() && self.ar_crop_frames > 0 {
+            if self.ar_crop_frames > MAX_AR_CROP_FRAMES {
+                return Err(format!("planner window must not exceed {MAX_AR_CROP_FRAMES} frames"));
+            }
+            if self.lyric_timing && self.cursor_weight > 0.0 {
+                return Err("planner cropping is incompatible with positive lyric timing weight".into());
+            }
+        }
         if !matches!(self.stop.as_str(), "kl" | "epochs") {
             return Err(format!("unknown stopping rule {}", self.stop));
         }
@@ -358,6 +385,19 @@ pub struct TrainingStage {
     /// The stage's name for the interface to translate.
     pub id: &'static str,
     pub args: Vec<OsString>,
+}
+
+/// The trainer checks for presence, so even an inherited "0" enables host tape.
+pub fn apply_training_memory(command: &mut std::process::Command, stage: &TrainingStage, low_vram: bool) {
+    if !stage.args.first().is_some_and(|arg| arg == "yue2-joint-train") {
+        return;
+    }
+    const HOST_TAPE: &str = "YUE2_AITK_HOST_TAPE";
+    if low_vram {
+        command.env(HOST_TAPE, "1");
+    } else {
+        command.env_remove(HOST_TAPE);
+    }
 }
 
 fn path(value: &Path) -> OsString {
@@ -416,6 +456,9 @@ fn train_args(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, 
         );
         train.extend([arg("--warmup"), text(&recipe.warmup.max(1)), arg("--grad-accum"), text(&recipe.grad_accum.max(1))]);
         return train;
+    }
+    if recipe.ar_crop_frames > 0 {
+        train.extend([arg("--ar-crop-frames"), text(&recipe.ar_crop_frames)]);
     }
     train.extend([
         arg("--optimizer"),
@@ -864,6 +907,94 @@ mod tests {
     fn a_run_saved_before_the_methods_was_trained_the_tuned_way() {
         let old: Recipe = serde_json::from_str(r#"{"stop":"kl","steps":750,"target_kl":1.4}"#).unwrap();
         assert_eq!((old.preset.as_str(), old.grad_accum), ("tuned", 1));
+        assert_eq!((old.low_vram, old.ar_crop_frames), (false, 0));
+    }
+
+    #[test]
+    fn only_tuned_keeps_the_planner_window_but_all_presets_keep_host_tape() {
+        let recipe = Recipe { preset: "tuned".into(), low_vram: true, ar_crop_frames: 1234, lyric_timing: false, ..Recipe::default() };
+        let saved = serde_json::to_string(&recipe).unwrap();
+        assert_eq!(serde_json::from_str::<Recipe>(&saved).unwrap(), recipe);
+        let tuned = recipe.for_songs(6);
+        assert!(tuned.low_vram);
+        assert_eq!(tuned.ar_crop_frames, 1234);
+        for (preset, ..) in PRESETS {
+            let fixed = Recipe { preset: preset.into(), ..recipe.clone() }.for_songs(6);
+            assert!(fixed.low_vram);
+            assert_eq!(fixed.ar_crop_frames, 0);
+        }
+    }
+
+    #[test]
+    fn planner_window_limits_apply_to_tuned_and_conflict_only_with_active_cursor_loss() {
+        let mut recipe = Recipe { preset: "tuned".into(), ..Recipe::default() };
+        assert!(recipe.check().is_ok());
+        recipe.ar_crop_frames = 1;
+        assert!(recipe.check().is_err());
+        recipe.cursor_weight = 0.0;
+        assert!(recipe.check().is_ok());
+        recipe.lyric_timing = false;
+        recipe.cursor_weight = 0.08;
+        recipe.ar_crop_frames = 15_000;
+        assert!(recipe.check().is_ok());
+        recipe.ar_crop_frames = 15_001;
+        assert!(recipe.check().is_err());
+        recipe.preset = "balanced".into();
+        assert!(recipe.check().is_ok());
+    }
+
+    #[test]
+    fn planner_window_changes_only_joint_training_and_its_continuation() {
+        let mut inputs = TrainingInputs {
+            audio: "a".into(),
+            models: "m".into(),
+            checkpoint: "base.safetensors".into(),
+            tokenizer: "t.gguf".into(),
+            companion: "c.safetensors".into(),
+            run: "r".into(),
+            vocals: "v".into(),
+            trigger: "sks".into(),
+            recipe: Recipe { preset: "tuned".into(), lyric_timing: false, ..Recipe::default() }.for_songs(6),
+        };
+        let whole = training_stages(&inputs);
+        assert!(!whole.last().unwrap().args.iter().any(|arg| arg == "--ar-crop-frames"));
+        inputs.recipe.ar_crop_frames = 1234;
+        inputs.recipe.low_vram = true;
+        let cropped = training_stages(&inputs);
+        assert_eq!(whole.len(), cropped.len());
+        for (before, after) in whole.iter().zip(&cropped) {
+            assert_eq!(before.id, after.id);
+            if before.id != "train" {
+                assert_eq!(before.args, after.args);
+            }
+        }
+        let resumed = continuation_stage(&inputs.checkpoint, &inputs.companion, &inputs.run, &inputs.recipe, Path::new("out"), Path::new("state"));
+        for stage in [cropped.last().unwrap(), &resumed] {
+            assert_eq!(stage.args.iter().filter(|arg| *arg == "--ar-crop-frames").count(), 1);
+            assert!(stage.args.windows(2).any(|pair| pair[0] == "--ar-crop-frames" && pair[1] == "1234"));
+            assert!(!stage.args.iter().any(|arg| arg == "--nar-crop-frames"));
+        }
+        inputs.recipe.preset = "fast".into();
+        let fixed = training_stages(&inputs);
+        let args = &fixed.last().unwrap().args;
+        assert!(!args.iter().any(|arg| arg == "--ar-crop-frames"));
+        assert!(args.windows(2).any(|pair| pair[0] == "--nar-crop-frames" && pair[1] == "1500"));
+    }
+
+    #[test]
+    fn host_tape_is_set_or_removed_only_for_the_joint_child() {
+        use std::ffi::OsStr;
+        let key = OsStr::new("YUE2_AITK_HOST_TAPE");
+        let joint = TrainingStage { id: "train", args: vec!["yue2-joint-train".into()] };
+        let other = TrainingStage { id: "train", args: vec!["yue2-prepare-aitk".into(), "yue2-joint-train".into()] };
+        for low_vram in [true, false] {
+            let mut child = std::process::Command::new("music-train");
+            child.env(key, "0");
+            apply_training_memory(&mut child, &other, low_vram);
+            assert_eq!(child.get_envs().collect::<Vec<_>>(), [(key, Some(OsStr::new("0")))]);
+            apply_training_memory(&mut child, &joint, low_vram);
+            assert_eq!(child.get_envs().collect::<Vec<_>>(), [(key, low_vram.then_some(OsStr::new("1")))]);
+        }
     }
 
     #[test]
@@ -954,10 +1085,20 @@ mod tests {
     }
 
     #[test]
+    fn memory_fields_are_separate_and_only_the_window_requires_tuned() {
+        assert!(!recipe_fields().iter().any(|field| matches!(field.key, "low_vram" | "ar_crop_frames")));
+        assert_eq!(serde_json::to_value(memory_recipe_fields()).unwrap(), serde_json::json!([
+            {"key":"low_vram", "group":"stop", "kind":"toggle"},
+            {"key":"ar_crop_frames", "group":"window", "kind":"integer", "min":0.0, "max":15000.0, "step":500.0,
+             "shown_when":[{"field":"preset", "values":["tuned"]}]}
+        ]));
+    }
+
+    #[test]
     fn every_recipe_setting_has_a_field() {
         let recipe = serde_json::to_value(Recipe::default()).unwrap();
         let keys: Vec<&str> = recipe.as_object().unwrap().keys().map(String::as_str).collect();
-        let fields: Vec<&str> = recipe_fields().iter().map(|field| field.key).collect();
+        let fields: Vec<&str> = recipe_fields().into_iter().chain(memory_recipe_fields()).map(|field| field.key).collect();
         // set by the method, not by hand
         let keys: Vec<&str> = keys.into_iter().filter(|key| !["grad_accum", "warmup"].contains(key)).collect();
         for key in &keys {
