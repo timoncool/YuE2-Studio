@@ -1,6 +1,9 @@
 import type { TranslationKey } from '../i18n/translations';
 
-const KNOWN = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other', 'instrumental'] as const;
+const KNOWN = [
+  'vocals', 'drums', 'bass', 'guitar', 'piano', 'other', 'instrumental',
+  'ac_guitar', 'e_guitar', 'wind', 'pitched_perc', 'keys', 'sitar', 'sfx', 'strings',
+] as const;
 const ALIASES: Record<string, (typeof KNOWN)[number]> = { voc: 'vocals' };
 
 /** The dictionary key of a stem's name; `null` for a stem the studio has no word for. */

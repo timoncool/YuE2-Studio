@@ -1,5 +1,6 @@
 import type { TranslationKey } from './translations';
 import { rebackStrings } from './reback';
+import { deformerStemStrings } from './deformerStems';
 
 export const de = {
   create: "Erstellen",
@@ -3361,4 +3362,5 @@ export const de = {
   describeByEarNotInstalled: 'MOSS-Music ist nicht installiert. Installiere zuerst die automatische Beschreibung auf der Trainingsseite.',
   describeByEarWorking: 'Aufnahme wird analysiert und Stil beschrieben… {seconds} s vergangen (MOSS kann länger als die Texterkennung brauchen).',
   ...rebackStrings.de,
+  ...deformerStemStrings('de'),
 } satisfies Record<TranslationKey, string>;
