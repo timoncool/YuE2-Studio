@@ -59,13 +59,14 @@ export function RecipePicker({ routes, route, selected, onSelect, control }: {
     {routes.length > 1 && <div className="space-y-1.5">
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{engine}</p>
       <CatalogSegments<string> fill label={engine} value={route.key} options={routes.map(r => {
+        if (r.profiles[0].recipe.family !== 'ace_music') return { value: r.key, label: r.label };
         const available = r.profiles.filter(recipeVariantAvailable);
         const details = new Set(available.map(profile => profile.recipe.variant));
         if (available.some(profile => profile.recipe.adapters)) details.add('LoRA');
         if (available.some(profile => profile.recipe.abc)) details.add('ABC');
         return {
           value: r.key,
-          label: r.engine === 'hotstep' && r.profiles[0].recipe.family === 'ace_music' ? 'HOT-Step-CPP' : r.label,
+          label: r.engine === 'hotstep' ? 'HOT-Step-CPP' : r.label,
           detail: [...details].join(' · '),
         };
       })}
