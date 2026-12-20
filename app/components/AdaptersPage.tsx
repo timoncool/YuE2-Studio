@@ -293,7 +293,7 @@ const InstalledCard: React.FC<{
  * link pasted straight in. A repository opens into its weight files; the
  * ticked ones download together, each becoming its own adapter.
  */
-type HubProps = { current?: DitFamily | null; downloading: boolean; onStarted: () => void };
+type HubProps = { current?: DitFamily | null; downloading: boolean };
 const HubPanel: React.FC<HubProps & { families?: Record<string, string>; sequence?: number }> = ({ families = HUB_FAMILIES, sequence, ...props }) => {
   const [selected, setFamily] = useState<HubFamily>('yue2-cpp');
   const ids = Object.keys(families);
@@ -316,7 +316,7 @@ const HubPanel: React.FC<HubProps & { families?: Record<string, string>; sequenc
 
 const selectable = (file: HubFile) => !file.installed && !file.built_in && !file.problem && !!file.slots?.length;
 
-const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, current, downloading, onStarted }) => {
+const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, current, downloading }) => {
   const { t } = useStrings();
   const { language } = useI18n();
   const [query, setQuery] = useState('');
@@ -327,6 +327,11 @@ const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, curren
   const [opening, setOpening] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const serial = useRef(0);
   const openRepo = useCallback(async (reference: string) => {
@@ -379,13 +384,15 @@ const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, curren
     setStarting(true);
     setError(null);
     try {
-      await installHubAdapters(open.repo, chosen.map(file => file.path), family, open.revision);
-      setPicked([]);
-      onStarted();
+      await trackInstall(
+        installHubAdapters(open.repo, chosen.map(file => file.path), family, open.revision),
+        chosen.map(file => file.adapter_id),
+      );
+      if (mounted.current) setPicked([]);
     } catch (problem) {
-      setError(failureOf('loraDownload', problem));
+      if (mounted.current) setError(failureOf('loraDownload', problem));
     } finally {
-      setStarting(false);
+      if (mounted.current) setStarting(false);
     }
   };
 
@@ -485,6 +492,89 @@ const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, curren
   );
 };
 
+// The server has one download queue across families. Keep its poll alive across
+// navigation only until a read started after the POST sees the queue idle.
+let page: {
+  update: (state: AdapterState) => void;
+  checking: (value: boolean) => void;
+  fail: (problem: unknown) => void;
+} | null = null;
+let latestRefresh = 0;
+let pendingDownload = false;
+type Submission = { ids: string[]; observed: boolean };
+const submitting = new Set<Submission>();
+let alreadyNotified = false;
+let stopPoll: (() => void) | null = null;
+let backgroundErrors = 0;
+
+async function refresh() {
+  const request = ++latestRefresh;
+  try {
+    const next = await fetchAdapters();
+    if (request !== latestRefresh) return;
+    backgroundErrors = 0;
+    page?.update(next);
+    page?.checking(false);
+    const progress = next.download;
+    const active = progress !== null && !progress.done;
+    if (active) {
+      alreadyNotified = false;
+      for (const submission of submitting) {
+        if (submission.ids.includes(progress.asset_id)) submission.observed = true;
+      }
+    }
+    if (active !== pendingDownload) {
+      pendingDownload = active;
+      schedulePoll(true);
+      if (!active) {
+        if (!alreadyNotified) window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
+        alreadyNotified = false;
+      }
+    }
+  } catch (problem) {
+    if (request !== latestRefresh) return;
+    if (page) throw problem;
+    if (++backgroundErrors >= 3) {
+      stopPoll?.();
+      stopPoll = null;
+      console.error('LoRA download status unavailable', problem);
+    }
+  }
+}
+
+function schedulePoll(afterRead = false) {
+  stopPoll?.();
+  let first = true;
+  stopPoll = page || pendingDownload ? poll(async () => {
+    if (afterRead) {
+      afterRead = false;
+      return;
+    }
+    try {
+      await refresh();
+    } catch (problem) {
+      if (first) page?.fail(problem);
+    }
+    first = false;
+  }, pendingDownload ? 1000 : 5000) : null;
+}
+
+async function trackInstall(post: Promise<void>, ids: string[]) {
+  const submission = { ids, observed: false };
+  submitting.add(submission);
+  try {
+    await post;
+  } finally {
+    submitting.delete(submission);
+  }
+  // Always read after acceptance, even if the poll already saw these assets finish.
+  alreadyNotified = submission.observed && !pendingDownload;
+  pendingDownload = true;
+  page?.checking(true);
+  backgroundErrors = 0;
+  schedulePoll();
+}
+
 export function AdaptersPage(): React.ReactElement {
   const { t, tt, language } = useStrings();
   const [state, setState] = useState<AdapterState | null>(null);
@@ -496,48 +586,32 @@ export function AdaptersPage(): React.ReactElement {
   const [deleting, setDeleting] = useState<InstalledAdapter | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
+  const [checking, setChecking] = useState(pendingDownload);
   const [catalogQuery, setCatalogQuery] = useState('');
   const [family, setFamily] = useState<DitFamily | 'all'>('all');
   const filePicker = useRef<HTMLInputElement | null>(null);
-  const latestRefresh = useRef(0);
-
-  const refresh = useCallback(async () => {
-    const request = ++latestRefresh.current;
-    try {
-      const next = await fetchAdapters();
-      if (latestRefresh.current === request) setState(next);
-    } catch (problem) {
-      if (latestRefresh.current === request) throw problem;
-    }
-  }, []);
 
   useEffect(() => {
+    page = { update: setState, checking: setChecking, fail: problem => setError(failureOf('loraLoad', problem)) };
+    backgroundErrors = 0;
+    if (!stopPoll) schedulePoll();
     const applied = () => {
       setSelected([]);
-      void refresh().catch(problem => setError(failureOf('loraLoad', problem)));
+      void refresh().catch(problem => page?.fail(problem));
     };
     window.addEventListener(MUSIC_CATALOGUE_CHANGED, applied);
     return () => {
-      ++latestRefresh.current;
+      page = null;
+      if (!pendingDownload) {
+        ++latestRefresh;
+        stopPoll?.();
+        stopPoll = null;
+      }
       window.removeEventListener(MUSIC_CATALOGUE_CHANGED, applied);
     };
-  }, [refresh]);
+  }, []);
 
   const downloading = Boolean(state?.download && !state.download.done);
-  useEffect(() => {
-    let first = true;
-    return poll(
-      () => refresh().catch(problem => { if (first) setError(failureOf('loraLoad', problem)); }).finally(() => { first = false; }),
-      downloading ? 1000 : 5000,
-    );
-  }, [refresh, downloading]);
-
-  // A finished download is news for the create page's picker.
-  const wasDownloading = useRef(false);
-  useEffect(() => {
-    if (wasDownloading.current && !downloading) window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
-    wasDownloading.current = downloading;
-  }, [downloading]);
 
   // A new library opens on the catalogue, where there is something to take.
   const opened = useRef(false);
@@ -637,13 +711,13 @@ export function AdaptersPage(): React.ReactElement {
     setStarting(true);
     setError(null);
     try {
-      await installCatalogAdapters(chosen.map(entry => entry.id));
-      setSelected([]);
-      await refresh();
+      const ids = chosen.map(entry => entry.id);
+      await trackInstall(installCatalogAdapters(ids), ids);
+      if (page?.update === setState) setSelected([]);
     } catch (problem) {
-      setError(failureOf('loraDownload', problem));
+      if (page?.update === setState) setError(failureOf('loraDownload', problem));
     } finally {
-      setStarting(false);
+      if (page?.update === setState) setStarting(false);
     }
   };
 
@@ -793,7 +867,7 @@ export function AdaptersPage(): React.ReactElement {
                   {allChosen ? <CheckSquare size={13} /> : <Square size={13} />}
                   {t('adaptersSelectAll')}{missing.length > 0 ? ` · ${missing.length}` : ''}
                 </button>
-                <PrimaryButton onClick={() => void downloadSelected()} disabled={starting || chosen.length === 0}>
+                <PrimaryButton onClick={() => void downloadSelected()} disabled={starting || checking || chosen.length === 0}>
                   {starting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
                   {t('adaptersDownloadSelected')}{chosen.length > 0 ? ` · ${chosen.length} · ${megabytes(chosen.reduce((sum, entry) => sum + entry.bytes, 0), language)}` : ''}
                 </PrimaryButton>
@@ -804,7 +878,7 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'training' && <TrainingPanel />}
 
-        {tab === 'hub' && <HubPanel families={state?.hub_families} sequence={state?.catalogue_sequence} current={current} downloading={downloading} onStarted={() => void refresh()} />}
+        {tab === 'hub' && <HubPanel families={state?.hub_families} sequence={state?.catalogue_sequence} current={current} downloading={downloading || checking} />}
 
         {error && <FailureNote failure={error} onClose={() => setError(null)} />}
       </div>

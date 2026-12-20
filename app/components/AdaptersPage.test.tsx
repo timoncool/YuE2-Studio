@@ -79,6 +79,8 @@ it('shows and finds a Kaggle card immediately after applying the catalogue, igno
 
 it('isolates late Hub results and installs only compatible Flash files at the listed revision', async () => {
   vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
   vi.mocked(fetchAdapters).mockResolvedValue({
     slots: [], installed: [], catalog: [], engine_checked: false, download: null, installing: [],
   });
@@ -117,7 +119,11 @@ it('isolates late Hub results and installs only compatible Flash files at the li
     const checks = host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]');
     expect(checks[1].disabled).toBe(true);
     act(() => checks[0].click());
+    vi.mocked(fetchAdapters).mockRejectedValueOnce(new Error('Status unavailable'));
     await act(async () => button('adaptersDownloadSelected').click());
+    expect(changed).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(changed).toHaveBeenCalledTimes(1);
     const post = request.mock.calls.find(([url]) => url.endsWith('/install'));
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ repo, revision, family, paths: ['good.safetensors'] });
     act(() => button('MiniMax Music 3').click());
@@ -125,8 +131,185 @@ it('isolates late Hub results and installs only compatible Flash files at the li
     expect(host.textContent).toContain('adaptersHubEmpty');
     expect(host.textContent).not.toContain('good.safetensors');
   } finally {
+    window.removeEventListener('yue:adapters-changed', changed);
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+const terminal: AdapterState = {
+  slots: [], installed: [], engine_checked: false, installing: [],
+  download: { asset_id: 'style', downloaded_bytes: 10, total_bytes: 10, done: true },
+  catalog: [{
+    id: 'style', name: 'Style', description: 'Test', kind: 'style', slots: [], bytes: 10,
+    installed: false, likes: 0, downloads: 0,
+  }],
+};
+const running: AdapterState = {
+  ...terminal, download: { asset_id: 'style', downloaded_bytes: 1, total_bytes: 10, done: false },
+};
+
+async function installStyle(host: HTMLElement) {
+  act(() => host.querySelector<HTMLButtonElement>('button[role="checkbox"]')!.click());
+  const install = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('adaptersDownloadSelected'))!;
+  await act(async () => install.click());
+}
+
+it('notifies once per accepted catalogue install, not for old done, rejected POST or stale progress', async () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
+  vi.mocked(fetchAdapters).mockReset().mockResolvedValue(terminal);
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: 'Rejected' }, { status: 409 }))
+    .mockImplementation(async () => Response.json({ started: true })));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await installStyle(host);
+    await advance(5000);
+    expect(changed).not.toHaveBeenCalled();
+    let resolveStale!: (state: AdapterState) => void;
+    vi.mocked(fetchAdapters).mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve; }));
+    await advance(5000);
+    // The rejected selection is still checked.
+    act(() => host.querySelector<HTMLButtonElement>('button[role="checkbox"]')!.click());
+    await installStyle(host);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await act(async () => resolveStale(running));
+    await advance(5000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    vi.mocked(fetchAdapters).mockResolvedValueOnce(running);
+    await installStyle(host);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await advance(1000);
+    expect(changed).toHaveBeenCalledTimes(2);
+    vi.mocked(fetchAdapters).mockResolvedValueOnce(running);
+    await advance(5000);
+    expect(changed).toHaveBeenCalledTimes(2);
+    await advance(11000);
+    expect(changed).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:adapters-changed', changed);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('does not rearm an observed completion on late POST or allow resubmission during the next status read', async () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
+  let accept!: (response: Response) => void;
+  const post = vi.fn()
+    .mockReturnValueOnce(new Promise<Response>(resolve => { accept = resolve; }))
+    .mockImplementation(async () => Response.json({ started: true }));
+  vi.stubGlobal('fetch', post);
+  vi.mocked(fetchAdapters).mockReset()
+    .mockResolvedValueOnce(terminal)
+    .mockResolvedValueOnce(running)
+    .mockResolvedValue(terminal);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await installStyle(host);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(changed).toHaveBeenCalledTimes(1);
+    await act(async () => accept(Response.json({ started: true })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    let finish!: (state: AdapterState) => void;
+    vi.mocked(fetchAdapters).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await installStyle(host);
+    act(() => host.querySelector<HTMLButtonElement>('button[role="checkbox"]')!.click());
+    const install = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('adaptersDownloadSelected'))!;
+    expect(install.disabled).toBe(true);
+    act(() => install.click());
+    expect(post).toHaveBeenCalledTimes(2);
+    await act(async () => finish(terminal));
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(install.disabled).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:adapters-changed', changed);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('checks a late accepted install after an unrelated download finished off page', async () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
+  let accept!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { accept = resolve; })));
+  vi.mocked(fetchAdapters).mockReset()
+    .mockResolvedValueOnce(terminal)
+    .mockResolvedValueOnce({ ...running, download: { ...running.download!, asset_id: 'external' } })
+    .mockResolvedValueOnce({ ...terminal, download: null })
+    .mockResolvedValue(terminal);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await installStyle(host);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    act(() => root.render(null));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await act(async () => accept(Response.json({ started: true })));
+    expect(changed).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(fetchAdapters).toHaveBeenCalledTimes(4);
+    expect(changed).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:adapters-changed', changed);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('follows a late POST across navigation and remount without overlapping or polling after completion', async () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  window.addEventListener('yue:adapters-changed', changed);
+  let accept!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { accept = resolve; })));
+  let finish!: (state: AdapterState) => void;
+  vi.mocked(fetchAdapters).mockReset()
+    .mockResolvedValueOnce(terminal)
+    .mockResolvedValueOnce(running)
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    await installStyle(host);
+    act(() => root.render(null));
+    await act(async () => accept(Response.json({ started: true })));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchAdapters).toHaveBeenCalledTimes(4);
+    await act(async () => root.render(<AdaptersPage />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    act(() => root.render(null));
+    expect(fetchAdapters).toHaveBeenCalledTimes(4);
+    expect(changed).not.toHaveBeenCalled();
+    finish({ ...terminal, download: { ...terminal.download!, error: 'partial failure' } });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(fetchAdapters).toHaveBeenCalledTimes(4);
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:adapters-changed', changed);
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
