@@ -65,6 +65,35 @@ test.each(sets.hotstep)('$id hides the sampler when an adapter is selected', asy
   expect(sampler()).toBeNull();
 });
 
+test('Flash restores the hiss slider after removing LoRA and only explains advertised controls', async () => {
+  const recipe: MusicRecipe = {
+    ...sets.hotstep[0].recipe,
+    fields: [
+      { key: 'adapter', type: 'select', label: { en: 'LoRA' }, default: 'custom' },
+      { key: 'hissy_strength', type: 'number', label: { en: 'Hiss reduction' }, default: 0,
+        min: 0, max: 1.5, step: 0.05, control: 'slider' },
+    ],
+  };
+  const slider = () => host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Hiss reduction"]');
+  const hint = 'Hiss reduction is unavailable with LoRA.';
+  const draft = Object.freeze({ hissy_strength: '0.65' });
+  await renderControls(recipe, { ...draft, adapter: '' });
+  expect(slider()?.value).toBe('0.65');
+  expect(host.textContent).not.toContain(hint);
+  for (const selected of [draft, { ...draft, adapter: 'custom' }]) {
+    await renderControls(recipe, selected);
+    expect(slider()).toBeNull();
+    expect(host.textContent).toContain(hint);
+  }
+  await renderControls(recipe, { ...draft, adapter: '' });
+  expect(slider()?.value).toBe('0.65');
+  expect(host.textContent).not.toContain(hint);
+  await renderControls({ ...recipe, fields: [recipe.fields[0]] }, { adapter: 'custom' });
+  expect(slider()).toBeNull();
+  expect(host.textContent).not.toContain(hint);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test('keeps future sampler names verbatim and stale values disabled', async () => {
   const { recipe } = sets['audio.cpp'][0];
   const fields = recipe.fields.map(field => field.key === 'sampler_mode'

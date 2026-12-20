@@ -218,6 +218,35 @@ test('an offline LoRA render omits streaming without overwriting the streaming p
   expect(recipeParameters(recipe, { ...draft, adapter: '' })).toEqual({ stream: true });
 });
 
+test('Flash LoRA omits hiss reduction but still validates the adapter and restores the draft', () => {
+  const { recipe } = profile('flash', 'HOT-Step', {
+    family: 'ace_music', adapters: true, adapter_runtime: 'flash-corpus',
+    fields: [
+      { key: 'adapter', label: { en: 'LoRA' }, type: 'select', default: 'demo' },
+      { key: 'hissy_strength', label: { en: 'Hiss reduction' }, type: 'number', default: 0,
+        min: 0, max: 1.5, step: 0.05, control: 'slider' },
+    ],
+  });
+  const draft = Object.freeze({ hissy_strength: '0.65' });
+  expect(recipeParameters(recipe, draft)).toEqual({ adapter: 'demo' });
+  const missing = recipeParameters(recipe, { ...draft, adapter: 'missing' });
+  expect(missing).toEqual({ adapter: 'missing' });
+  expect(invalidFields(recipe, missing, ['demo'])).toEqual([recipe.fields[0]]);
+  expect(recipeParameters(recipe, { ...draft, adapter: '' })).toEqual({ hissy_strength: 0.65 });
+  expect(recipeParameters(recipe, { adapter: '' })).toEqual({ hissy_strength: 0 });
+  for (const hissy_strength of [0, 1.5, -0.05, 1.55]) {
+    const parameters = recipeParameters(recipe, { adapter: '', hissy_strength });
+    expect(parameters).toEqual({ hissy_strength });
+    expect(invalidFields(recipe, parameters, [])).toEqual(
+      hissy_strength < 0 || hissy_strength > 1.5 ? [recipe.fields[1]] : []);
+    expect(recipeParameters(recipe, { adapter: 'demo', hissy_strength })).toEqual({ adapter: 'demo' });
+  }
+  const selected = { adapter: 'demo', hissy_strength: 0.65 };
+  expect(recipeParameters({ ...recipe, adapters: false }, selected)).toEqual({ hissy_strength: 0.65 });
+  expect(recipeParameters({ ...recipe, adapter_runtime: 'other' }, selected)).toEqual(selected);
+  expect(recipeParameters({ ...recipe, family: 'other' }, selected)).toEqual(selected);
+});
+
 test('a family defaults to Serveurperso Q8 without overriding an explicit selection', () => {
   const audio = profile('f16', 'audio.cpp');
   const q4 = profile('q4', 'HOT-Step');

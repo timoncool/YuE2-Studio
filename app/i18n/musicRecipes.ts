@@ -63,6 +63,18 @@ export const offlineAdapterHint: Record<Language | 'sl', string> = {
   sl: 'LoRA potrebuje CUDA in orodja Flash pod Treniranje. Namestitev ne začne treniranja.',
 };
 
+export const offlineHissHint: Record<Language | 'sl', string> = {
+  en: 'Hiss reduction is unavailable with LoRA.',
+  ru: 'С LoRA очистка шипения недоступна.',
+  zh: '使用 LoRA 时无法消除嘶声。',
+  ja: 'LoRA 使用時はヒスノイズを低減できません。',
+  ko: 'LoRA 사용 시 히스 노이즈를 줄일 수 없습니다.',
+  pt: 'A redução de chiado não está disponível com LoRA.',
+  hu: 'LoRA használatakor a sziszegéscsökkentés nem érhető el.',
+  de: 'Mit LoRA ist die Rauschminderung nicht verfügbar.',
+  sl: 'Z LoRA zmanjšanje šuma ni na voljo.',
+};
+
 type Text = {
   prompt: string;
   instrumental: string;

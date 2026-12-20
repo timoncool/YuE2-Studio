@@ -5,10 +5,10 @@ import { fetchTraining } from '../services/training';
 import { SecondaryButton } from './kit/Buttons';
 import Combobox from './kit/Combobox';
 import { useI18n } from '../context/I18nContext';
-import { offlineAdapterHint, recipeText } from '../i18n/musicRecipes';
+import { offlineAdapterHint, offlineHissHint, recipeText } from '../i18n/musicRecipes';
 import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
-import { activeRecipeFields, fieldLabel, parameterOptions, recipeDefault, recipeFieldChange, recipeValue, recipeVariantAvailable, type MusicRecipe, type RecipeField, type RecipeParameters, type RecipeRoute } from '../services/musicRecipes';
+import { activeRecipeFields, fieldLabel, hissReductionUnavailable, parameterOptions, recipeDefault, recipeFieldChange, recipeValue, recipeVariantAvailable, type MusicRecipe, type RecipeField, type RecipeParameters, type RecipeRoute } from '../services/musicRecipes';
 import { Disclosure } from './kit/Disclosure';
 import { CatalogSegments } from './kit/Catalog';
 import { Select } from './kit/Select';
@@ -219,6 +219,7 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
     })}
     {(recipe.adapters || Boolean(recipe.hf_queries?.length)) && <div className="col-span-2 space-y-2 text-xs text-zinc-600 dark:text-zinc-300">
       {recipe.adapter_runtime === 'flash-corpus' && !adapters.length && <p>{offlineAdapterHint[language]}</p>}
+      {hissReductionUnavailable(recipe, draft) && <p>{offlineHissHint[language]}</p>}
       {recipe.adapters && directory && <p>{recipeText[language].adapterFolder} <code className="block select-text break-all">
         {directory.replace(/[\\/]+$/, '')}{directory.includes('\\') ? '\\' : '/'}adapters
       </code></p>}

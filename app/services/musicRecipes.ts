@@ -135,11 +135,18 @@ function controllingValue(recipe: MusicRecipe, draft: RecipeParameters, key: str
   return source && recipeValue(source, draft[key] ?? source.default);
 }
 
+export function hissReductionUnavailable(recipe: MusicRecipe, draft: RecipeParameters) {
+  return recipe.family === 'ace_music' && recipe.adapter_runtime === 'flash-corpus' && recipe.adapters
+    && Boolean(controllingValue(recipe, draft, 'adapter'))
+    && recipe.fields.some(field => field?.key === 'hissy_strength');
+}
+
 export function activeRecipeFields(recipe: MusicRecipe, draft: RecipeParameters) {
   const flashCorpus = recipe.adapter_runtime === 'flash-corpus';
   const rendersOffline = flashCorpus && Boolean(draft.adapter);
   return recipe.fields.filter(field => {
     if (!field) return false;
+    if (field.key === 'hissy_strength' && hissReductionUnavailable(recipe, draft)) return false;
     if (field.key === 'auto_duration' && (recipe.family !== 'ace_music' || field.type !== 'boolean')) return false;
     if (field.key === 'stream' && rendersOffline) return false;
     if (field.key === 'redo' && (flashCorpus || recipe.family === 'ace_music')
