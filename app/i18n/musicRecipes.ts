@@ -1,6 +1,6 @@
 import type { Language } from './translations';
 
-export const useSavedScore: Record<Language, string> = {
+export const useSavedScore: Record<Language | 'sl', string> = {
   en: 'Use the saved score (ABC)',
   ru: 'Использовать сохранённую партитуру (ABC)',
   de: 'Gespeicherte Partitur verwenden (ABC)',
@@ -9,9 +9,10 @@ export const useSavedScore: Record<Language, string> = {
   ko: '저장된 악보 사용 (ABC)',
   pt: 'Usar a partitura salva (ABC)',
   hu: 'Mentett kotta használata (ABC)',
+  sl: 'Uporabi shranjeni notni zapis (ABC)',
 };
 
-export const offlineAdapterHint: Record<Language, string> = {
+export const offlineAdapterHint: Record<Language | 'sl', string> = {
   en: 'LoRA needs CUDA and the Flash tools under Training. Installing them does not start training.',
   ru: 'Для LoRA нужны CUDA и инструменты Flash из раздела «Обучение». Установка не запускает обучение.',
   de: 'LoRA benötigt CUDA und die Flash-Werkzeuge unter Training. Die Installation startet kein Training.',
@@ -20,6 +21,7 @@ export const offlineAdapterHint: Record<Language, string> = {
   ko: 'LoRA에는 CUDA와 학습 탭의 Flash 도구가 필요합니다. 설치해도 학습은 시작되지 않습니다.',
   pt: 'LoRA requer CUDA e as ferramentas Flash na seção Treinamento. A instalação não inicia o treinamento.',
   hu: 'A LoRA használatához CUDA és a Tanítás résznél található Flash eszközök szükségesek. A telepítés nem indítja el a tanítást.',
+  sl: 'LoRA potrebuje CUDA in orodja Flash pod Treniranje. Namestitev ne začne treniranja.',
 };
 
 type Text = {
@@ -37,7 +39,7 @@ type Text = {
   inputScore: string;
 };
 
-export const recipeText: Record<Language, Text> = {
+export const recipeText: Record<Language | 'sl', Text> = {
   en: {
     libraryScore: 'Score from the library',
     adapterFolder: 'Use only .safetensors LoRAs made for this exact model and runtime. Place them in:',
@@ -149,5 +151,19 @@ export const recipeText: Record<Language, Text> = {
     adapterSlot: { lm: 'LM (zeneszerzés)', dit: 'DiT (hangzás)' },
     replayStepsInvalid: 'A lépések számát egész számként add meg a megengedett tartományban.',
     listen: 'Hallgatás készítés közben',
+  },
+  sl: {
+    libraryScore: 'Notni zapis iz knjižnice',
+    adapterFolder: 'Za ta model in ta pogon uporabljajte le LoRA .safetensors. Postavite jih v to mapo:',
+    search: 'Iskanje LoRA',
+    presets: 'Prednastavitve',
+    inputScore: 'Izvirni notni zapis',
+    prompt: 'Opišite želeno glasbo.',
+    instrumental: 'Za instrumental pustite besedilo prazno.',
+    score: 'Podajte melodijo ali pustite notni zapis prazen za novo melodijo.',
+    noAdapter: 'Brez LoRA',
+    adapterSlot: { lm: 'LM (kompozicija)', dit: 'DiT (zvok)' },
+    replayStepsInvalid: 'Vnesite celo število korakov v dovoljenem obsegu.',
+    listen: 'Poslušaj med ustvarjanjem',
   },
 };
