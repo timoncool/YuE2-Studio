@@ -1,4 +1,6 @@
-import type { Language } from './translations';
+import type { Language as WindowLanguage } from './translations';
+
+type Language = WindowLanguage | 'sl';
 
 // Why the chosen model could not be prepared or its engine did not start, in the window's language: what happened
 // and what to do. The service sends the code beside its English text (crates/music-server/src/music_pair.rs and
@@ -214,7 +216,33 @@ const DE: Texts = {
   unknown_model: 'Das Studio kennt dieses Modell nicht mehr. Wähle ein anderes.',
 };
 
-const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
+const SL: Texts = {
+  engine_no_answer: 'Pogon se je zagnal, a se ni pravočasno odzval. Znova ga zaženite; če se ponovi, je dnevnik v Nastavitve → Lokalni pogon.',
+  engine_start_stalled: 'Pogon med zagonom dve minuti ni napredoval. Znova ga zaženite; njegova zadnja vrstica dnevnika je v Nastavitve → Lokalni pogon.',
+  engine_start_cap: 'Pogon se je zaganjal še po 15 minutah. Tako dolgo lahko traja s počasnim diskom ali pri računanju na procesorju. Znova ga zaženite; dnevnik je v Nastavitve → Lokalni pogon.',
+  cuda_backend_missing: 'V mapi studia manjka datoteka gradnje CUDA za pogon. Znova namestite studio.',
+  runtime_libraries_failed: 'Knjižnic pogona ni bilo mogoče prenesti. Preverite povezavo in znova zaženite pogon.',
+  device_missing: 'Pogon ni našel grafične kartice, na kateri bi lahko tekel. Posodobite grafični gonilnik ali v Nastavitve → Lokalni pogon izberite procesor.',
+  cuda_unsupported: 'Ta grafična kartica ali njen gonilnik ne poganja nobene gradnje CUDA za pogon. Posodobite gonilnik ali v Nastavitve → Lokalni pogon izberite Vulkan.',
+  engine_port_busy: 'Vrata pogona zaseda drug program. Zaprite ga ali znova zaženite računalnik, nato poskusite znova.',
+  engine_runtime_missing: 'Pogon manjka. Razširite celoten prenosni arhiv in studio zaženite iz te mape. Pri nameščeni kopiji studio znova namestite.',
+  model_set_not_selected: 'Noben nabor modelov ni izbran. Zgoraj izberite kakovost in jo prenesite.',
+  chosen_card_missing: 'Grafične kartice, izbrane v Nastavitvah, ni v tem računalniku. Izberite drugo v Nastavitve → Lokalni pogon.',
+  engine_exited: 'Pogon se je med zagonom zaprl. Znova ga zaženite; če se ponovi, težavo prijavite z dnevnikom iz Nastavitve → Lokalni pogon.',
+  engine_failed: 'Pogon se ni zagnal. Znova ga zaženite; če se ponovi, prijavite težavo.',
+  yue2_model_set_missing: 'Izbrana kakovost YuE2 ni prenesena. Prenesite jo zgoraj.',
+  yue2_hip_missing: 'Gradnja YuE2 za kartice AMD ni nameščena. Namestite jo v Nastavitve → Lokalni pogon.',
+  yue2_runtime_missing: 'Knjižnice pogona za to grafično kartico še niso prenesene. Znova zaženite pogon v Nastavitve → Lokalni pogon in studio jih bo prenesel.',
+  ace_files_missing: 'ACE-Step ali datoteke izbrane kakovosti niso prenesene. Prenesite jih zgoraj.',
+  minimax_files_missing: 'MiniMax Music3 ali datoteke izbrane kakovosti niso prenesene. Prenesite jih zgoraj.',
+  model_files_missing: 'Ta model ni prenesen. Prenesite ga zgoraj.',
+  signed_package_gone: 'Ta model izvira iz starega paketa, ki ga studio ne uporablja več. Izberite drug model.',
+  openrouter_model_missing: 'Noben glasbeni model OpenRouter ni izbran. Izberite enega zgoraj.',
+  openrouter_key_missing: 'Ključ OpenRouter ni nastavljen. Dodajte ga v Nastavitve → Ponudniki.',
+  unknown_model: 'Studio tega modela ne pozna več. Izberite drugega.',
+};
+
+const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE, sl: SL };
 
 /** The words for an engine or model code in `language`; null for a code this window does not know. */
 export function engineErrorText(code: string | null | undefined, language: Language): string | null {

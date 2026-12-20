@@ -810,7 +810,7 @@ mod tests {
             .iter()
             .filter_map(|code| {
                 let found = dictionary.matches(&format!("\n  {code}:")).count();
-                (found != 8).then(|| format!("{code}: {found} of 8"))
+                (found != 9).then(|| format!("{code}: {found} of 9"))
             })
             .collect();
         assert!(missing.is_empty(), "without a translation: {missing:?}");
