@@ -1028,6 +1028,7 @@ fn joint_checkpoint_paths(mut stage: yue_train::TrainingStage) -> Result<yue_tra
 #[derive(Default)]
 struct TrainerFailure {
     file_error: Option<String>,
+    preparation_error: Option<String>,
     summary: String,
     ort_cuda_unavailable: bool,
     panic_detail_pending: bool,
@@ -1050,18 +1051,28 @@ impl TrainerFailure {
             self.summary.push(' ');
             self.summary.push_str(line.trim());
         } else if line.starts_with("[STWrite]") {
-            self.observe(line);
+            self.observe_common(line);
         } else if self.summary.is_empty() && line.contains("panicked at ") {
             self.summary = line.to_owned();
             self.panic_detail_pending = line.trim_end().ends_with(':');
         } else if self.summary.is_empty() {
             // Later launcher summaries can contain "error" too. Preserve
             // the first actual RVC failure, not its generic shutdown message.
-            self.observe(line);
+            self.observe_common(line);
         }
     }
 
     fn observe(&mut self, line: &str) {
+        if let Some(reason) = line.strip_prefix("YuE2 native preparation:") {
+            if !reason.trim().is_empty() && self.preparation_error.is_none() {
+                self.preparation_error = Some(line.to_owned());
+            }
+        } else {
+            self.observe_common(line);
+        }
+    }
+
+    fn observe_common(&mut self, line: &str) {
         if line.starts_with("[STWrite]") {
             self.file_error = Some(line.to_owned());
         } else if line.contains("FATAL") || line.to_ascii_lowercase().contains("error") || line.starts_with("ace-train ") && line.contains("failed") {
@@ -1070,11 +1081,12 @@ impl TrainerFailure {
     }
 
     fn message(self) -> String {
-        match self.file_error {
-            Some(detail) if self.summary.is_empty() => detail,
-            Some(detail) => format!("{detail} | {}", self.summary),
-            None => self.summary,
-        }
+        [self.file_error, self.preparation_error, Some(self.summary)]
+            .into_iter()
+            .flatten()
+            .filter(|detail| !detail.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
 }
 
@@ -3686,6 +3698,49 @@ mod tests {
         let message = failure.message();
         assert!(message.contains("adapter.safetensors for writing: Permission denied"));
         assert!(message.ends_with("checkpoint publication failed"));
+    }
+
+    #[test]
+    fn native_preparation_reason_survives_progress_and_shutdown() {
+        for reason in [
+            "YuE2 native preparation: every track exceeds the YuE2 context; none can train",
+            "YuE2 native preparation: cannot write dataset manifest",
+            "YuE2 native preparation: native latent size does not match frames",
+        ] {
+            let mut failure = TrainerFailure::default();
+            failure.observe(reason);
+            assert_eq!(failure.message(), reason);
+
+            let mut failure = TrainerFailure::default();
+            failure.observe(reason);
+            failure.observe(r#"{"stage":"prepare","step":3}"#);
+            for index in 0..200 {
+                failure.observe(&format!("[Safetensors] C:/Studio/{index}.safetensors: 392 tensors"));
+            }
+            let summary = "ace-train yue2-prepare-aitk: preparation failed";
+            failure.observe(summary);
+            assert_eq!(failure.message(), format!("{reason} | {summary}"));
+        }
+    }
+
+    #[test]
+    fn native_preparation_requires_an_explicit_reason() {
+        let mut failure = TrainerFailure::default();
+        failure.observe("YuE2 native preparation:");
+        failure.observe("YuE2 native preparation:   ");
+        failure.observe("track text: YuE2 native preparation: not a diagnostic");
+        assert!(failure.message().is_empty());
+    }
+
+    #[test]
+    fn native_preparation_error_appears_once_after_the_write_detail() {
+        let mut failure = TrainerFailure::default();
+        let write = "[STWrite] cannot open dataset: Permission denied";
+        let reason = "YuE2 native preparation: dataset write error";
+        failure.observe(write);
+        failure.observe(reason);
+        failure.observe(reason);
+        assert_eq!(failure.message(), format!("{write} | {reason}"));
     }
 
     #[tokio::test]
