@@ -40,7 +40,7 @@ class BuildCatalogueTest(unittest.TestCase):
 
     def test_flash_profile_labels_and_settings_identity(self):
         sets = json.loads(Path(__file__).with_name("ace-music.json").read_bytes())["sets"]
-        languages = ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de")
+        languages = ("en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl")
         engines = {
             "hotstep": ("HOT-Step-CPP", "HOT-Step", ("Q4_K_M", "Q8_0", "BF16")),
             "acemusic-cpp": ("acemusic.cpp", "Serveurperso · acemusic.cpp", ("Q8_0", "BF16", "Q6_K", "Q5_K_M")),
@@ -63,6 +63,24 @@ class BuildCatalogueTest(unittest.TestCase):
                         self.assertEqual(preset["label"], dict.fromkeys(languages, f"acemusic.cpp · {variant}"))
                     elif engine == "hotstep":
                         self.assertEqual(preset["parameters"]["sampler_mode"], "midpoint")
+
+    def test_ace_music_slovenian_translations(self):
+        sets = json.loads(self.builder.with_name("ace-music.json").read_bytes())["sets"]
+
+        def check_translations(value, path):
+            if isinstance(value, dict):
+                if "en" in value:
+                    with self.subTest(path=path):
+                        self.assertIn("sl", value)
+                        self.assertIsInstance(value["sl"], str)
+                        self.assertTrue(value["sl"].strip())
+                for key, child in value.items():
+                    check_translations(child, f"{path}.{key}")
+            elif isinstance(value, list):
+                for index, child in enumerate(value):
+                    check_translations(child, f"{path}[{index}]")
+
+        check_translations(sets, "sets")
 
     def test_checked_in_tables_build_to_explicit_output(self):
         subprocess.run([sys.executable, "-I", self.builder, self.output], check=True, capture_output=True)

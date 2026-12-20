@@ -1654,7 +1654,8 @@
           "ko": "ACE Music V1 Flash · audio.cpp · Q4_0",
           "pt": "ACE Music V1 Flash · audio.cpp · Q4_0",
           "hu": "ACE Music V1 Flash · audio.cpp · Q4_0",
-          "de": "ACE Music V1 Flash · audio.cpp · Q4_0"
+          "de": "ACE Music V1 Flash · audio.cpp · Q4_0",
+          "sl": "ACE Music V1 Flash · audio.cpp · Q4_0"
         },
         "roles": {
           "model": "ace-music-flash-q4_0"
@@ -1691,7 +1692,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -1706,7 +1708,8 @@
                 "ko": "스트리밍 창",
                 "pt": "Janela de transmissão",
                 "hu": "Streamablak",
-                "de": "Streaming-Fenster"
+                "de": "Streaming-Fenster",
+                "sl": "Okno pretakanja"
               },
               "hint": {
                 "en": "fixed keeps the window constant; grow starts small for earlier playback.",
@@ -1716,7 +1719,8 @@
                 "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
                 "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
                 "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
-                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster.",
+                "sl": "Pri nastavitvi fixed je velikost okna stalna, pri nastavitvi grow pa je okno sprva majhno, da se predvajanje začne prej."
               },
               "type": "select",
               "default": "fixed",
@@ -1738,7 +1742,8 @@
                 "ko": "스트리밍 이벤트당 프레임",
                 "pt": "Quadros por evento de transmissão",
                 "hu": "Képkockák száma eseményenként",
-                "de": "Frames pro Streaming-Ereignis"
+                "de": "Frames pro Streaming-Ereignis",
+                "sl": "Število sličic na dogodek pretakanja"
               },
               "hint": {
                 "en": "Each frame is 40 ms of audio.",
@@ -1748,7 +1753,8 @@
                 "ko": "한 프레임은 오디오 40ms입니다.",
                 "pt": "Cada quadro corresponde a 40 ms de áudio.",
                 "hu": "Egy képkocka 40 ms hangot jelent.",
-                "de": "Ein Frame entspricht 40 ms Audio."
+                "de": "Ein Frame entspricht 40 ms Audio.",
+                "sl": "Vsaka sličica predstavlja 40 ms zvoka."
               },
               "type": "integer",
               "default": 768,
@@ -1769,7 +1775,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -1788,7 +1795,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -1804,7 +1812,8 @@
                 "ko": "보컬 언어 코드",
                 "pt": "Código do idioma vocal",
                 "hu": "Ének nyelvkódja",
-                "de": "Sprachcode für Gesang"
+                "de": "Sprachcode für Gesang",
+                "sl": "Koda jezika vokala"
               },
               "default": "auto",
               "options": [
@@ -1851,7 +1860,8 @@
                 "ko": "확산 단계",
                 "pt": "Passos de difusão",
                 "hu": "Diffúziós lépések",
-                "de": "Diffusionsschritte"
+                "de": "Diffusionsschritte",
+                "sl": "Koraki difuzije"
               },
               "type": "integer",
               "default": 15,
@@ -1870,7 +1880,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -1889,7 +1900,8 @@
                 "ko": "성능 모드",
                 "pt": "Modo de desempenho",
                 "hu": "Teljesítményüzemmód",
-                "de": "Leistungsmodus"
+                "de": "Leistungsmodus",
+                "sl": "Način zmogljivosti"
               },
               "hint": {
                 "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
@@ -1899,7 +1911,8 @@
                 "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
                 "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
                 "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
-                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt.",
+                "sl": "cuda_perf deluje tudi brez CUDA. Projekcije združuje v pakete in prekriva izračune le, ko sta pretakanje in stage_release izklopljena."
               },
               "type": "select",
               "default": "off",
@@ -1920,7 +1933,8 @@
                 "ko": "렌더링 전 LM 해제",
                 "pt": "Descarregar LM antes da renderização",
                 "hu": "LM kiürítése renderelés előtt",
-                "de": "LM vor dem Rendern entladen"
+                "de": "LM vor dem Rendern entladen",
+                "sl": "Pred upodabljanjem odstrani LM iz pomnilnika"
               },
               "hint": {
                 "en": "Frees model memory and prevents stage overlap.",
@@ -1930,7 +1944,8 @@
                 "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
                 "pt": "Libera a memória do modelo e evita sobrepor etapas.",
                 "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
-                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen.",
+                "sl": "Sprosti pomnilnik modela in prepreči prekrivanje faz."
               },
               "type": "boolean",
               "default": false,
@@ -1950,7 +1965,8 @@
                 "ko": "투영 패킹 강제",
                 "pt": "Forçar projeções agrupadas",
                 "hu": "Vetítések csomagolásának kényszerítése",
-                "de": "Gepackte Projektionen erzwingen"
+                "de": "Gepackte Projektionen erzwingen",
+                "sl": "Vsili združevanje projekcij v pakete"
               },
               "hint": {
                 "en": "May use more memory. perf_mode takes priority.",
@@ -1960,7 +1976,8 @@
                 "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
                 "pt": "Pode usar mais memória. perf_mode tem prioridade.",
                 "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
-                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang.",
+                "sl": "Lahko porabi več pomnilnika. Prednost ima perf_mode."
               },
               "type": "boolean",
               "default": false,
@@ -1977,7 +1994,8 @@
                 "ko": "VRAM 절약",
                 "pt": "Poupar VRAM",
                 "hu": "VRAM-kímélő",
-                "de": "VRAM sparen"
+                "de": "VRAM sparen",
+                "sl": "Varčuj z VRAM"
               },
               "type": "boolean",
               "default": false,
@@ -1993,7 +2011,8 @@
                 "ko": "디코더 블록 크기",
                 "pt": "Quadros do decodificador",
                 "hu": "Dekóderblokk mérete",
-                "de": "Decoderblock (Frames)"
+                "de": "Decoderblock (Frames)",
+                "sl": "Blok dekoderja (sličice)"
               },
               "type": "integer",
               "default": 128,
@@ -2012,7 +2031,8 @@
                 "ko": "LM precision",
                 "pt": "LM precision",
                 "hu": "LM precision",
-                "de": "LM precision"
+                "de": "LM precision",
+                "sl": "Natančnost LM"
               },
               "type": "select",
               "default": "native",
@@ -2035,7 +2055,8 @@
                 "ko": "DiT precision",
                 "pt": "DiT precision",
                 "hu": "DiT precision",
-                "de": "DiT precision"
+                "de": "DiT precision",
+                "sl": "Natančnost DiT"
               },
               "type": "select",
               "default": "native",
@@ -2058,7 +2079,8 @@
                 "ko": "Text encoder precision",
                 "pt": "Text encoder precision",
                 "hu": "Text encoder precision",
-                "de": "Text encoder precision"
+                "de": "Text encoder precision",
+                "sl": "Natančnost kodirnika besedila"
               },
               "type": "select",
               "default": "native",
@@ -2081,7 +2103,8 @@
                 "ko": "Decoder precision",
                 "pt": "Decoder precision",
                 "hu": "Decoder precision",
-                "de": "Decoder precision"
+                "de": "Decoder precision",
+                "sl": "Natančnost dekoderja"
               },
               "type": "select",
               "default": "native",
@@ -2102,7 +2125,8 @@
                 "ko": "KV 정렬 (0: 자동)",
                 "pt": "Alinhamento KV (0: automático)",
                 "hu": "KV-igazítás (0: automatikus)",
-                "de": "KV-Ausrichtung (0: automatisch)"
+                "de": "KV-Ausrichtung (0: automatisch)",
+                "sl": "Poravnava KV (0: samodejno)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2123,7 +2147,8 @@
                 "ko": "디코더: 암시적 GEMM",
                 "pt": "Decodificador: GEMM implícito",
                 "hu": "Dekóder: implicit GEMM",
-                "de": "Decoder: implizites GEMM"
+                "de": "Decoder: implizites GEMM",
+                "sl": "Dekoder: implicitni GEMM"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2140,7 +2165,8 @@
                 "ko": "직접 출력 합성곱 (CUDA/GGML 전용)",
                 "pt": "Convolução direta na saída (só CUDA/GGML)",
                 "hu": "Közvetlen kimeneti konvolúció (csak CUDA/GGML)",
-                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)"
+                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)",
+                "sl": "Neposredna izhodna konvolucija (le CUDA/GGML)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2158,7 +2184,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -2184,7 +2211,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -2210,7 +2238,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -2236,7 +2265,8 @@
                 "ko": "빠른 재생 · 확장 창",
                 "pt": "Início antecipado · janela crescente",
                 "hu": "Korai lejátszás · növekvő ablak",
-                "de": "Früher Start · wachsendes Fenster"
+                "de": "Früher Start · wachsendes Fenster",
+                "sl": "Zgodnje predvajanje · rastoče okno"
               },
               "parameters": {
                 "stream": true,
@@ -2262,7 +2292,8 @@
                 "ko": "오프라인 · 메모리 절약",
                 "pt": "Offline · poupar memória",
                 "hu": "Offline · memóriatakarékos",
-                "de": "Offline · Speicher sparen"
+                "de": "Offline · Speicher sparen",
+                "sl": "Brez pretakanja · varčevanje s pomnilnikom"
               },
               "parameters": {
                 "stream": false,
@@ -2318,7 +2349,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -2330,7 +2362,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -2343,7 +2376,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -2356,7 +2390,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -2369,7 +2404,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -2385,7 +2421,8 @@
               "ko": "고급: 캐시 및 디코더",
               "pt": "Avançado: cache e decodificador",
               "hu": "Speciális: gyorsítótár és dekóder",
-              "de": "Erweitert: Cache und Decoder"
+              "de": "Erweitert: Cache und Decoder",
+              "sl": "Napredno: predpomnilnik in dekoder"
             }
           }
         }
@@ -2400,7 +2437,8 @@
           "ko": "ACE Music V1 Flash · audio.cpp · Q8_0",
           "pt": "ACE Music V1 Flash · audio.cpp · Q8_0",
           "hu": "ACE Music V1 Flash · audio.cpp · Q8_0",
-          "de": "ACE Music V1 Flash · audio.cpp · Q8_0"
+          "de": "ACE Music V1 Flash · audio.cpp · Q8_0",
+          "sl": "ACE Music V1 Flash · audio.cpp · Q8_0"
         },
         "roles": {
           "model": "ace-music-flash-q8_0"
@@ -2437,7 +2475,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -2452,7 +2491,8 @@
                 "ko": "스트리밍 창",
                 "pt": "Janela de transmissão",
                 "hu": "Streamablak",
-                "de": "Streaming-Fenster"
+                "de": "Streaming-Fenster",
+                "sl": "Okno pretakanja"
               },
               "hint": {
                 "en": "fixed keeps the window constant; grow starts small for earlier playback.",
@@ -2462,7 +2502,8 @@
                 "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
                 "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
                 "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
-                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster.",
+                "sl": "Pri nastavitvi fixed je velikost okna stalna, pri nastavitvi grow pa je okno sprva majhno, da se predvajanje začne prej."
               },
               "type": "select",
               "default": "fixed",
@@ -2484,7 +2525,8 @@
                 "ko": "스트리밍 이벤트당 프레임",
                 "pt": "Quadros por evento de transmissão",
                 "hu": "Képkockák száma eseményenként",
-                "de": "Frames pro Streaming-Ereignis"
+                "de": "Frames pro Streaming-Ereignis",
+                "sl": "Število sličic na dogodek pretakanja"
               },
               "hint": {
                 "en": "Each frame is 40 ms of audio.",
@@ -2494,7 +2536,8 @@
                 "ko": "한 프레임은 오디오 40ms입니다.",
                 "pt": "Cada quadro corresponde a 40 ms de áudio.",
                 "hu": "Egy képkocka 40 ms hangot jelent.",
-                "de": "Ein Frame entspricht 40 ms Audio."
+                "de": "Ein Frame entspricht 40 ms Audio.",
+                "sl": "Vsaka sličica predstavlja 40 ms zvoka."
               },
               "type": "integer",
               "default": 768,
@@ -2515,7 +2558,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -2534,7 +2578,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -2550,7 +2595,8 @@
                 "ko": "보컬 언어 코드",
                 "pt": "Código do idioma vocal",
                 "hu": "Ének nyelvkódja",
-                "de": "Sprachcode für Gesang"
+                "de": "Sprachcode für Gesang",
+                "sl": "Koda jezika vokala"
               },
               "default": "auto",
               "options": [
@@ -2597,7 +2643,8 @@
                 "ko": "확산 단계",
                 "pt": "Passos de difusão",
                 "hu": "Diffúziós lépések",
-                "de": "Diffusionsschritte"
+                "de": "Diffusionsschritte",
+                "sl": "Koraki difuzije"
               },
               "type": "integer",
               "default": 15,
@@ -2616,7 +2663,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -2635,7 +2683,8 @@
                 "ko": "성능 모드",
                 "pt": "Modo de desempenho",
                 "hu": "Teljesítményüzemmód",
-                "de": "Leistungsmodus"
+                "de": "Leistungsmodus",
+                "sl": "Način zmogljivosti"
               },
               "hint": {
                 "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
@@ -2645,7 +2694,8 @@
                 "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
                 "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
                 "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
-                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt.",
+                "sl": "cuda_perf deluje tudi brez CUDA. Projekcije združuje v pakete in prekriva izračune le, ko sta pretakanje in stage_release izklopljena."
               },
               "type": "select",
               "default": "off",
@@ -2666,7 +2716,8 @@
                 "ko": "렌더링 전 LM 해제",
                 "pt": "Descarregar LM antes da renderização",
                 "hu": "LM kiürítése renderelés előtt",
-                "de": "LM vor dem Rendern entladen"
+                "de": "LM vor dem Rendern entladen",
+                "sl": "Pred upodabljanjem odstrani LM iz pomnilnika"
               },
               "hint": {
                 "en": "Frees model memory and prevents stage overlap.",
@@ -2676,7 +2727,8 @@
                 "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
                 "pt": "Libera a memória do modelo e evita sobrepor etapas.",
                 "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
-                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen.",
+                "sl": "Sprosti pomnilnik modela in prepreči prekrivanje faz."
               },
               "type": "boolean",
               "default": false,
@@ -2696,7 +2748,8 @@
                 "ko": "투영 패킹 강제",
                 "pt": "Forçar projeções agrupadas",
                 "hu": "Vetítések csomagolásának kényszerítése",
-                "de": "Gepackte Projektionen erzwingen"
+                "de": "Gepackte Projektionen erzwingen",
+                "sl": "Vsili združevanje projekcij v pakete"
               },
               "hint": {
                 "en": "May use more memory. perf_mode takes priority.",
@@ -2706,7 +2759,8 @@
                 "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
                 "pt": "Pode usar mais memória. perf_mode tem prioridade.",
                 "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
-                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang.",
+                "sl": "Lahko porabi več pomnilnika. Prednost ima perf_mode."
               },
               "type": "boolean",
               "default": false,
@@ -2723,7 +2777,8 @@
                 "ko": "VRAM 절약",
                 "pt": "Poupar VRAM",
                 "hu": "VRAM-kímélő",
-                "de": "VRAM sparen"
+                "de": "VRAM sparen",
+                "sl": "Varčuj z VRAM"
               },
               "type": "boolean",
               "default": false,
@@ -2739,7 +2794,8 @@
                 "ko": "디코더 블록 크기",
                 "pt": "Quadros do decodificador",
                 "hu": "Dekóderblokk mérete",
-                "de": "Decoderblock (Frames)"
+                "de": "Decoderblock (Frames)",
+                "sl": "Blok dekoderja (sličice)"
               },
               "type": "integer",
               "default": 128,
@@ -2758,7 +2814,8 @@
                 "ko": "LM precision",
                 "pt": "LM precision",
                 "hu": "LM precision",
-                "de": "LM precision"
+                "de": "LM precision",
+                "sl": "Natančnost LM"
               },
               "type": "select",
               "default": "native",
@@ -2781,7 +2838,8 @@
                 "ko": "DiT precision",
                 "pt": "DiT precision",
                 "hu": "DiT precision",
-                "de": "DiT precision"
+                "de": "DiT precision",
+                "sl": "Natančnost DiT"
               },
               "type": "select",
               "default": "native",
@@ -2804,7 +2862,8 @@
                 "ko": "Text encoder precision",
                 "pt": "Text encoder precision",
                 "hu": "Text encoder precision",
-                "de": "Text encoder precision"
+                "de": "Text encoder precision",
+                "sl": "Natančnost kodirnika besedila"
               },
               "type": "select",
               "default": "native",
@@ -2827,7 +2886,8 @@
                 "ko": "Decoder precision",
                 "pt": "Decoder precision",
                 "hu": "Decoder precision",
-                "de": "Decoder precision"
+                "de": "Decoder precision",
+                "sl": "Natančnost dekoderja"
               },
               "type": "select",
               "default": "native",
@@ -2848,7 +2908,8 @@
                 "ko": "KV 정렬 (0: 자동)",
                 "pt": "Alinhamento KV (0: automático)",
                 "hu": "KV-igazítás (0: automatikus)",
-                "de": "KV-Ausrichtung (0: automatisch)"
+                "de": "KV-Ausrichtung (0: automatisch)",
+                "sl": "Poravnava KV (0: samodejno)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2869,7 +2930,8 @@
                 "ko": "디코더: 암시적 GEMM",
                 "pt": "Decodificador: GEMM implícito",
                 "hu": "Dekóder: implicit GEMM",
-                "de": "Decoder: implizites GEMM"
+                "de": "Decoder: implizites GEMM",
+                "sl": "Dekoder: implicitni GEMM"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2886,7 +2948,8 @@
                 "ko": "직접 출력 합성곱 (CUDA/GGML 전용)",
                 "pt": "Convolução direta na saída (só CUDA/GGML)",
                 "hu": "Közvetlen kimeneti konvolúció (csak CUDA/GGML)",
-                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)"
+                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)",
+                "sl": "Neposredna izhodna konvolucija (le CUDA/GGML)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -2904,7 +2967,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -2930,7 +2994,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -2956,7 +3021,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -2982,7 +3048,8 @@
                 "ko": "빠른 재생 · 확장 창",
                 "pt": "Início antecipado · janela crescente",
                 "hu": "Korai lejátszás · növekvő ablak",
-                "de": "Früher Start · wachsendes Fenster"
+                "de": "Früher Start · wachsendes Fenster",
+                "sl": "Zgodnje predvajanje · rastoče okno"
               },
               "parameters": {
                 "stream": true,
@@ -3008,7 +3075,8 @@
                 "ko": "오프라인 · 메모리 절약",
                 "pt": "Offline · poupar memória",
                 "hu": "Offline · memóriatakarékos",
-                "de": "Offline · Speicher sparen"
+                "de": "Offline · Speicher sparen",
+                "sl": "Brez pretakanja · varčevanje s pomnilnikom"
               },
               "parameters": {
                 "stream": false,
@@ -3064,7 +3132,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -3076,7 +3145,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -3089,7 +3159,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -3102,7 +3173,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -3115,7 +3187,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -3131,7 +3204,8 @@
               "ko": "고급: 캐시 및 디코더",
               "pt": "Avançado: cache e decodificador",
               "hu": "Speciális: gyorsítótár és dekóder",
-              "de": "Erweitert: Cache und Decoder"
+              "de": "Erweitert: Cache und Decoder",
+              "sl": "Napredno: predpomnilnik in dekoder"
             }
           }
         }
@@ -3146,7 +3220,8 @@
           "ko": "ACE Music V1 Flash · audio.cpp · F16",
           "pt": "ACE Music V1 Flash · audio.cpp · F16",
           "hu": "ACE Music V1 Flash · audio.cpp · F16",
-          "de": "ACE Music V1 Flash · audio.cpp · F16"
+          "de": "ACE Music V1 Flash · audio.cpp · F16",
+          "sl": "ACE Music V1 Flash · audio.cpp · F16"
         },
         "roles": {
           "model": "ace-music-flash-f16"
@@ -3183,7 +3258,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -3198,7 +3274,8 @@
                 "ko": "스트리밍 창",
                 "pt": "Janela de transmissão",
                 "hu": "Streamablak",
-                "de": "Streaming-Fenster"
+                "de": "Streaming-Fenster",
+                "sl": "Okno pretakanja"
               },
               "hint": {
                 "en": "fixed keeps the window constant; grow starts small for earlier playback.",
@@ -3208,7 +3285,8 @@
                 "ko": "fixed는 크기를 유지하고 grow는 작은 창으로 재생을 앞당깁니다.",
                 "pt": "fixed mantém a janela; grow começa com uma janela menor para antecipar a reprodução.",
                 "hu": "A fixed állandó méretű, a grow kisebb ablakkal indítja hamarabb a lejátszást.",
-                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster."
+                "de": "fixed hält die Größe konstant, grow beginnt für einen früheren Start mit einem kleinen Fenster.",
+                "sl": "Pri nastavitvi fixed je velikost okna stalna, pri nastavitvi grow pa je okno sprva majhno, da se predvajanje začne prej."
               },
               "type": "select",
               "default": "fixed",
@@ -3230,7 +3308,8 @@
                 "ko": "스트리밍 이벤트당 프레임",
                 "pt": "Quadros por evento de transmissão",
                 "hu": "Képkockák száma eseményenként",
-                "de": "Frames pro Streaming-Ereignis"
+                "de": "Frames pro Streaming-Ereignis",
+                "sl": "Število sličic na dogodek pretakanja"
               },
               "hint": {
                 "en": "Each frame is 40 ms of audio.",
@@ -3240,7 +3319,8 @@
                 "ko": "한 프레임은 오디오 40ms입니다.",
                 "pt": "Cada quadro corresponde a 40 ms de áudio.",
                 "hu": "Egy képkocka 40 ms hangot jelent.",
-                "de": "Ein Frame entspricht 40 ms Audio."
+                "de": "Ein Frame entspricht 40 ms Audio.",
+                "sl": "Vsaka sličica predstavlja 40 ms zvoka."
               },
               "type": "integer",
               "default": 768,
@@ -3261,7 +3341,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -3280,7 +3361,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -3296,7 +3378,8 @@
                 "ko": "보컬 언어 코드",
                 "pt": "Código do idioma vocal",
                 "hu": "Ének nyelvkódja",
-                "de": "Sprachcode für Gesang"
+                "de": "Sprachcode für Gesang",
+                "sl": "Koda jezika vokala"
               },
               "default": "auto",
               "options": [
@@ -3343,7 +3426,8 @@
                 "ko": "확산 단계",
                 "pt": "Passos de difusão",
                 "hu": "Diffúziós lépések",
-                "de": "Diffusionsschritte"
+                "de": "Diffusionsschritte",
+                "sl": "Koraki difuzije"
               },
               "type": "integer",
               "default": 15,
@@ -3362,7 +3446,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -3381,7 +3466,8 @@
                 "ko": "성능 모드",
                 "pt": "Modo de desempenho",
                 "hu": "Teljesítményüzemmód",
-                "de": "Leistungsmodus"
+                "de": "Leistungsmodus",
+                "sl": "Način zmogljivosti"
               },
               "hint": {
                 "en": "cuda_perf also works outside CUDA. It packs projections and overlaps computation only offline with stage_release off.",
@@ -3391,7 +3477,8 @@
                 "ko": "cuda_perf는 CUDA 없이도 작동합니다. 오프라인에서 stage_release가 꺼져 있을 때만 투영을 묶고 연산을 중첩합니다.",
                 "pt": "cuda_perf também funciona sem CUDA. Agrupa projeções e sobrepõe cálculos apenas offline com stage_release desligado.",
                 "hu": "A cuda_perf CUDA nélkül is működik. Csak offline, kikapcsolt stage_release mellett csomagolja a vetítéseket és futtat átfedő számításokat.",
-                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt."
+                "de": "cuda_perf funktioniert auch ohne CUDA. Projektionen werden nur offline bei deaktiviertem stage_release gepackt und Berechnungen überlappt.",
+                "sl": "cuda_perf deluje tudi brez CUDA. Projekcije združuje v pakete in prekriva izračune le, ko sta pretakanje in stage_release izklopljena."
               },
               "type": "select",
               "default": "off",
@@ -3412,7 +3499,8 @@
                 "ko": "렌더링 전 LM 해제",
                 "pt": "Descarregar LM antes da renderização",
                 "hu": "LM kiürítése renderelés előtt",
-                "de": "LM vor dem Rendern entladen"
+                "de": "LM vor dem Rendern entladen",
+                "sl": "Pred upodabljanjem odstrani LM iz pomnilnika"
               },
               "hint": {
                 "en": "Frees model memory and prevents stage overlap.",
@@ -3422,7 +3510,8 @@
                 "ko": "모델 메모리를 해제하고 단계 중첩을 막습니다.",
                 "pt": "Libera a memória do modelo e evita sobrepor etapas.",
                 "hu": "Felszabadítja a modell memóriáját és kizárja a szakaszok átfedését.",
-                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen."
+                "de": "Gibt Modellspeicher frei und verhindert überlappende Phasen.",
+                "sl": "Sprosti pomnilnik modela in prepreči prekrivanje faz."
               },
               "type": "boolean",
               "default": false,
@@ -3442,7 +3531,8 @@
                 "ko": "투영 패킹 강제",
                 "pt": "Forçar projeções agrupadas",
                 "hu": "Vetítések csomagolásának kényszerítése",
-                "de": "Gepackte Projektionen erzwingen"
+                "de": "Gepackte Projektionen erzwingen",
+                "sl": "Vsili združevanje projekcij v pakete"
               },
               "hint": {
                 "en": "May use more memory. perf_mode takes priority.",
@@ -3452,7 +3542,8 @@
                 "ko": "메모리 사용량이 늘 수 있습니다. perf_mode가 우선합니다.",
                 "pt": "Pode usar mais memória. perf_mode tem prioridade.",
                 "hu": "Több memóriát igényelhet. A perf_mode elsőbbséget élvez.",
-                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang."
+                "de": "Kann mehr Speicher benötigen. perf_mode hat Vorrang.",
+                "sl": "Lahko porabi več pomnilnika. Prednost ima perf_mode."
               },
               "type": "boolean",
               "default": false,
@@ -3469,7 +3560,8 @@
                 "ko": "VRAM 절약",
                 "pt": "Poupar VRAM",
                 "hu": "VRAM-kímélő",
-                "de": "VRAM sparen"
+                "de": "VRAM sparen",
+                "sl": "Varčuj z VRAM"
               },
               "type": "boolean",
               "default": false,
@@ -3485,7 +3577,8 @@
                 "ko": "디코더 블록 크기",
                 "pt": "Quadros do decodificador",
                 "hu": "Dekóderblokk mérete",
-                "de": "Decoderblock (Frames)"
+                "de": "Decoderblock (Frames)",
+                "sl": "Blok dekoderja (sličice)"
               },
               "type": "integer",
               "default": 128,
@@ -3504,7 +3597,8 @@
                 "ko": "LM precision",
                 "pt": "LM precision",
                 "hu": "LM precision",
-                "de": "LM precision"
+                "de": "LM precision",
+                "sl": "Natančnost LM"
               },
               "type": "select",
               "default": "native",
@@ -3527,7 +3621,8 @@
                 "ko": "DiT precision",
                 "pt": "DiT precision",
                 "hu": "DiT precision",
-                "de": "DiT precision"
+                "de": "DiT precision",
+                "sl": "Natančnost DiT"
               },
               "type": "select",
               "default": "native",
@@ -3550,7 +3645,8 @@
                 "ko": "Text encoder precision",
                 "pt": "Text encoder precision",
                 "hu": "Text encoder precision",
-                "de": "Text encoder precision"
+                "de": "Text encoder precision",
+                "sl": "Natančnost kodirnika besedila"
               },
               "type": "select",
               "default": "native",
@@ -3573,7 +3669,8 @@
                 "ko": "Decoder precision",
                 "pt": "Decoder precision",
                 "hu": "Decoder precision",
-                "de": "Decoder precision"
+                "de": "Decoder precision",
+                "sl": "Natančnost dekoderja"
               },
               "type": "select",
               "default": "native",
@@ -3594,7 +3691,8 @@
                 "ko": "KV 정렬 (0: 자동)",
                 "pt": "Alinhamento KV (0: automático)",
                 "hu": "KV-igazítás (0: automatikus)",
-                "de": "KV-Ausrichtung (0: automatisch)"
+                "de": "KV-Ausrichtung (0: automatisch)",
+                "sl": "Poravnava KV (0: samodejno)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -3615,7 +3713,8 @@
                 "ko": "디코더: 암시적 GEMM",
                 "pt": "Decodificador: GEMM implícito",
                 "hu": "Dekóder: implicit GEMM",
-                "de": "Decoder: implizites GEMM"
+                "de": "Decoder: implizites GEMM",
+                "sl": "Dekoder: implicitni GEMM"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -3632,7 +3731,8 @@
                 "ko": "직접 출력 합성곱 (CUDA/GGML 전용)",
                 "pt": "Convolução direta na saída (só CUDA/GGML)",
                 "hu": "Közvetlen kimeneti konvolúció (csak CUDA/GGML)",
-                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)"
+                "de": "Direkte Ausgabefaltung (nur CUDA/GGML)",
+                "sl": "Neposredna izhodna konvolucija (le CUDA/GGML)"
               },
               "session": true,
               "group": "decoder_advanced",
@@ -3650,7 +3750,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -3676,7 +3777,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -3702,7 +3804,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -3728,7 +3831,8 @@
                 "ko": "빠른 재생 · 확장 창",
                 "pt": "Início antecipado · janela crescente",
                 "hu": "Korai lejátszás · növekvő ablak",
-                "de": "Früher Start · wachsendes Fenster"
+                "de": "Früher Start · wachsendes Fenster",
+                "sl": "Zgodnje predvajanje · rastoče okno"
               },
               "parameters": {
                 "stream": true,
@@ -3754,7 +3858,8 @@
                 "ko": "오프라인 · 메모리 절약",
                 "pt": "Offline · poupar memória",
                 "hu": "Offline · memóriatakarékos",
-                "de": "Offline · Speicher sparen"
+                "de": "Offline · Speicher sparen",
+                "sl": "Brez pretakanja · varčevanje s pomnilnikom"
               },
               "parameters": {
                 "stream": false,
@@ -3810,7 +3915,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -3822,7 +3928,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -3835,7 +3942,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -3848,7 +3956,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -3861,7 +3970,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -3877,7 +3987,8 @@
               "ko": "고급: 캐시 및 디코더",
               "pt": "Avançado: cache e decodificador",
               "hu": "Speciális: gyorsítótár és dekóder",
-              "de": "Erweitert: Cache und Decoder"
+              "de": "Erweitert: Cache und Decoder",
+              "sl": "Napredno: predpomnilnik in dekoder"
             }
           }
         }
@@ -3894,7 +4005,8 @@
           "ko": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
           "pt": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
           "hu": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
-          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M"
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M",
+          "sl": "ACE Music V1 Flash · HOT-Step-CPP · Q4_K_M"
         },
         "roles": {
           "lm": "ace-music-flash-lm-q4_k_m",
@@ -3937,7 +4049,8 @@
                 "ko": "LoRA (CUDA, 스트리밍 없음)",
                 "pt": "LoRA (CUDA, sem streaming)",
                 "hu": "LoRA (CUDA, előhallgatás nélkül)",
-                "de": "LoRA (CUDA, ohne Streaming)"
+                "de": "LoRA (CUDA, ohne Streaming)",
+                "sl": "LoRA (CUDA, brez pretakanja)"
               },
               "type": "select",
               "default": ""
@@ -3952,7 +4065,8 @@
                 "ko": "LoRA 강도",
                 "pt": "Força da LoRA",
                 "hu": "LoRA erőssége",
-                "de": "LoRA-Stärke"
+                "de": "LoRA-Stärke",
+                "sl": "Moč LoRA"
               },
               "type": "number",
               "default": 1,
@@ -3970,7 +4084,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -3985,7 +4100,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -4003,7 +4119,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "midpoint",
@@ -4028,7 +4145,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 16,
               "default_when": {
@@ -4053,7 +4171,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true,
@@ -4072,7 +4191,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -4095,7 +4215,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -4117,7 +4238,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -4139,7 +4261,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -4161,7 +4284,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -4183,7 +4307,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -4205,7 +4330,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -4227,7 +4353,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -4249,7 +4376,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -4271,7 +4399,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -4293,7 +4422,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -4315,7 +4445,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -4337,7 +4468,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -4359,7 +4491,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -4381,7 +4514,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -4403,7 +4537,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -4425,7 +4560,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -4460,7 +4596,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -4495,7 +4632,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": false,
@@ -4571,7 +4709,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -4583,7 +4722,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -4596,7 +4736,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -4609,7 +4750,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -4622,7 +4764,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -4636,7 +4779,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -4646,7 +4790,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -4656,7 +4801,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "resident_peak_mb": 7603
@@ -4672,7 +4818,8 @@
           "ko": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
           "pt": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
           "hu": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
-          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0"
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0",
+          "sl": "ACE Music V1 Flash · HOT-Step-CPP · Q8_0"
         },
         "roles": {
           "lm": "ace-music-flash-lm-q8_0",
@@ -4717,7 +4864,8 @@
                 "ko": "LoRA (CUDA, 스트리밍 없음)",
                 "pt": "LoRA (CUDA, sem streaming)",
                 "hu": "LoRA (CUDA, előhallgatás nélkül)",
-                "de": "LoRA (CUDA, ohne Streaming)"
+                "de": "LoRA (CUDA, ohne Streaming)",
+                "sl": "LoRA (CUDA, brez pretakanja)"
               },
               "type": "select",
               "default": ""
@@ -4732,7 +4880,8 @@
                 "ko": "LoRA 강도",
                 "pt": "Força da LoRA",
                 "hu": "LoRA erőssége",
-                "de": "LoRA-Stärke"
+                "de": "LoRA-Stärke",
+                "sl": "Moč LoRA"
               },
               "type": "number",
               "default": 1,
@@ -4750,7 +4899,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -4765,7 +4915,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -4783,7 +4934,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "midpoint",
@@ -4808,7 +4960,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 16,
               "default_when": {
@@ -4833,7 +4986,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true,
@@ -4852,7 +5006,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -4875,7 +5030,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -4897,7 +5053,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -4919,7 +5076,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -4941,7 +5099,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -4963,7 +5122,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -4985,7 +5145,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -5007,7 +5168,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -5029,7 +5191,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -5051,7 +5214,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -5073,7 +5237,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -5095,7 +5260,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -5117,7 +5283,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -5139,7 +5306,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -5161,7 +5329,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -5183,7 +5352,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -5205,7 +5375,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -5240,7 +5411,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -5275,7 +5447,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": false,
@@ -5352,7 +5525,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -5364,7 +5538,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -5377,7 +5552,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -5390,7 +5566,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -5403,7 +5580,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -5417,7 +5595,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -5427,7 +5606,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -5437,7 +5617,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "resident_peak_mb": 9450
@@ -5453,7 +5634,8 @@
           "ko": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
           "pt": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
           "hu": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
-          "de": "ACE Music V1 Flash · HOT-Step-CPP · BF16"
+          "de": "ACE Music V1 Flash · HOT-Step-CPP · BF16",
+          "sl": "ACE Music V1 Flash · HOT-Step-CPP · BF16"
         },
         "roles": {
           "lm": "ace-music-flash-lm-bf16",
@@ -5496,7 +5678,8 @@
                 "ko": "LoRA (CUDA, 스트리밍 없음)",
                 "pt": "LoRA (CUDA, sem streaming)",
                 "hu": "LoRA (CUDA, előhallgatás nélkül)",
-                "de": "LoRA (CUDA, ohne Streaming)"
+                "de": "LoRA (CUDA, ohne Streaming)",
+                "sl": "LoRA (CUDA, brez pretakanja)"
               },
               "type": "select",
               "default": ""
@@ -5511,7 +5694,8 @@
                 "ko": "LoRA 강도",
                 "pt": "Força da LoRA",
                 "hu": "LoRA erőssége",
-                "de": "LoRA-Stärke"
+                "de": "LoRA-Stärke",
+                "sl": "Moč LoRA"
               },
               "type": "number",
               "default": 1,
@@ -5529,7 +5713,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true
@@ -5544,7 +5729,8 @@
                 "ko": "루프 깊이",
                 "pt": "Profundidade do ciclo",
                 "hu": "Ismétlések",
-                "de": "Schleifentiefe"
+                "de": "Schleifentiefe",
+                "sl": "Globina zanke"
               },
               "type": "integer",
               "default": 2,
@@ -5562,7 +5748,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "midpoint",
@@ -5587,7 +5774,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 16,
               "default_when": {
@@ -5612,7 +5800,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true,
@@ -5631,7 +5820,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -5654,7 +5844,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -5676,7 +5867,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -5698,7 +5890,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -5720,7 +5913,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -5742,7 +5936,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -5764,7 +5959,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -5786,7 +5982,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -5808,7 +6005,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -5830,7 +6028,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -5852,7 +6051,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -5874,7 +6074,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -5896,7 +6097,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -5918,7 +6120,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -5940,7 +6143,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -5962,7 +6166,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -5984,7 +6189,8 @@
                 "ko": "균형",
                 "pt": "Equilibrado",
                 "hu": "Kiegyensúlyozott",
-                "de": "Ausgewogen"
+                "de": "Ausgewogen",
+                "sl": "Uravnotežen"
               },
               "parameters": {
                 "stream": true,
@@ -6019,7 +6225,8 @@
                 "ko": "빠른 초안",
                 "pt": "Esboço rápido",
                 "hu": "Gyors vázlat",
-                "de": "Schnelle Skizze"
+                "de": "Schnelle Skizze",
+                "sl": "Hitra skica"
               },
               "parameters": {
                 "stream": true,
@@ -6054,7 +6261,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": false,
@@ -6130,7 +6338,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -6142,7 +6351,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -6155,7 +6365,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -6168,7 +6379,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -6181,7 +6393,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -6195,7 +6408,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -6205,7 +6419,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -6215,7 +6430,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "resident_peak_mb": 12875
@@ -6233,7 +6449,8 @@
           "ko": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
           "pt": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
           "hu": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
-          "de": "ACE Music V1 Flash · acemusic.cpp · Q8_0"
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q8_0",
+          "sl": "ACE Music V1 Flash · acemusic.cpp · Q8_0"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q8_0",
@@ -6272,7 +6489,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true,
@@ -6288,7 +6506,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -6303,7 +6522,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -6324,7 +6544,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 15,
               "default_when": {
@@ -6347,7 +6568,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -6367,7 +6589,8 @@
                 "ko": "템포 (−1: 자동)",
                 "pt": "BPM (−1: auto)",
                 "hu": "BPM (−1: auto)",
-                "de": "BPM (−1: Auto)"
+                "de": "BPM (−1: Auto)",
+                "sl": "BPM (−1: samodejno)"
               },
               "default": -1,
               "min": -1,
@@ -6385,7 +6608,8 @@
                 "ko": "조성",
                 "pt": "Tonalidade",
                 "hu": "Hangnem",
-                "de": "Tonart"
+                "de": "Tonart",
+                "sl": "Tonaliteta"
               },
               "default": ""
             },
@@ -6400,7 +6624,8 @@
                 "ko": "박자",
                 "pt": "Compasso",
                 "hu": "Ütemmutató",
-                "de": "Taktart"
+                "de": "Taktart",
+                "sl": "Taktovski način"
               },
               "default": ""
             },
@@ -6415,7 +6640,8 @@
                 "ko": "디코더 · 프레임 / 겹침",
                 "pt": "Descodificador · bloco / sobreposição",
                 "hu": "Dekóder · blokk / átfedés",
-                "de": "Decoder · Block / Überlappung"
+                "de": "Decoder · Block / Überlappung",
+                "sl": "Dekoder · bloki / prekrivanje"
               },
               "default": "auto",
               "options": [
@@ -6437,7 +6663,8 @@
                 "ko": "VRAM 절약 · 작곡 후 렌더링",
                 "pt": "Poupar VRAM · renderizar após compor",
                 "hu": "VRAM-kímélés · renderelés komponálás után",
-                "de": "VRAM sparen · nach der Komposition rendern"
+                "de": "VRAM sparen · nach der Komposition rendern",
+                "sl": "Malo VRAM · izdelaj po kompoziciji"
               },
               "default": "auto",
               "options": [
@@ -6457,7 +6684,8 @@
                 "ko": "LM 시드 (−1 = 곡 시드)",
                 "pt": "Seed do LM (−1 = seed da música)",
                 "hu": "LM-mag (−1 = dal magja)",
-                "de": "LM-Seed (−1 = Song-Seed)"
+                "de": "LM-Seed (−1 = Song-Seed)",
+                "sl": "Seme LM (−1 = seme pesmi)"
               },
               "default": -1,
               "min": -1,
@@ -6475,7 +6703,8 @@
                 "ko": "음악 코드 (CSV) · 원래 계획 필요",
                 "pt": "Códigos musicais (CSV) · com o plano original",
                 "hu": "Zenei kódok (CSV) · az eredeti tervvel",
-                "de": "Musikcodes (CSV) · mit Originalplan"
+                "de": "Musikcodes (CSV) · mit Originalplan",
+                "sl": "Glasbene kode (CSV) · ponovna uporaba z izvirnim načrtom"
               },
               "default": "",
               "group": "music"
@@ -6491,7 +6720,8 @@
                 "ko": "곡 계획",
                 "pt": "Plano personalizado",
                 "hu": "Dal terve",
-                "de": "Eigener Songplan"
+                "de": "Eigener Songplan",
+                "sl": "Načrt po meri"
               },
               "default": ""
             },
@@ -6506,7 +6736,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -6525,7 +6756,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -6544,7 +6776,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -6563,7 +6796,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -6582,7 +6816,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -6601,7 +6836,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -6620,7 +6856,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -6639,7 +6876,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -6658,7 +6896,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -6677,7 +6916,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -6696,7 +6936,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -6715,7 +6956,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -6734,7 +6976,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -6753,7 +6996,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -6772,7 +7016,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -6791,7 +7036,8 @@
                 "ko": "acemusic.cpp · Q8_0",
                 "pt": "acemusic.cpp · Q8_0",
                 "hu": "acemusic.cpp · Q8_0",
-                "de": "acemusic.cpp · Q8_0"
+                "de": "acemusic.cpp · Q8_0",
+                "sl": "acemusic.cpp · Q8_0"
               },
               "parameters": {
                 "stream": true,
@@ -6828,7 +7074,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -6900,7 +7147,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -6910,7 +7158,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -6920,7 +7169,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "prompt_guide": {
@@ -6931,7 +7181,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -6943,7 +7194,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -6956,7 +7208,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -6969,7 +7222,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -6982,7 +7236,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -7002,7 +7257,8 @@
           "ko": "ACE Music V1 Flash · acemusic.cpp · BF16",
           "pt": "ACE Music V1 Flash · acemusic.cpp · BF16",
           "hu": "ACE Music V1 Flash · acemusic.cpp · BF16",
-          "de": "ACE Music V1 Flash · acemusic.cpp · BF16"
+          "de": "ACE Music V1 Flash · acemusic.cpp · BF16",
+          "sl": "ACE Music V1 Flash · acemusic.cpp · BF16"
         },
         "roles": {
           "lm": "ace-flash-am-lm-bf16",
@@ -7041,7 +7297,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true,
@@ -7057,7 +7314,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -7072,7 +7330,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -7093,7 +7352,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 15,
               "default_when": {
@@ -7116,7 +7376,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -7136,7 +7397,8 @@
                 "ko": "템포 (−1: 자동)",
                 "pt": "BPM (−1: auto)",
                 "hu": "BPM (−1: auto)",
-                "de": "BPM (−1: Auto)"
+                "de": "BPM (−1: Auto)",
+                "sl": "BPM (−1: samodejno)"
               },
               "default": -1,
               "min": -1,
@@ -7154,7 +7416,8 @@
                 "ko": "조성",
                 "pt": "Tonalidade",
                 "hu": "Hangnem",
-                "de": "Tonart"
+                "de": "Tonart",
+                "sl": "Tonaliteta"
               },
               "default": ""
             },
@@ -7169,7 +7432,8 @@
                 "ko": "박자",
                 "pt": "Compasso",
                 "hu": "Ütemmutató",
-                "de": "Taktart"
+                "de": "Taktart",
+                "sl": "Taktovski način"
               },
               "default": ""
             },
@@ -7184,7 +7448,8 @@
                 "ko": "디코더 · 프레임 / 겹침",
                 "pt": "Descodificador · bloco / sobreposição",
                 "hu": "Dekóder · blokk / átfedés",
-                "de": "Decoder · Block / Überlappung"
+                "de": "Decoder · Block / Überlappung",
+                "sl": "Dekoder · bloki / prekrivanje"
               },
               "default": "auto",
               "options": [
@@ -7206,7 +7471,8 @@
                 "ko": "VRAM 절약 · 작곡 후 렌더링",
                 "pt": "Poupar VRAM · renderizar após compor",
                 "hu": "VRAM-kímélés · renderelés komponálás után",
-                "de": "VRAM sparen · nach der Komposition rendern"
+                "de": "VRAM sparen · nach der Komposition rendern",
+                "sl": "Malo VRAM · izdelaj po kompoziciji"
               },
               "default": "auto",
               "options": [
@@ -7226,7 +7492,8 @@
                 "ko": "LM 시드 (−1 = 곡 시드)",
                 "pt": "Seed do LM (−1 = seed da música)",
                 "hu": "LM-mag (−1 = dal magja)",
-                "de": "LM-Seed (−1 = Song-Seed)"
+                "de": "LM-Seed (−1 = Song-Seed)",
+                "sl": "Seme LM (−1 = seme pesmi)"
               },
               "default": -1,
               "min": -1,
@@ -7244,7 +7511,8 @@
                 "ko": "음악 코드 (CSV) · 원래 계획 필요",
                 "pt": "Códigos musicais (CSV) · com o plano original",
                 "hu": "Zenei kódok (CSV) · az eredeti tervvel",
-                "de": "Musikcodes (CSV) · mit Originalplan"
+                "de": "Musikcodes (CSV) · mit Originalplan",
+                "sl": "Glasbene kode (CSV) · ponovna uporaba z izvirnim načrtom"
               },
               "default": "",
               "group": "music"
@@ -7260,7 +7528,8 @@
                 "ko": "곡 계획",
                 "pt": "Plano personalizado",
                 "hu": "Dal terve",
-                "de": "Eigener Songplan"
+                "de": "Eigener Songplan",
+                "sl": "Načrt po meri"
               },
               "default": ""
             },
@@ -7275,7 +7544,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -7294,7 +7564,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -7313,7 +7584,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -7332,7 +7604,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -7351,7 +7624,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -7370,7 +7644,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -7389,7 +7664,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -7408,7 +7684,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -7427,7 +7704,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -7446,7 +7724,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -7465,7 +7744,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -7484,7 +7764,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -7503,7 +7784,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -7522,7 +7804,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -7541,7 +7824,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -7560,7 +7844,8 @@
                 "ko": "acemusic.cpp · BF16",
                 "pt": "acemusic.cpp · BF16",
                 "hu": "acemusic.cpp · BF16",
-                "de": "acemusic.cpp · BF16"
+                "de": "acemusic.cpp · BF16",
+                "sl": "acemusic.cpp · BF16"
               },
               "parameters": {
                 "stream": true,
@@ -7597,7 +7882,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -7669,7 +7955,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -7679,7 +7966,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -7689,7 +7977,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "prompt_guide": {
@@ -7700,7 +7989,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -7712,7 +8002,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -7725,7 +8016,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -7738,7 +8030,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -7751,7 +8044,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -7770,7 +8064,8 @@
           "ko": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
           "pt": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
           "hu": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
-          "de": "ACE Music V1 Flash · acemusic.cpp · Q6_K"
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q6_K",
+          "sl": "ACE Music V1 Flash · acemusic.cpp · Q6_K"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q6_k",
@@ -7809,7 +8104,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true,
@@ -7825,7 +8121,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -7840,7 +8137,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -7861,7 +8159,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 15,
               "default_when": {
@@ -7884,7 +8183,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -7904,7 +8204,8 @@
                 "ko": "템포 (−1: 자동)",
                 "pt": "BPM (−1: auto)",
                 "hu": "BPM (−1: auto)",
-                "de": "BPM (−1: Auto)"
+                "de": "BPM (−1: Auto)",
+                "sl": "BPM (−1: samodejno)"
               },
               "default": -1,
               "min": -1,
@@ -7922,7 +8223,8 @@
                 "ko": "조성",
                 "pt": "Tonalidade",
                 "hu": "Hangnem",
-                "de": "Tonart"
+                "de": "Tonart",
+                "sl": "Tonaliteta"
               },
               "default": ""
             },
@@ -7937,7 +8239,8 @@
                 "ko": "박자",
                 "pt": "Compasso",
                 "hu": "Ütemmutató",
-                "de": "Taktart"
+                "de": "Taktart",
+                "sl": "Taktovski način"
               },
               "default": ""
             },
@@ -7952,7 +8255,8 @@
                 "ko": "디코더 · 프레임 / 겹침",
                 "pt": "Descodificador · bloco / sobreposição",
                 "hu": "Dekóder · blokk / átfedés",
-                "de": "Decoder · Block / Überlappung"
+                "de": "Decoder · Block / Überlappung",
+                "sl": "Dekoder · bloki / prekrivanje"
               },
               "default": "auto",
               "options": [
@@ -7974,7 +8278,8 @@
                 "ko": "VRAM 절약 · 작곡 후 렌더링",
                 "pt": "Poupar VRAM · renderizar após compor",
                 "hu": "VRAM-kímélés · renderelés komponálás után",
-                "de": "VRAM sparen · nach der Komposition rendern"
+                "de": "VRAM sparen · nach der Komposition rendern",
+                "sl": "Malo VRAM · izdelaj po kompoziciji"
               },
               "default": "auto",
               "options": [
@@ -7994,7 +8299,8 @@
                 "ko": "LM 시드 (−1 = 곡 시드)",
                 "pt": "Seed do LM (−1 = seed da música)",
                 "hu": "LM-mag (−1 = dal magja)",
-                "de": "LM-Seed (−1 = Song-Seed)"
+                "de": "LM-Seed (−1 = Song-Seed)",
+                "sl": "Seme LM (−1 = seme pesmi)"
               },
               "default": -1,
               "min": -1,
@@ -8012,7 +8318,8 @@
                 "ko": "음악 코드 (CSV) · 원래 계획 필요",
                 "pt": "Códigos musicais (CSV) · com o plano original",
                 "hu": "Zenei kódok (CSV) · az eredeti tervvel",
-                "de": "Musikcodes (CSV) · mit Originalplan"
+                "de": "Musikcodes (CSV) · mit Originalplan",
+                "sl": "Glasbene kode (CSV) · ponovna uporaba z izvirnim načrtom"
               },
               "default": "",
               "group": "music"
@@ -8028,7 +8335,8 @@
                 "ko": "곡 계획",
                 "pt": "Plano personalizado",
                 "hu": "Dal terve",
-                "de": "Eigener Songplan"
+                "de": "Eigener Songplan",
+                "sl": "Načrt po meri"
               },
               "default": ""
             },
@@ -8043,7 +8351,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -8062,7 +8371,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -8081,7 +8391,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -8100,7 +8411,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -8119,7 +8431,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -8138,7 +8451,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -8157,7 +8471,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -8176,7 +8491,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -8195,7 +8511,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -8214,7 +8531,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -8233,7 +8551,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -8252,7 +8571,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -8271,7 +8591,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -8290,7 +8611,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -8309,7 +8631,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -8328,7 +8651,8 @@
                 "ko": "acemusic.cpp · Q6_K",
                 "pt": "acemusic.cpp · Q6_K",
                 "hu": "acemusic.cpp · Q6_K",
-                "de": "acemusic.cpp · Q6_K"
+                "de": "acemusic.cpp · Q6_K",
+                "sl": "acemusic.cpp · Q6_K"
               },
               "parameters": {
                 "stream": true,
@@ -8365,7 +8689,8 @@
                 "ko": "저용량 VRAM",
                 "pt": "Pouca VRAM",
                 "hu": "Kevés VRAM",
-                "de": "Wenig VRAM"
+                "de": "Wenig VRAM",
+                "sl": "Malo VRAM"
               },
               "parameters": {
                 "stream": true,
@@ -8437,7 +8762,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -8447,7 +8773,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -8457,7 +8784,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "prompt_guide": {
@@ -8468,7 +8796,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -8480,7 +8809,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -8493,7 +8823,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -8506,7 +8837,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -8519,7 +8851,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
@@ -8539,7 +8872,8 @@
           "ko": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
           "pt": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
           "hu": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
-          "de": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M"
+          "de": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M",
+          "sl": "ACE Music V1 Flash · acemusic.cpp · Q5_K_M"
         },
         "roles": {
           "lm": "ace-flash-am-lm-q5_k_m",
@@ -8578,7 +8912,8 @@
                 "ko": "생성 중 듣기",
                 "pt": "Ouvir durante a geração",
                 "hu": "Hallgatás generálás közben",
-                "de": "Während der Erzeugung anhören"
+                "de": "Während der Erzeugung anhören",
+                "sl": "Poslušaj med ustvarjanjem"
               },
               "type": "boolean",
               "default": true,
@@ -8594,7 +8929,8 @@
                 "ko": "ABC 악보 먼저 생성",
                 "pt": "Gerar a partitura ABC primeiro",
                 "hu": "Először ABC kotta",
-                "de": "Zuerst ABC-Partitur schreiben"
+                "de": "Zuerst ABC-Partitur schreiben",
+                "sl": "Najprej sestavi notni zapis ABC"
               },
               "type": "boolean",
               "default": true
@@ -8609,7 +8945,8 @@
                 "ko": "샘플러",
                 "pt": "Amostrador",
                 "hu": "Mintavételező",
-                "de": "Sampler"
+                "de": "Sampler",
+                "sl": "Vzorčevalnik"
               },
               "type": "select",
               "default": "ab3",
@@ -8630,7 +8967,8 @@
                 "ko": "DiT 단계",
                 "pt": "Passos DiT",
                 "hu": "DiT lépések",
-                "de": "DiT-Schritte"
+                "de": "DiT-Schritte",
+                "sl": "Koraki DiT"
               },
               "default": 15,
               "default_when": {
@@ -8653,7 +8991,8 @@
                 "ko": "겹침 프레임",
                 "pt": "Sobreposição (quadros)",
                 "hu": "Átfedés (képkockák)",
-                "de": "Überlappung (Frames)"
+                "de": "Überlappung (Frames)",
+                "sl": "Prekrivanje (sličice)"
               },
               "options": [
                 "12",
@@ -8673,7 +9012,8 @@
                 "ko": "템포 (−1: 자동)",
                 "pt": "BPM (−1: auto)",
                 "hu": "BPM (−1: auto)",
-                "de": "BPM (−1: Auto)"
+                "de": "BPM (−1: Auto)",
+                "sl": "BPM (−1: samodejno)"
               },
               "default": -1,
               "min": -1,
@@ -8691,7 +9031,8 @@
                 "ko": "조성",
                 "pt": "Tonalidade",
                 "hu": "Hangnem",
-                "de": "Tonart"
+                "de": "Tonart",
+                "sl": "Tonaliteta"
               },
               "default": ""
             },
@@ -8706,7 +9047,8 @@
                 "ko": "박자",
                 "pt": "Compasso",
                 "hu": "Ütemmutató",
-                "de": "Taktart"
+                "de": "Taktart",
+                "sl": "Taktovski način"
               },
               "default": ""
             },
@@ -8721,7 +9063,8 @@
                 "ko": "디코더 · 프레임 / 겹침",
                 "pt": "Descodificador · bloco / sobreposição",
                 "hu": "Dekóder · blokk / átfedés",
-                "de": "Decoder · Block / Überlappung"
+                "de": "Decoder · Block / Überlappung",
+                "sl": "Dekoder · bloki / prekrivanje"
               },
               "default": "auto",
               "options": [
@@ -8743,7 +9086,8 @@
                 "ko": "VRAM 절약 · 작곡 후 렌더링",
                 "pt": "Poupar VRAM · renderizar após compor",
                 "hu": "VRAM-kímélés · renderelés komponálás után",
-                "de": "VRAM sparen · nach der Komposition rendern"
+                "de": "VRAM sparen · nach der Komposition rendern",
+                "sl": "Malo VRAM · izdelaj po kompoziciji"
               },
               "default": "auto",
               "options": [
@@ -8763,7 +9107,8 @@
                 "ko": "LM 시드 (−1 = 곡 시드)",
                 "pt": "Seed do LM (−1 = seed da música)",
                 "hu": "LM-mag (−1 = dal magja)",
-                "de": "LM-Seed (−1 = Song-Seed)"
+                "de": "LM-Seed (−1 = Song-Seed)",
+                "sl": "Seme LM (−1 = seme pesmi)"
               },
               "default": -1,
               "min": -1,
@@ -8781,7 +9126,8 @@
                 "ko": "음악 코드 (CSV) · 원래 계획 필요",
                 "pt": "Códigos musicais (CSV) · com o plano original",
                 "hu": "Zenei kódok (CSV) · az eredeti tervvel",
-                "de": "Musikcodes (CSV) · mit Originalplan"
+                "de": "Musikcodes (CSV) · mit Originalplan",
+                "sl": "Glasbene kode (CSV) · ponovna uporaba z izvirnim načrtom"
               },
               "default": "",
               "group": "music"
@@ -8797,7 +9143,8 @@
                 "ko": "곡 계획",
                 "pt": "Plano personalizado",
                 "hu": "Dal terve",
-                "de": "Eigener Songplan"
+                "de": "Eigener Songplan",
+                "sl": "Načrt po meri"
               },
               "default": ""
             },
@@ -8812,7 +9159,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -8831,7 +9179,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -8850,7 +9199,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -8869,7 +9219,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1,
               "min": 1,
@@ -8888,7 +9239,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 0,
               "min": 0,
@@ -8907,7 +9259,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 0.7,
               "min": 0.05,
@@ -8926,7 +9279,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 30,
               "min": 1,
@@ -8945,7 +9299,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.9,
               "min": 0.01,
@@ -8964,7 +9319,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.005,
               "min": 1,
@@ -8983,7 +9339,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 100,
               "min": 0,
@@ -9002,7 +9359,8 @@
                 "ko": "온도",
                 "pt": "Temperatura",
                 "hu": "Hőmérséklet",
-                "de": "Temperatur"
+                "de": "Temperatur",
+                "sl": "Temperatura"
               },
               "default": 1,
               "min": 0.05,
@@ -9021,7 +9379,8 @@
                 "ko": "Top K",
                 "pt": "Top K",
                 "hu": "Top K",
-                "de": "Top K"
+                "de": "Top K",
+                "sl": "Top K"
               },
               "default": 100,
               "min": 1,
@@ -9040,7 +9399,8 @@
                 "ko": "Top P",
                 "pt": "Top P",
                 "hu": "Top P",
-                "de": "Top P"
+                "de": "Top P",
+                "sl": "Top P"
               },
               "default": 0.95,
               "min": 0.01,
@@ -9059,7 +9419,8 @@
                 "ko": "반복 패널티",
                 "pt": "Penalidade de repetição",
                 "hu": "Ismétlési büntetés",
-                "de": "Wiederholungsstrafe"
+                "de": "Wiederholungsstrafe",
+                "sl": "Kazen za ponavljanje"
               },
               "default": 1.2,
               "min": 1,
@@ -9078,7 +9439,8 @@
                 "ko": "반복 범위",
                 "pt": "Janela de repetição",
                 "hu": "Ismétlési ablak",
-                "de": "Strafenfenster"
+                "de": "Strafenfenster",
+                "sl": "Okno kazni"
               },
               "default": 50,
               "min": 0,
@@ -9097,7 +9459,8 @@
                 "ko": "acemusic.cpp · Q5_K_M",
                 "pt": "acemusic.cpp · Q5_K_M",
                 "hu": "acemusic.cpp · Q5_K_M",
-                "de": "acemusic.cpp · Q5_K_M"
+                "de": "acemusic.cpp · Q5_K_M",
+                "sl": "acemusic.cpp · Q5_K_M"
               },
               "parameters": {
                 "stream": true,
@@ -9134,7 +9497,8 @@
                 "ko": "저용량 VRAM · 4 GB",
                 "pt": "Pouca VRAM · 4 GB",
                 "hu": "Kevés VRAM · 4 GB",
-                "de": "Wenig VRAM · 4 GB"
+                "de": "Wenig VRAM · 4 GB",
+                "sl": "Malo VRAM · 4 GB"
               },
               "parameters": {
                 "stream": true,
@@ -9206,7 +9570,8 @@
               "ko": "계획",
               "pt": "Plano",
               "hu": "Terv",
-              "de": "Plan"
+              "de": "Plan",
+              "sl": "Načrt"
             },
             "abc": {
               "en": "ABC",
@@ -9216,7 +9581,8 @@
               "ko": "ABC",
               "pt": "ABC",
               "hu": "ABC",
-              "de": "ABC"
+              "de": "ABC",
+              "sl": "ABC"
             },
             "music": {
               "en": "Music",
@@ -9226,7 +9592,8 @@
               "ko": "음악",
               "pt": "Música",
               "hu": "Zene",
-              "de": "Musik"
+              "de": "Musik",
+              "sl": "Glasba"
             }
           },
           "prompt_guide": {
@@ -9237,7 +9604,8 @@
             "ko": "장르, 음색, 악기와 곡의 전개를 영어로 적으세요. 가사는 노래할 언어로 쓰고 [Verse], [Chorus]로 구분하세요. 연주곡은 가사를 비워 두세요.",
             "pt": "Descreva em inglês o estilo, a voz, os instrumentos e a evolução da música. Use [Verse] e [Chorus] na letra no idioma cantado. Para um instrumental, deixe a letra vazia.",
             "hu": "Angolul írd le a műfajt, a hangot, a hangszereket és a dal ívét. A dalszöveget az ének nyelvén írd [Verse] és [Chorus] jelöléssel. Hangszeres dalnál hagyd üresen.",
-            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer."
+            "de": "Beschreibe Stil, Stimme, Instrumente und Aufbau auf Englisch. Schreib den Text in der Gesangssprache mit [Verse] und [Chorus]. Für Instrumentalmusik lass den Text leer.",
+            "sl": "Žanr, glas, inštrumente in zgradbo opišite v angleščini. Besedilo napišite v jeziku pesmi, z [Verse] in [Chorus]. Za instrumentale ga pustite prazno."
           },
           "examples": [
             {
@@ -9249,7 +9617,8 @@
                 "hu": "Éjszakai szintipop",
                 "zh": "夜色合成流行",
                 "ko": "밤의 신스팝",
-                "ja": "夜のシンセポップ"
+                "ja": "夜のシンセポップ",
+                "sl": "Nočna vožnja"
               },
               "style": "Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio."
             },
@@ -9262,7 +9631,8 @@
                 "hu": "Vonósok és szaxofon",
                 "zh": "弦乐与萨克斯",
                 "ko": "현악기와 색소폰",
-                "ja": "弦楽器とサックス"
+                "ja": "弦楽器とサックス",
+                "sl": "Godala in saksofon"
               },
               "style": "Cinematic chamber pop ballad. A clear soprano sings over a close grand piano. High violins climb into the chorus, then a warm tenor saxophone takes the melody in the bridge. A broad string crescendo resolves to one quiet piano chord."
             },
@@ -9275,7 +9645,8 @@
                 "hu": "Amerikai rock",
                 "zh": "美式摇滚",
                 "ko": "아메리칸 록",
-                "ja": "アメリカンロック"
+                "ja": "アメリカンロック",
+                "sl": "Heartland rock"
               },
               "style": "American heartland rock, 124 BPM. A weathered male lead sings over chiming electric guitars, a live snare and a rolling bass line. Hammond organ fills the gaps between phrases. The final chorus brings in a crowd of backing voices and a short slide guitar solo."
             },
@@ -9288,7 +9659,8 @@
                 "hu": "Hangszeres",
                 "zh": "纯音乐",
                 "ko": "연주곡",
-                "ja": "インスト"
+                "ja": "インスト",
+                "sl": "Instrumental"
               },
               "style": "Instrumental acoustic jazz trio. Brushed drums and walking upright bass support a playful piano melody. The middle section trades four-bar solos, then the trio returns to the theme and ends together. Warm, natural room sound."
             }
