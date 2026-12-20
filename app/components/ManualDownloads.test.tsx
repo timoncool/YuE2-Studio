@@ -73,12 +73,36 @@ const languages: Record<Language, string> = {
   pt: 'ficheiro do modelo', hu: 'modellfájlt', de: 'Modelldatei', sl: 'datoteko modela',
 };
 
+test.each([
+  { locale: 'en', labels: ['Copy URL', 'Copy file path', 'Copy size in bytes', 'Copy SHA-256'] },
+  { locale: 'ru', labels: ['Копировать ссылку', 'Копировать путь к файлу', 'Копировать размер в байтах', 'Копировать SHA-256'] },
+])('copies exact model values with distinct $locale button names', async ({ locale, labels }) => {
+  language = locale as Language;
+  const url = `https://example.org/${'release/'.repeat(16)}model%20file.bin?rev=2&download=true`;
+  const writeText = vi.fn(async (_value: string) => undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  for (const kit of [false, true]) {
+    writeText.mockClear();
+    await render({ ...model, url }, kit);
+    const buttons = Array.from(host.querySelectorAll('button'));
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(labels);
+    for (const button of buttons) {
+      await act(async () => button.click());
+      expect(button.textContent).toBe('agentCopied');
+    }
+    expect(writeText.mock.calls).toEqual([[url], [model.path], ['123456'], [model.sha256]]);
+  }
+});
+
 test.each(Object.entries(languages))('localizes model instructions in %s', async (locale, phrase) => {
   language = locale as Language;
   await render(model);
   expect(host.querySelector('p')?.textContent).toContain(phrase);
   expect(host.querySelector('p')?.textContent).toContain('Retry install');
   expect(host.textContent).not.toMatch(/archive|manualFolder|\{[^}]+\}/);
+  const labels = Array.from(host.querySelectorAll('button'), button => button.getAttribute('aria-label'));
+  expect(labels.every(label => label?.trim())).toBe(true);
+  expect(new Set(labels).size).toBe(4);
 });
 
 test.each([

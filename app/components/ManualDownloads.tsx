@@ -49,28 +49,35 @@ export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; r
   }
   if (url.username || url.password) return null;
 
-  const model = archive.kind === 'model' ? manualModel[language] : null;
-  const hint = model ? model.hint : t('manualRuntimeHint');
+  const model = manualModel[language];
+  const hint = archive.kind === 'model' ? model.hint : t('manualRuntimeHint');
+  const instructions = hint.replace('{retry}', () => retryLabel ?? t('download'));
+  if (archive.kind === 'model') {
+    return (
+      <div className="min-w-0 space-y-3 rounded-lg border border-zinc-200 p-3 text-xs leading-5 text-zinc-700 [overflow-wrap:anywhere] dark:border-white/10 dark:text-zinc-200">
+        <p>{instructions}</p>
+        <ModelDetail kit={kit} label={url.hostname} copyLabel={model.copyUrl} value={archive.url}>
+          <a href={archive.url} className="block break-all font-mono text-pink-700 hover:underline dark:text-pink-400">{archive.url}</a>
+        </ModelDetail>
+        <ModelDetail kit={kit} label={model.path} copyLabel={model.copyPath} value={archive.path}>
+          <code className="block whitespace-pre-wrap break-all">{archive.path}</code>
+        </ModelDetail>
+        <ModelDetail kit={kit} label={t('manualSize').replace('{bytes}', archive.bytes.toLocaleString())} copyLabel={model.copySize} value={String(archive.bytes)} />
+        <ModelDetail kit={kit} label="SHA-256" copyLabel={model.copyHash} value={archive.sha256}>
+          <code className="block break-all">{archive.sha256}</code>
+        </ModelDetail>
+      </div>
+    );
+  }
   return (
     <div className="space-y-1 rounded-lg border border-zinc-200 p-3 text-[11px] leading-5 dark:border-white/10">
-      <p className="text-zinc-700 dark:text-zinc-200">{hint.replace('{retry}', () => retryLabel ?? t('download'))}</p>
+      <p className="text-zinc-700 dark:text-zinc-200">{instructions}</p>
       <Address kit={kit} label={url.hostname} url={archive.url} />
       <div className="flex items-start gap-2">
-        <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">{model ? model.path : t('manualFolder')}</span>
+        <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">{t('manualFolder')}</span>
         <code className="min-w-0 flex-1 break-all">{archive.path}</code>
         <CopyButton kit={kit} value={archive.path} />
       </div>
-      {archive.kind === 'model' && <>
-        <div className="flex items-start gap-2">
-          <span className="min-w-0 flex-1 break-all">{t('manualSize').replace('{bytes}', archive.bytes.toLocaleString())}</span>
-          <CopyButton kit={kit} value={String(archive.bytes)} />
-        </div>
-        <div className="flex items-start gap-2">
-          <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">SHA-256</span>
-          <code className="min-w-0 flex-1 break-all">{archive.sha256}</code>
-          <CopyButton kit={kit} value={archive.sha256} />
-        </div>
-      </>}
     </div>
   );
 };
@@ -78,7 +85,23 @@ export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; r
 /** One model file as the catalogue names it, with its pinned addresses. */
 export type ManualFile = { id: string; filename: string; bytes: number; url?: string; mirror_url?: string };
 
-const CopyButton: React.FC<{ value: string; kit?: boolean }> = ({ value, kit }) => {
+const ModelDetail: React.FC<{
+  label: string;
+  copyLabel: string;
+  value: string;
+  kit?: boolean;
+  children?: React.ReactNode;
+}> = ({ label, copyLabel, value, kit, children }) => (
+  <div className="space-y-1">
+    <div className="flex items-center justify-between gap-2 [&>button]:max-w-[60%]">
+      <span className="min-w-0 font-semibold">{label}</span>
+      <CopyButton kit={kit} value={value} copyLabel={copyLabel} />
+    </div>
+    {children}
+  </div>
+);
+
+const CopyButton: React.FC<{ value: string; kit?: boolean; copyLabel?: string }> = ({ value, kit, copyLabel }) => {
   const { t } = useI18n();
   const [outcome, setOutcome] = useState<'copied' | 'failed' | null>(null);
   const copy = async () => {
@@ -92,14 +115,16 @@ const CopyButton: React.FC<{ value: string; kit?: boolean }> = ({ value, kit }) 
     window.setTimeout(() => setOutcome(null), 2500);
   };
   const Button = kit ? SecondaryButton : 'button';
+  const text = outcome === 'copied' ? t('agentCopied') : outcome === 'failed' ? t('manualCopyFailed') : t('agentCopy');
   return (
     <Button
       type="button"
+      aria-label={copyLabel}
       onClick={() => void copy()}
       className={kit ? 'shrink-0' : `inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:border-pink-400 hover:text-pink-600 dark:border-white/10 ${outcome === 'failed' ? 'border-rose-300 text-rose-600 dark:text-rose-300' : 'border-zinc-200 text-zinc-600 dark:text-zinc-300'}`}
     >
       {outcome === 'copied' ? <Check size={11} /> : <Copy size={11} />}
-      {outcome === 'copied' ? t('agentCopied') : outcome === 'failed' ? t('manualCopyFailed') : t('agentCopy')}
+      {copyLabel ? <span className="min-w-0" aria-live="polite">{text}</span> : text}
     </Button>
   );
 };
