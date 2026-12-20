@@ -31,25 +31,40 @@ const actions = {
   fr: ['Don ponctuel', 'Soutien mensuel'],
 };
 
-export function updateMarkdown(source, lang, donatePage = source) {
-  const buttons = /^<a href="([^"]+)"><img src="\.github\/donate\/([a-z]+)-lava-(?:button-)?[a-f0-9]{8}\.svg" alt="([^"\r\n]+)" (?:width="450"|height="40")><\/a>(&nbsp;&nbsp;<a href="https:\/\/boosty\.to\/neuro_art">[^\r\n]+<\/a>)(\r?\n)(?:<br>([^\r\n]*)\r?\n)?<\/p>$/gm;
-  const button = replaceOnce(source, buttons, (match, href, locale, alt, boosty, newline, existing) => {
-    if (locale !== (lang ?? 'en') || (href !== profile && href !== checkout)) {
+const lavaArtwork = {
+  en: ['en-lava-button-7bb523e7.svg', 'en-lava-dd75a760.svg'],
+  ru: ['ru-lava-button-0bfddc4f.svg', 'ru-lava-8877b21f.svg'],
+  zh: ['zh-lava-button-2f0873f1.svg', 'zh-lava-2c1e20a5.svg'],
+  ja: ['ja-lava-button-aa4e4f32.svg', 'ja-lava-f409c210.svg'],
+  ko: ['ko-lava-button-f1e2b0d5.svg', 'ko-lava-a6814250.svg'],
+  pt: ['pt-lava-button-cffa4f84.svg', 'pt-lava-9789127a.svg'],
+  es: ['es-lava-button-82b8bb07.svg', 'es-lava-29bb6e72.svg'],
+  fr: ['fr-lava-button-870df423.svg', 'fr-lava-d57413cd.svg'],
+};
+
+export function updateMarkdown(source, lang) {
+  const locale = lang ?? 'en';
+  const [card, compact] = lavaArtwork[locale];
+  const buttons = /^<a href="([^"]+)"><img src="\.github\/donate\/([^"]+)" alt="([^"\r\n]+)" (width="450"|height="40")><\/a>(&nbsp;&nbsp;<a href="https:\/\/boosty\.to\/neuro_art"><img src="\.github\/donate\/([a-z]+)-boosty-button-[a-f0-9]{8}\.svg" alt="[^"\r\n]+" width="370"><\/a>)(\r?\n)(?:<br>([^\r\n]*)\r?\n)?<\/p>$/gm;
+  const button = replaceOnce(source, buttons, (match, href, image, alt, size, boosty, boostyLocale, newline, existing) => {
+    const expected = size === 'width="450"' ? card : compact;
+    if (image !== expected || boostyLocale !== locale || (href !== profile && href !== checkout)) {
       throw new Error(`Unexpected Lava button: ${match}`);
     }
     const [once, monthly] = actions[locale];
     const links = `<a href="${checkout}">${once}</a> · <a href="${profile}?tabId=subscriptions">${monthly}</a>`;
     if (existing !== undefined && existing !== links) throw new Error('Unexpected Lava actions');
-    const artwork = [...donatePage.matchAll(/^<a href="([^"]+)"><img src="(\.github\/donate\/([a-z]+)-lava-[a-f0-9]{8}\.svg)" alt="[^"]+" height="40"><\/a>$/gm)];
-    if (artwork.length !== 1 || artwork[0][1] !== checkout || artwork[0][3] !== locale) {
-      throw new Error(`Unexpected ${locale} one-time artwork`);
-    }
     const label = alt.replace(`${once} · ${monthly}.`, `${once}.`);
     if (!label.includes(`${once}.`) || label.includes(monthly)) throw new Error('Unexpected Lava label');
-    const lava = `<a href="${checkout}"><img src="${artwork[0][2]}" alt="${label}" height="40"></a>`;
+    const lava = `<a href="${checkout}"><img src=".github/donate/${card}" alt="${label}" width="450"></a>`;
     return lava + boosty + newline + '<br>' + links + newline + '</p>';
   }, 'Lava button');
   if (!lang) return button;
+
+  const standalone = [...source.matchAll(/^<a href="([^"\r\n]+)"><img src="\.github\/donate\/([a-z]+-lava-[a-f0-9]{8}\.svg)" alt="[^"\r\n]+" height="40"><\/a>$/gm)];
+  if (standalone.length !== 1 || standalone[0][1] !== checkout || standalone[0][2] !== compact) {
+    throw new Error('Unexpected standalone Lava button');
+  }
 
   const [month, description] = costs[lang];
   const line = `- ~~Claude Code~~ **Codex** — $500 ${month}. ${description}`;
@@ -94,7 +109,7 @@ export function updateHtml(source) {
 export function applyUmsDonate(root) {
   const files = [
     ['docs/donate.html', updateHtml],
-    ['README.md', source => updateMarkdown(source, undefined, readFileSync(join(root, 'DONATE.md'), 'utf8'))],
+    ['README.md', source => updateMarkdown(source)],
     ...Object.keys(costs).map(lang => [
       lang === 'en' ? 'DONATE.md' : `DONATE.${lang}.md`,
       source => updateMarkdown(source, lang),
