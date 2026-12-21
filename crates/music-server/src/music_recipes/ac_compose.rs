@@ -59,6 +59,24 @@ fn check_installation(
     Ok(())
 }
 
+fn run_installed(
+    dl: &Downloader,
+    exe: &FsPath,
+    assets: &[&Asset],
+    stop: &AtomicBool,
+    keep: bool,
+    idle: &std::sync::Mutex<Option<Instant>>,
+    task: impl FnOnce() -> anyhow::Result<Value>,
+) -> Result<Value, (StatusCode, Json<ApiError>)> {
+    // The package can change while the other engines are unloading.
+    check_installation(dl, exe, assets, stop)?;
+    let result = task();
+    if keep {
+        *idle.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+    }
+    result.map_err(|_| api_error(StatusCode::BAD_GATEWAY, "ACE Music composition failed.".into()))
+}
+
 fn prepare(
     profile: &Profile,
     request: &mut CreateMusicJobRequest,
@@ -166,12 +184,12 @@ pub(super) async fn compose(
     state.minimax.stop().await;
     evict_native_kept_models(state, "before ACE Music composition").await;
     let keep = models_kept(state).await;
+    let idle = state.engine_idle_since.clone();
     let acpp = state.acpp.clone();
     let reply = run_offline(move |stop| {
-        // The package can change while the other engines are unloading.
-        check_installation(&dl, &exe, &assets, stop)?;
-        acpp.music_task(build, entry, payload.body, stop, cached_engine_gpu, keep, || {}, Some((&exe, None)))
-            .map_err(|_| api_error(StatusCode::BAD_GATEWAY, "ACE Music composition failed.".into()))
+        run_installed(&dl, &exe, &assets, stop, keep, &idle, || {
+            acpp.music_task(build, entry, payload.body, stop, cached_engine_gpu, keep, || {}, Some((&exe, None)))
+        })
     }).await?;
     artifacts(&reply, stop_after, profile, &plan, request)
         .map_err(|_| api_error(StatusCode::BAD_GATEWAY, "Invalid ACE Music composition result.".into()))
@@ -196,7 +214,21 @@ fn contains_local_path(abc: &str) -> bool {
         let mut before = abc[..index].chars().rev();
         let boundary = match before.next() {
             None => true,
-            Some(':' | '=' | '%' | '"' | '(' | '[' | '{' | '<' | ';') => true,
+            Some(':' | '=' | '%' | '"' | '(' | '[' | '<' | ';') => true,
+            Some('{') => {
+                // A slash opens an acciaccatura only when the whole group contains grace notes.
+                let mut has_note = false;
+                for symbol in abc[index + 1..].chars() {
+                    match symbol {
+                        'A'..='G' | 'a'..='g' => has_note = true,
+                        '^' | '_' | '=' | ' ' | '\t' => {}
+                        ',' | '\'' | '/' | '0'..='9' if has_note => {}
+                        '}' if has_note => return false,
+                        _ => break,
+                    }
+                }
+                true
+            }
             // Apostrophes and commas also mark octave changes before a note duration.
             Some('\'' | ',') => !matches!(before.next(), Some('A'..='G' | 'a'..='g' | '\'' | ',')),
             Some(ch) => ch.is_whitespace(),
@@ -308,9 +340,20 @@ mod tests {
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"runtime").unwrap();
         unavailable(&exe);
+        let idle = std::sync::Mutex::new(None);
+        let launch = |keep| run_installed(&dl, &exe, &[&model, &extra], &stop, keep, &idle, || {
+            assert!(idle.lock().unwrap().is_none());
+            Ok(Value::Null)
+        });
+        assert!(matches!(launch(true), Err((StatusCode::SERVICE_UNAVAILABLE, _))));
+        assert!(idle.lock().unwrap().is_none());
         std::fs::write(dl.path_of(&extra), b"a").unwrap();
         unavailable(dir.path());
         assert!(check(&exe).is_ok());
+        assert!(launch(false).is_ok());
+        assert!(idle.lock().unwrap().is_none());
+        assert!(launch(true).is_ok());
+        assert!(idle.lock().unwrap().is_some());
         std::fs::remove_file(dl.path_of(&model)).unwrap();
         unavailable(&exe);
         std::fs::write(dl.path_of(&model), b"m").unwrap();
@@ -322,6 +365,12 @@ mod tests {
     async fn disconnect_holds_callers_lease_until_offline_cleanup_finishes() {
         let engine_use = Arc::new(tokio::sync::RwLock::new(()));
         let engine = engine_use.clone();
+        let idle = Arc::new(std::sync::Mutex::new(None));
+        let task_idle = idle.clone();
+        let dir = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(dir.path().to_owned());
+        let exe = dir.path().join("runtime");
+        std::fs::write(&exe, b"runtime").unwrap();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (stopping, cleanup) = tokio::sync::oneshot::channel();
         let (release, finish) = std::sync::mpsc::channel();
@@ -329,23 +378,27 @@ mod tests {
         let handler = tokio::spawn(async move {
             let _lease = engine.try_write_owned().unwrap();
             run_offline(move |stop| {
-                started.send(()).unwrap();
-                let deadline = Instant::now() + timeout;
-                while !stop.load(Ordering::SeqCst) {
-                    assert!(Instant::now() < deadline, "Missing cancellation");
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                stopping.send(()).unwrap();
-                finish.recv_timeout(timeout).unwrap();
-                Ok(Value::Null)
+                run_installed(&dl, &exe, &[], stop, true, &task_idle, || {
+                    started.send(()).unwrap();
+                    let deadline = Instant::now() + timeout;
+                    while !stop.load(Ordering::SeqCst) {
+                        assert!(Instant::now() < deadline, "Missing cancellation");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    stopping.send(()).unwrap();
+                    finish.recv_timeout(timeout).unwrap();
+                    anyhow::bail!("Stopped.")
+                })
             }).await
         });
         tokio::time::timeout(timeout, ready).await.unwrap().unwrap();
         handler.abort();
         tokio::time::timeout(timeout, cleanup).await.unwrap().unwrap();
         assert!(engine_use.try_write().is_err());
+        assert!(idle.lock().unwrap().is_none());
         release.send(()).unwrap();
         assert!(matches!(handler.await, Err(error) if error.is_cancelled()));
+        assert!(idle.lock().unwrap().is_some());
         assert!(engine_use.try_write().is_ok());
     }
 
@@ -507,6 +560,28 @@ mod tests {
             let reply = json!({"artifacts":[bad, semantic("[1]", "1")]});
             for stage in ["abc", "semantic"] {
                 assert!(artifacts(&reply, stage).is_err(), "{stage}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn slashed_grace_notes_are_not_paths_in_either_stage() {
+        let artifacts = artifact_parser();
+        for (group, valid) in [
+            ("{/g}", true), ("{/gag}", true), ("{/^g'a/b/}", true),
+            ("{/tmp/music.wav}", false), ("{/a/b.wav}", false), ("{/home/user}", false),
+        ] {
+            let abc = format!("X:1\nK:C\n{group}cdef|");
+            let mut entry = score();
+            entry["payload"] = json!(STANDARD.encode(&abc));
+            let reply = json!({"artifacts":[entry, semantic("[1]", "1")]});
+            for stage in ["abc", "semantic"] {
+                let result = artifacts(&reply, stage);
+                if valid {
+                    assert_eq!(result.unwrap()["abc"], abc, "{stage}: {group}");
+                } else {
+                    assert!(result.is_err(), "{stage}: {group}");
+                }
             }
         }
     }
