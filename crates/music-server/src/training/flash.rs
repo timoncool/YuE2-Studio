@@ -1,5 +1,5 @@
-//! The Flash LM and DiT trainers consume the author's flash-corpus output, not songs
-//! from the YuE2 WAV dataset. Never train with silently skipped examples.
+//! Flash LM and DiT train on a corpus built from recordings or generated from
+//! prompts. Never train with silently skipped examples.
 use super::{
     Active, CardHooks, Dataset, Run, RunStatus, Training, TrainingStepRecord, new_id, now,
 };
@@ -58,12 +58,17 @@ pub(crate) fn recording_ready(training: &Training, target: Target) -> Result<()>
     pack::resolve(training, target).map(|_| ())
 }
 
-pub(super) fn verify_generation(
+pub(super) async fn verify_generation(
     training: &Training,
     trainer: &Path,
     identity: &super::TrainerIdentity,
 ) -> Result<()> {
-    pack::Catalogue::current()?.verify_generation(training.downloader(), trainer, identity)
+    let downloader = training.downloader().clone();
+    let trainer = trainer.to_owned();
+    let identity = identity.clone();
+    tokio::task::spawn_blocking(move || {
+        pack::Catalogue::current()?.verify_generation(&downloader, &trainer, &identity)
+    }).await?
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -121,6 +126,7 @@ impl Default for Settings {
 struct Entry {
     id: String,
     tokens: String,
+    n_tokens: Option<usize>,
     #[serde(default)]
     latents: String,
     caption: String,
@@ -279,19 +285,36 @@ impl Settings {
     }
 
     pub fn check_corpus(&self, folder: &Path) -> Result<usize> {
+        self.check_corpus_for(folder, Source::Prompts)
+    }
+
+    fn check_corpus_for(&self, folder: &Path, source: Source) -> Result<usize> {
         self.validate()?;
+        let recordings = source == Source::Recordings;
+        if recordings {
+            ensure!(fs::symlink_metadata(folder)?.is_dir(), "Expected a Flash recording corpus directory");
+        }
         let root = folder.canonicalize()?;
         let path = root
             .join("manifest.jsonl")
             .canonicalize()
             .context("Select a flash-corpus folder with manifest.jsonl")?;
         ensure!(path.starts_with(&root), "Flash manifest outside the corpus");
+        if recordings {
+            ensure!(path == root.join("manifest.jsonl"), "Unexpected Flash recording manifest");
+        }
         let mut ids = HashSet::new();
         for (index, line) in BufReader::new(fs::File::open(path)?).lines().enumerate() {
             let line = line?;
             if line.trim().is_empty() {
+                ensure!(!recordings, "Empty Flash recording row {}", index + 1);
                 continue;
             }
+            // Serde also accepts positional arrays for structs; recordings require named fields.
+            ensure!(
+                !recordings || line.trim_start().starts_with('{'),
+                "Expected a Flash recording object at row {}", index + 1
+            );
             let row: Entry = serde_json::from_str(&line)
                 .with_context(|| format!("Invalid Flash manifest row {}", index + 1))?;
             ensure!(
@@ -305,6 +328,7 @@ impl Settings {
                 index + 1
             );
             if !row.caption.contains(&self.caption_filter) {
+                ensure!(!recordings, "Unexpected Flash recording at row {}", index + 1);
                 continue;
             }
             let tokens = root
@@ -312,12 +336,21 @@ impl Settings {
                 .canonicalize()
                 .with_context(|| row.tokens.clone())?;
             ensure!(tokens.starts_with(&root), "Flash tokens outside the corpus");
+            if recordings {
+                ensure!(tokens == root.join(&row.tokens), "Unexpected Flash recording token path");
+            }
             let n = token_count(&tokens).with_context(|| row.id.clone())?;
+            if recordings {
+                ensure!(row.n_tokens == Some(n), "Missing or incorrect Flash token count at row {}", index + 1);
+            }
             if self.target == Target::Dit {
                 ensure!(n >= 8 && row.latents == format!("latents/{}.npy", row.id),
                     "Missing or invalid Flash latents for {}", row.id);
-                let file = root.join(row.latents).canonicalize()?;
+                let file = root.join(&row.latents).canonicalize()?;
                 ensure!(file.starts_with(&root), "Latents outside the corpus");
+                if recordings {
+                    ensure!(file == root.join(&row.latents), "Unexpected Flash recording latent path");
+                }
                 check_latents(&file, n).with_context(|| row.id.clone())?;
             }
             let limit = if row.seconds_requested > 0. {
@@ -349,10 +382,11 @@ impl Settings {
         corpus: &Path,
         output: &Path,
         expected: usize,
+        source: Source,
     ) -> Result<TrainingStage> {
         ensure!(
-            self.check_corpus(corpus)? == expected,
-            "Flash did not render the entire corpus"
+            self.check_corpus_for(corpus, source)? == expected,
+            "Flash did not prepare the entire corpus"
         );
         ensure!(lm.is_file(), "Install the Flash language model first");
         ensure!(
@@ -401,11 +435,17 @@ impl Settings {
 }
 
 pub(super) const CORPUS: &str = "flash-corpus";
+pub(super) const PREPARE: &str = "flash-prepare";
+const LATENT_ENCODER: &str = "flash-latent-encoder-ms2-f16";
 pub(super) const TRAIN: &str = "flash-lm-train";
 pub(super) const DIT_TRAIN: &str = "flash-dit-train";
 
 pub(super) fn corpus_program(trainer: &Path) -> PathBuf {
     trainer.with_file_name(format!("flash-corpus{}", std::env::consts::EXE_SUFFIX))
+}
+
+pub(super) fn companion_program(trainer: &Path, stage: &str) -> Option<PathBuf> {
+    (stage == CORPUS).then(|| corpus_program(trainer))
 }
 
 pub(super) fn progress(line: &str) -> Option<TrainingStepRecord> {
@@ -426,11 +466,53 @@ pub(super) fn progress(line: &str) -> Option<TrainingStepRecord> {
     })
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+enum Source {
+    #[default]
+    Prompts,
+    Recordings,
+}
+
+impl TryFrom<String> for Source {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "prompts" => Ok(Self::Prompts),
+            "recordings" => Ok(Self::Recordings),
+            _ => Err("Unknown Flash training source"),
+        }
+    }
+}
+
+impl Source {
+    fn is_prompts(&self) -> bool {
+        *self == Self::Prompts
+    }
+
+    fn public_error(self, error: anyhow::Error, message: &'static str) -> anyhow::Error {
+        // Native diagnostics can include absolute recording and model paths.
+        match self {
+            Self::Recordings => anyhow::Error::msg(message),
+            Self::Prompts => error,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunSettings {
     profile: String,
     settings: Settings,
+    #[serde(default, skip_serializing_if = "Source::is_prompts")]
+    source: Source,
+}
+
+impl RunSettings {
+    pub(super) fn uses_recordings(&self) -> bool {
+        self.source == Source::Recordings
+    }
 }
 
 #[derive(Deserialize)]
@@ -441,6 +523,84 @@ pub(crate) struct Start {
     name: String,
     flash: RunSettings,
     generate_from_prompts: bool,
+}
+
+impl Start {
+    fn validate_source(&self) -> Result<()> {
+        ensure!(
+            self.generate_from_prompts == self.flash.source.is_prompts(),
+            "Confirm prompt generation or explicitly select Flash recordings without generation."
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn recording_stage(
+    flash: Option<&RunSettings>,
+    identity: Option<&super::TrainerIdentity>,
+    stage: &TrainingStage,
+) -> Result<bool> {
+    let recording_tools = identity.is_some_and(|trainer| trainer.id == pack::TRAINER_ID);
+    let Some(run) = flash.filter(|run| run.uses_recordings()) else {
+        ensure!(!recording_tools && stage.id != PREPARE, "Expected a Flash recording run");
+        return Ok(false);
+    };
+    ensure!(
+        recording_tools && identity.is_some_and(|trainer| trainer.generation.is_some()),
+        "Flash recordings require the signed recording tools"
+    );
+    ensure!(
+        (stage.id == PREPARE || stage.id == run.settings.stage_id())
+            && stage.args.first().is_some_and(|arg| arg == stage.id),
+        "Unexpected Flash recording stage"
+    );
+    Ok(true)
+}
+
+enum Tools {
+    Prompts(PathBuf, super::TrainerIdentity),
+    Recordings(pack::Resolved),
+}
+
+fn prepare_stage(
+    dir: &Path,
+    target: Target,
+    tools: &pack::Resolved,
+    decoder: &Path,
+) -> Result<TrainingStage> {
+    let corpus = dir.join("corpus");
+    ensure!(!corpus.try_exists()?, "Flash preparation needs a new corpus folder");
+    let mut args = vec![
+        PREPARE.into(),
+        "--dataset".into(), dir.join("dataset.json").into_os_string(),
+        "--out".into(), corpus.into_os_string(),
+        "--mert".into(), tools.mert.as_os_str().to_owned(),
+        "--head".into(), tools.head.as_os_str().to_owned(),
+    ];
+    if target == Target::Dit {
+        let encoder = tools.encoder.as_deref().context("Missing Flash latent encoder")?;
+        let filename = format!("{LATENT_ENCODER}.gguf");
+        ensure!(
+            encoder.file_name() == Some(std::ffi::OsStr::new(&filename)),
+            "Unexpected Flash latent encoder filename"
+        );
+        let models = encoder.parent().filter(|dir| !dir.as_os_str().is_empty())
+            .context("Missing Flash latent encoder folder")?;
+        let registry = dir.join("model-registry.json");
+        serde_json::to_writer(fs::File::create_new(&registry)?, &serde_json::json!({
+            "files": [{
+                "id": LATENT_ENCODER, "role": "flash",
+                "variant": "latent-encoder", "filename": filename
+            }]
+        }))?;
+        args.extend([
+            "--latent-encoder".into(), LATENT_ENCODER.into(),
+            "--models".into(), models.as_os_str().to_owned(),
+            "--model-registry".into(), registry.into_os_string(),
+            "--decoder".into(), decoder.as_os_str().to_owned(),
+        ]);
+    }
+    Ok(TrainingStage { id: PREPARE, args })
 }
 
 fn prompts(dataset: &Dataset, settings: &Settings) -> Result<(Vec<u8>, usize)> {
@@ -612,31 +772,51 @@ pub(crate) async fn start(
     State(state): State<AppState>,
     Json(input): Json<Start>,
 ) -> Result<Json<Run>, (StatusCode, Json<ApiError>)> {
+    let source = input.flash.source;
     let result: Result<Run> = async {
-        ensure!(input.generate_from_prompts, "Flash generates new training songs from prompts, not the original audio. Confirm this first.");
+        input.validate_source()?;
         crate::trainer_ready(&state).map_err(anyhow::Error::msg)?;
         let dl = state.hotstep_cover.clone();
         let profile = input.flash.profile.clone();
-        let dit = input.flash.settings.target == Target::Dit;
-        let models = tokio::task::spawn_blocking(move || music_recipes::flash_training_models(&dl, &profile, dit)).await??;
+        let target = input.flash.settings.target;
+        let models = tokio::task::spawn_blocking(move || {
+            music_recipes::flash_training_models(&dl, &profile, target == Target::Dit)
+        }).await?.map_err(|error| {
+            source.public_error(error, "Check the selected Flash model set and its installation")
+        })?;
         let _exclusive = state.engine_use.try_write().context("The local music engine is busy.")?;
         crate::no_song_rendering(&state).await.map_err(anyhow::Error::msg)?;
-        ensure!(!state.prepare.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|job| !job.finished),
-            "The training dataset is still being prepared.");
-        ensure!(!crate::trainer_runtime_missing(&state), "Install the CUDA training runtime first.");
-        let (trainer, identity) = state.training.flash_trainer()?;
-        let dataset = state.training.dataset(&input.dataset_id)?;
-        let (lines, expected) = prompts(&dataset, &input.flash.settings)?;
-        ensure!(state.training.active_run().await.is_none(), "A training run is already going.");
-        state.ace_runtime.stop().await?;
+        let preparing = || state.prepare.lock().unwrap_or_else(|p| p.into_inner())
+            .as_ref().is_some_and(|job| !job.finished);
+        ensure!(!preparing(), "The training dataset is still being prepared.");
+        let tools = match source {
+            Source::Prompts => {
+                ensure!(!crate::trainer_runtime_missing(&state), "Install the CUDA training runtime first.");
+                let (trainer, identity) = state.training.flash_trainer()?;
+                Tools::Prompts(trainer, identity)
+            }
+            Source::Recordings => {
+                let training = state.training.clone();
+                let resolved = tokio::task::spawn_blocking(move || pack::resolve(&training, target))
+                    .await?.context("Install the verified Flash recording tools for this target")?;
+                Tools::Recordings(resolved)
+            }
+        };
+        let reserved = state.training.reserve_flash_dataset(&input, preparing).await?;
+        state.ace_runtime.stop().await
+            .map_err(|error| source.public_error(error.into(), "Cannot stop the local music engine"))?;
         state.minimax.stop().await;
         crate::evict_kept_models(&state, "before Flash training").await;
         let hooks = crate::card_hooks(&state).await;
-        state.training.start_flash(input, dataset, models, trainer, identity, lines, expected, hooks, state.engine_runtime.library_dir()).await
+        state.training.start_flash(reserved, input, models, tools, hooks, state.engine_runtime.library_dir())
+            .map_err(|error| source.public_error(error, "Cannot start the Flash training run"))
     }.await;
     result
         .map(Json)
-        .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))
+        .map_err(|error| {
+            let message = if source.is_prompts() { format!("{error:#}") } else { error.to_string() };
+            api_error(StatusCode::CONFLICT, message)
+        })
 }
 
 fn adapter_prompt(body: &serde_json::Value, file: &Path, dit: bool) -> Result<serde_json::Value> {
@@ -683,6 +863,13 @@ fn confirmed_song(prompt: &serde_json::Value, details: &serde_json::Value) -> Re
         "Flash LoRA did not confirm the requested adapter and song"
     );
     Ok(())
+}
+
+struct ReservedDataset<'a> {
+    active: tokio::sync::RwLockWriteGuard<'a, Option<Active>>,
+    dataset: Dataset,
+    data: Vec<u8>,
+    expected: usize,
 }
 
 impl Training {
@@ -755,26 +942,74 @@ impl Training {
         Ok((trainer, identity))
     }
 
-    async fn start_flash(
+    async fn reserve_flash_dataset(
+        &self,
+        input: &Start,
+        preparing: impl FnOnce() -> bool,
+    ) -> Result<ReservedDataset<'_>> {
+        let active = self.active.write().await;
+        ensure!(active.is_none(), "A training run is already going.");
+        // Preparation could have started while the recording package was being verified.
+        ensure!(!preparing(), "The training dataset is still being prepared.");
+        let source = input.flash.source;
+        let dataset = self.dataset(&input.dataset_id)
+            .map_err(|error| source.public_error(error, "Cannot open the Flash dataset"))?;
+        let (data, expected) = match source {
+            Source::Prompts => prompts(&dataset, &input.flash.settings)?,
+            Source::Recordings => {
+                ensure!(dataset.id == input.dataset_id, "Unexpected Flash dataset identity");
+                let dir = self.dataset_dir(&input.dataset_id)?;
+                original_dataset(&dataset, &dir, &input.flash.settings)
+                    .context("Check the original WAV files, song metadata and Flash settings")?
+            }
+        };
+        Ok(ReservedDataset { active, dataset, data, expected })
+    }
+
+    fn start_flash(
         self: &Arc<Self>,
+        reserved: ReservedDataset<'_>,
         input: Start,
-        dataset: Dataset,
         [lm, dit, decoder]: [PathBuf; 3],
-        trainer: PathBuf,
-        identity: super::TrainerIdentity,
-        lines: Vec<u8>,
-        expected: usize,
+        tools: Tools,
         card: CardHooks,
         libraries: PathBuf,
     ) -> Result<Run> {
-        let mut active = self.active.write().await;
-        ensure!(active.is_none(), "A training run is already going.");
+        let ReservedDataset { mut active, dataset, data, expected } = reserved;
         let id = new_id();
         let dir = self.run_dir(&id)?;
         let corpus = dir.join("corpus");
         let output = dir.join("flash-output");
-        let prompt_path = dir.join("prompts.jsonl");
         let settings = input.flash.settings.clone();
+        let source = input.flash.source;
+        fs::create_dir_all(&dir)?;
+        let (trainer, identity, first) = match tools {
+            Tools::Prompts(trainer, identity) => {
+                let prompt_path = dir.join("prompts.jsonl");
+                fs::write(&prompt_path, data)?;
+                let render = TrainingStage {
+                    id: CORPUS,
+                    args: vec![
+                        "--lm".into(),
+                        lm.clone().into(),
+                        "--dit".into(),
+                        dit.clone().into(),
+                        "--decoder".into(),
+                        decoder.into(),
+                        "--prompts".into(),
+                        prompt_path.into(),
+                        "--out".into(),
+                        corpus.clone().into(),
+                    ],
+                };
+                (trainer, identity, render)
+            }
+            Tools::Recordings(resolved) => {
+                let prepare = prepare_stage(&dir, settings.target, &resolved, &decoder)?;
+                fs::File::create_new(dir.join("dataset.json"))?.write_all(&data)?;
+                (resolved.trainer, resolved.identity, prepare)
+            }
+        };
         let run = Run {
             id: id.clone(),
             engine: "hotstep".into(),
@@ -785,7 +1020,10 @@ impl Training {
                 input.name.trim().into()
             },
             dataset_name: dataset.name,
-            trigger: String::new(),
+            trigger: match source {
+                Source::Prompts => String::new(),
+                Source::Recordings => dataset.trigger.trim().into(),
+            },
             recipe: music_engine::yue_train::Recipe {
                 preset: "hotstep-flash".into(),
                 stop: "steps".into(),
@@ -803,8 +1041,8 @@ impl Training {
             trainer: Some(identity),
             training_base: None,
             status: RunStatus::Running,
-            stage: Some(CORPUS.into()),
-            stages: vec![CORPUS.into(), settings.stage_id().into()],
+            stage: Some(first.id.into()),
+            stages: vec![first.id.into(), settings.stage_id().into()],
             steps: vec![],
             error: None,
             created_at: now(),
@@ -820,8 +1058,6 @@ impl Training {
             install_error: None,
             code: None,
         };
-        fs::create_dir_all(&dir)?;
-        fs::write(&prompt_path, lines)?;
         self.save_run(&run)?;
         let cancel = Arc::new(tokio::sync::Notify::new());
         *active = Some(Active {
@@ -833,31 +1069,18 @@ impl Training {
         tokio::spawn(async move {
             (card.take)().await;
             let outcome = async {
-                let render = TrainingStage {
-                    id: CORPUS,
-                    args: vec![
-                        "--lm".into(),
-                        lm.clone().into(),
-                        "--dit".into(),
-                        dit.clone().into(),
-                        "--decoder".into(),
-                        decoder.into(),
-                        "--prompts".into(),
-                        prompt_path.into(),
-                        "--out".into(),
-                        corpus.clone().into(),
-                    ],
-                };
                 if !training
                     .work(
                         &trainer,
                         Some(&libraries),
                         &dir,
                         &id,
-                        vec![render],
+                        vec![first],
                         cancel.clone(),
                     )
-                    .await?
+                    .await.map_err(|error| {
+                        source.public_error(error, "Flash recording preparation failed; check the training log and installed tools")
+                    })?
                 {
                     return Ok(false);
                 }
@@ -866,12 +1089,16 @@ impl Training {
                 let steps = settings.steps;
                 let train_dit = settings.target == Target::Dit;
                 let stage = tokio::task::spawn_blocking(move || {
-                    settings.stage(&base, &dit, &corpus, &target, expected)
+                    settings.stage(&base, &dit, &corpus, &target, expected, source)
                 })
-                .await??;
+                .await?.map_err(|error| {
+                    source.public_error(error, "Flash recording corpus or training inputs failed validation")
+                })?;
                 if !training
                     .work(&trainer, Some(&libraries), &dir, &id, vec![stage], cancel)
-                    .await?
+                    .await.map_err(|error| {
+                        source.public_error(error, "Flash training failed; check the training log and installed recording tools")
+                    })?
                 {
                     return Ok(false);
                 }
@@ -884,7 +1111,7 @@ impl Training {
                         train_dit,
                     )
                 })
-                .await??;
+                .await?.map_err(|error| source.public_error(error, "Cannot publish the Flash recording adapter"))?;
                 let _edit = training.edits.lock().unwrap_or_else(|p| p.into_inner());
                 let mut finished = training.run(&id)?;
                 finished.output_adapter = Some(adapter);
@@ -904,6 +1131,303 @@ impl Training {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_source_requires_an_explicit_consistent_choice() {
+        use serde_json::json;
+        let mut request = json!({
+            "dataset_id": "demo", "flash": {"profile": "flash", "settings": {}},
+            "generate_from_prompts": true
+        });
+        let parse = |value: &serde_json::Value| serde_json::from_value::<Start>(value.clone());
+        let legacy = parse(&request).unwrap();
+        legacy.validate_source().unwrap();
+        assert_eq!(legacy.flash.source, Source::Prompts);
+        assert!(serde_json::to_value(&legacy.flash).unwrap().get("source").is_none());
+        request["generate_from_prompts"] = json!(false);
+        assert!(parse(&request).unwrap().validate_source().is_err());
+        request["flash"]["source"] = json!("recordings");
+        let original = parse(&request).unwrap();
+        original.validate_source().unwrap();
+        assert_eq!(serde_json::to_value(&original.flash).unwrap()["source"], "recordings");
+        let error = original.flash.source.public_error(
+            anyhow::anyhow!("Cannot read /private/recording.wav"), "Flash preparation failed",
+        );
+        assert_eq!(format!("{error:#}"), "Flash preparation failed");
+        request["generate_from_prompts"] = json!(true);
+        assert!(parse(&request).unwrap().validate_source().is_err());
+        for invalid in [json!(null), json!("unknown"), json!(""), json!(false), json!({"recordings":null})] {
+            request["flash"]["source"] = invalid;
+            assert!(parse(&request).is_err());
+        }
+        request.as_object_mut().unwrap().remove("generate_from_prompts");
+        request["flash"]["source"] = json!("recordings");
+        assert!(parse(&request).is_err());
+        request["flash"].as_object_mut().unwrap().remove("source");
+        assert!(parse(&request).is_err());
+    }
+
+    fn recording_tools(dir: &Path) -> pack::Resolved {
+        pack::Resolved {
+            trainer: dir.join(format!("music-train{}", std::env::consts::EXE_SUFFIX)),
+            identity: crate::training::TrainerIdentity {
+                id: pack::TRAINER_ID.into(),
+                version: "1".into(),
+                generation: Some("a".repeat(64)),
+                optimizer_format: "flash-state-v1".into(),
+                weights_revision: "ace-music-flash-v1".into(),
+            },
+            mert: dir.join("models/yue2-tok-f16.gguf"),
+            head: dir.join("models/flash-training/flash-token-head-f16.gguf"),
+            encoder: None,
+        }
+    }
+
+    fn recording_run() -> Run {
+        Run {
+            id: "flash-test".into(),
+            engine: "hotstep".into(),
+            dataset_id: "demo".into(),
+            dataset_name: "Demo".into(),
+            name: "Recordings".into(),
+            trigger: String::new(),
+            recipe: Default::default(),
+            trainer: Some(recording_tools(Path::new("tools")).identity),
+            training_base: None,
+            status: RunStatus::Running,
+            stage: Some(PREPARE.into()),
+            stages: vec![PREPARE.into(), TRAIN.into()],
+            steps: vec![],
+            error: None,
+            created_at: now(),
+            finished_at: None,
+            installed: vec![],
+            continuations: vec![],
+            output_adapter: None,
+            hotstep_sa3_settings: None,
+            hotstep_heartmula_settings: None,
+            flash_settings: Some(RunSettings {
+                profile: "flash".into(),
+                settings: Settings { holdout: 0, ..Settings::default() },
+                source: Source::Recordings,
+            }),
+            rvc_burn_settings: None,
+            rvc_voice_id: None,
+            install_error: None,
+            code: None,
+        }
+    }
+
+    #[test]
+    fn recording_log_view_keeps_paths_private_even_in_device_and_stage_lines() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let mut run = recording_run();
+        training.save_run(&run)?;
+        let log = training.run_dir(&run.id)?.join("run.log");
+        let raw = "==== flash-prepare\nfailed: C:\\private\\song.wav\n==== /private/model\n[Load] LM backend: /private/cuda\n";
+        fs::write(&log, raw)?;
+        assert_eq!(training.log_view(&run.id, 12), (vec!["==== flash-prepare".to_string()], None));
+        assert_eq!(fs::read_to_string(&log)?, raw);
+        run.status = RunStatus::Failed;
+        training.save_run(&run)?;
+        fs::write(&log, format!("{raw}==== flash-lm-train\n[Load] LM backend: CUDA0 (/private/model)\n"))?;
+        assert_eq!(training.log_view(&run.id, 1), (vec!["==== flash-lm-train".to_string()], Some("CUDA0".to_string())));
+        run.trainer = None;
+        training.save_run(&run)?;
+        assert_eq!(training.log_view(&run.id, 1).0, ["==== flash-lm-train"]);
+        run.flash_settings.as_mut().unwrap().source = Source::Prompts;
+        training.save_run(&run)?;
+        assert_eq!(training.log_view(&run.id, 1).0, ["[Load] LM backend: CUDA0 (/private/model)"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preparation_started_during_verification_blocks_the_reserved_run() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let input = Start {
+            dataset_id: "demo".into(),
+            name: String::new(),
+            flash: recording_run().flash_settings.unwrap(),
+            generate_from_prompts: false,
+        };
+        let preparing = std::cell::Cell::new(false);
+        let reader = training.active.read().await;
+        let (reservation, ()) = tokio::join!(
+            biased;
+            training.reserve_flash_dataset(&input, || {
+                assert!(training.active.try_read().is_err());
+                preparing.get()
+            }),
+            async {
+                preparing.set(true);
+                drop(reader);
+            }
+        );
+        let Err(error) = reservation else {
+            panic!("Flash accepted a dataset while preparation was running");
+        };
+        assert_eq!(error.to_string(), "The training dataset is still being prepared.");
+        assert!(training.active.try_read()?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recording_reservation_reloads_the_dataset_and_excludes_late_deletion() -> Result<()> {
+        let (temp, dataset, _) = recordings();
+        let training = Training::new(temp.path(), "hotstep");
+        training.save_dataset(&dataset)?;
+        let dir = training.dataset_dir(&dataset.id)?;
+        for item in &dataset.items {
+            let file = Path::new("audio").join(&item.file);
+            fs::copy(temp.path().join(&file), dir.join(&file))?;
+        }
+        let run = recording_run();
+        let input = Start {
+            dataset_id: dataset.id.clone(),
+            name: String::new(),
+            flash: run.flash_settings.clone().unwrap(),
+            generate_from_prompts: false,
+        };
+        assert!(!training.dataset_in_use(&dataset.id).await);
+        training.remove_item(&dataset.id, "one")?;
+        let mut reserved = training.reserve_flash_dataset(&input, || false).await?;
+        assert_eq!(reserved.expected, 1);
+        assert_eq!(reserved.dataset.items[0].id, "two");
+        assert!(training.remove_item(&dataset.id, "two").is_err());
+        assert!(training.remove_dataset(&dataset.id).is_err());
+        training.save_run(&run)?;
+        *reserved.active = Some(Active { run_id: run.id, cancel: Default::default() });
+        drop(reserved);
+        let alias = dataset.id.to_ascii_uppercase();
+        assert_eq!(training.dataset_in_use(&alias).await, cfg!(windows));
+        #[cfg(windows)]
+        {
+            assert!(training.remove_item(&alias, "two").is_err());
+            assert!(training.remove_dataset(&alias).is_err());
+        }
+        assert!(training.remove_item(&dataset.id, "two").is_err());
+        assert!(training.remove_dataset(&dataset.id).is_err());
+        assert!(dir.join("audio/пиано.wav").is_file());
+        *training.active.write().await = None;
+        training.remove_dataset(&dataset.id)?;
+        assert!(training.reserve_flash_dataset(&input, || false).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_recording_stages_never_wait_for_verification_or_launch() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let mut run = recording_run();
+        let dir = training.run_dir(&run.id)?;
+        let tools = recording_tools(temp.path());
+        for id in [PREPARE, TRAIN, DIT_TRAIN] {
+            if id == DIT_TRAIN {
+                run.flash_settings.as_mut().unwrap().settings.target = Target::Dit;
+                run.stages[1] = DIT_TRAIN.into();
+            }
+            training.save_run(&run)?;
+            let stage = TrainingStage { id, args: vec![id.into()] };
+            let cancel = Arc::new(tokio::sync::Notify::new());
+            cancel.notify_one();
+            assert!(!training.work(&tools.trainer, None, &dir, &run.id, vec![stage], cancel).await?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preparation_uses_music_train_and_only_the_target_resources() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("Мои записи");
+        fs::create_dir(&dir)?;
+        let mut tools = recording_tools(&dir);
+        let decoder = dir.join("decoder.gguf");
+        let registry = dir.join("model-registry.json");
+        let corpus = dir.join("corpus");
+        let lm = prepare_stage(&dir, Target::Lm, &tools, &decoder)?;
+        assert_eq!(lm.id, "flash-prepare");
+        assert!(companion_program(&tools.trainer, lm.id).is_none());
+        assert_eq!(companion_program(&tools.trainer, CORPUS), Some(corpus_program(&tools.trainer)));
+        let mut expected = vec![
+            "flash-prepare".into(),
+            "--dataset".into(), dir.join("dataset.json").into_os_string(),
+            "--out".into(), corpus.clone().into_os_string(),
+            "--mert".into(), tools.mert.clone().into_os_string(),
+            "--head".into(), tools.head.clone().into_os_string(),
+        ];
+        assert_eq!(lm.args, expected);
+        assert!(!registry.exists() && !corpus.exists());
+        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        let models = dir.join("models/flash-training");
+        tools.encoder = Some(models.join("unexpected.gguf"));
+        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        assert!(!registry.exists());
+        tools.encoder = Some(models.join("flash-latent-encoder-ms2-f16.gguf"));
+        let dit = prepare_stage(&dir, Target::Dit, &tools, &decoder)?;
+        assert_eq!(dit.id, "flash-prepare");
+        assert!(companion_program(&tools.trainer, dit.id).is_none());
+        expected.extend([
+            "--latent-encoder".into(), "flash-latent-encoder-ms2-f16".into(),
+            "--models".into(), models.into_os_string(),
+            "--model-registry".into(), registry.clone().into_os_string(),
+            "--decoder".into(), decoder.clone().into_os_string(),
+        ]);
+        assert_eq!(dit.args, expected);
+        assert!(!corpus.exists());
+        let contents: serde_json::Value = serde_json::from_slice(&fs::read(&registry)?)?;
+        assert_eq!(contents, serde_json::json!({"files":[{
+            "id":"flash-latent-encoder-ms2-f16","role":"flash","variant":"latent-encoder",
+            "filename":"flash-latent-encoder-ms2-f16.gguf"
+        }]}));
+        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        fs::create_dir(&corpus)?;
+        assert!(prepare_stage(&dir, Target::Lm, &tools, &decoder).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn recording_generation_is_bound_to_source_target_and_subcommand() -> Result<()> {
+        let mut tools = recording_tools(Path::new("tools"));
+        let mut run = RunSettings {
+            profile: "flash".into(), settings: Settings::default(), source: Source::Recordings,
+        };
+        let stage = |id: &'static str, command: &str| TrainingStage {
+            id, args: vec![command.into()],
+        };
+        let prepare = stage(PREPARE, PREPARE);
+        let lm = stage(TRAIN, TRAIN);
+        let dit = stage(DIT_TRAIN, DIT_TRAIN);
+        let identity = Some(&tools.identity);
+        assert!(recording_stage(Some(&run), identity, &prepare)?);
+        assert!(recording_stage(Some(&run), identity, &lm)?);
+        assert!(recording_stage(Some(&run), identity, &dit).is_err());
+        assert!(companion_program(&tools.trainer, lm.id).is_none());
+        assert!(companion_program(&tools.trainer, dit.id).is_none());
+        run.settings.target = Target::Dit;
+        assert!(recording_stage(Some(&run), identity, &dit)?);
+        for invalid in [
+            lm, stage(CORPUS, CORPUS), stage("other", "other"),
+            stage(PREPARE, DIT_TRAIN), stage(DIT_TRAIN, PREPARE),
+            TrainingStage { id: PREPARE, args: vec![] },
+        ] {
+            assert!(recording_stage(Some(&run), identity, &invalid).is_err());
+        }
+        assert!(recording_stage(None, identity, &prepare).is_err());
+        assert!(recording_stage(Some(&run), None, &prepare).is_err());
+        run.source = Source::Prompts;
+        assert!(recording_stage(Some(&run), identity, &dit).is_err());
+        assert!(!recording_stage(Some(&run), None, &stage(CORPUS, "--lm"))?);
+        assert!(recording_stage(Some(&run), None, &prepare).is_err());
+        run.source = Source::Recordings;
+        tools.identity.generation = None;
+        assert!(recording_stage(Some(&run), Some(&tools.identity), &prepare).is_err());
+        tools.identity.id = "other".into();
+        tools.identity.generation = Some("b".repeat(64));
+        assert!(recording_stage(Some(&run), Some(&tools.identity), &dit).is_err());
+        Ok(())
+    }
 
     #[test]
     fn adapter_auto_duration_omits_seconds_and_requires_explicit_zero_confirmation() {
@@ -1256,6 +1780,70 @@ mod tests {
     }
 
     #[test]
+    fn recording_manifest_must_match_every_sample_and_actual_token_array() -> Result<()> {
+        let folder = corpus(512, 1);
+        let root = folder.path();
+        let manifest = root.join("manifest.jsonl");
+        let settings = Settings {
+            caption_filter: "jazz".into(), holdout: 0, ..Settings::default()
+        };
+        let stage = |expected| {
+            settings.stage(&manifest, &manifest, root, &root.join("out"), expected, Source::Recordings)
+        };
+        assert_eq!(settings.check_corpus(root)?, 1);
+        assert!(stage(1).is_err());
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        fs::write(&manifest, r#"["a","tokens/a.npy",512,"","jazz",120]"#)?;
+        assert!(stage(1).is_err());
+        for invalid in [serde_json::json!(null), serde_json::json!("512"), 511.into(), 513.into()] {
+            row["n_tokens"] = invalid;
+            fs::write(&manifest, row.to_string())?;
+            assert!(stage(1).is_err());
+        }
+        row["n_tokens"] = 512.into();
+        fs::write(&manifest, format!("  {row}\n"))?;
+        assert_eq!(stage(1)?.id, TRAIN);
+        assert!(stage(2).is_err());
+        let mut extra = row.clone();
+        extra["caption"] = "other".into();
+        extra["id"] = "b".into();
+        extra["tokens"] = "tokens/b.npy".into();
+        fs::write(&manifest, format!("{row}\n{extra}"))?;
+        assert_eq!(settings.check_corpus(root)?, 1);
+        assert!(stage(1).is_err());
+        fs::copy(root.join("tokens/a.npy"), root.join("tokens/b.npy"))?;
+        assert!(stage(1).is_err());
+        extra["caption"] = "jazz".into();
+        fs::write(&manifest, format!("{row}\n{extra}"))?;
+        assert!(stage(1).is_err());
+        assert_eq!(stage(2)?.id, TRAIN);
+        for invalid in ["", "{", &row.to_string()] {
+            fs::write(&manifest, format!("{row}\n{invalid}\n"))?;
+            assert!(stage(1).is_err());
+        }
+        row["tokens"] = "tokens/../tokens/a.npy".into();
+        fs::write(&manifest, row.to_string())?;
+        assert!(stage(1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn recording_manifest_cannot_redirect_tokens_to_another_subfolder() -> Result<()> {
+        let folder = corpus(512, 1);
+        let root = folder.path();
+        let manifest = root.join("manifest.jsonl");
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        row["n_tokens"] = 512.into();
+        fs::write(&manifest, row.to_string())?;
+        fs::rename(root.join("tokens"), root.join("other"))?;
+        std::os::unix::fs::symlink(root.join("other"), root.join("tokens"))?;
+        let settings = Settings { holdout: 0, ..Settings::default() };
+        assert!(settings.check_corpus_for(root, Source::Recordings).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn flash_token_npy_requires_exact_one_dimensional_int32_payloads() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("tokens.npy");
@@ -1318,14 +1906,20 @@ mod tests {
         fs::write(&path, row.replace("latents/a.npy", "latents/./a.npy")).unwrap();
         assert!(settings.check_corpus(root).is_err());
         fs::write(&path, row).unwrap();
-        let stage = settings.stage(&path, &latent, root, &root.join("out"), 1).unwrap();
+        let stage = settings.stage(&path, &latent, root, &root.join("out"), 1, Source::Prompts).unwrap();
         assert_eq!(stage.id, DIT_TRAIN);
         assert!(stage.args.windows(2).any(|p| p[0] == "--window" && p[1] == "768"));
         assert!(stage.args.windows(2).any(|p| p[0] == "--accum" && p[1] == "1"));
         assert!(!stage.args.iter().any(|a| a == "--chunk" || a == "--holdout" || a == "--depth"));
+        assert!(settings.check_corpus_for(root, Source::Recordings).is_err());
+        let mut recording: serde_json::Value = serde_json::from_str(row).unwrap();
+        recording["n_tokens"] = 16.into();
+        fs::write(&path, recording.to_string()).unwrap();
+        assert_eq!(settings.check_corpus_for(root, Source::Recordings).unwrap(), 1);
         bytes.pop();
         fs::write(latent, bytes).unwrap();
         assert!(settings.check_corpus(root).is_err());
+        assert!(settings.check_corpus_for(root, Source::Recordings).is_err());
     }
 
     #[test]
@@ -1360,8 +1954,8 @@ mod tests {
             caption_filter: "jazz trio".into(),
             ..Settings::default()
         };
-        assert!(settings.stage(&file, &file, root, &output, 2).is_err());
-        let stage = settings.stage(&file, &file, root, &output, 1).unwrap();
+        assert!(settings.stage(&file, &file, root, &output, 2, Source::Prompts).is_err());
+        let stage = settings.stage(&file, &file, root, &output, 1, Source::Prompts).unwrap();
         assert_eq!(stage.id, "flash-lm-train");
         assert_eq!(stage.args[0], stage.id);
         assert_eq!(stage.args[1], "--lm");
@@ -1408,7 +2002,7 @@ mod tests {
         assert!(!output.exists());
         fs::create_dir(&output).unwrap();
         fs::write(output.join("existing"), "do not overwrite").unwrap();
-        assert!(settings.stage(&file, &file, root, &output, 1).is_err());
+        assert!(settings.stage(&file, &file, root, &output, 1, Source::Prompts).is_err());
     }
 
     #[test]

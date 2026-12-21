@@ -1106,6 +1106,14 @@ fn safe_id(id: &str) -> Result<&str> {
     Ok(id)
 }
 
+fn same_dataset_id(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension(format!("{}.part", new_id()));
     std::fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
@@ -1903,7 +1911,18 @@ impl Training {
         Ok(self.dataset_dir(id)?.join("audio").join(&item.file))
     }
 
+    // The API's earlier dataset_in_use check may predate a reservation. Keep
+    // the read guard until deletion finishes so validation cannot race it.
+    fn dataset_removal_guard(&self, id: &str) -> Result<tokio::sync::RwLockReadGuard<'_, Option<Active>>> {
+        let active = self.active.try_read().context("A training run is being scheduled")?;
+        if let Some(run) = active.as_ref() {
+            anyhow::ensure!(!same_dataset_id(&self.run(&run.run_id)?.dataset_id, id), "A training run is using this dataset");
+        }
+        Ok(active)
+    }
+
     pub fn remove_item(&self, id: &str, item_id: &str) -> Result<Dataset> {
+        let _reservation = self.dataset_removal_guard(id)?;
         let _edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut dataset = self.dataset(id)?;
         let position = dataset.items.iter().position(|item| item.id == item_id).with_context(|| format!("no song {item_id} in the dataset"))?;
@@ -1974,6 +1993,7 @@ impl Training {
     }
 
     pub fn remove_dataset(&self, id: &str) -> Result<()> {
+        let _reservation = self.dataset_removal_guard(id)?;
         let dir = self.dataset_dir(id)?;
         if !dir.join("dataset.json").is_file() {
             bail!("no dataset {id}");
@@ -2064,7 +2084,7 @@ impl Training {
     /// Whether the run going now trains on this dataset.
     pub async fn dataset_in_use(&self, dataset_id: &str) -> bool {
         match self.active_run().await {
-            Some(run_id) => self.run(&run_id).is_ok_and(|run| run.dataset_id == dataset_id),
+            Some(run_id) => self.run(&run_id).is_ok_and(|run| same_dataset_id(&run.dataset_id, dataset_id)),
             None => false,
         }
     }
@@ -2103,10 +2123,24 @@ impl Training {
     /// the trainer computes on as the log names it ("CUDA0", "Vulkan0", "CPU";
     /// none before it has said), from one read of the log.
     pub fn log_view(&self, run_id: &str, lines: usize) -> (Vec<String>, Option<String>) {
-        let Ok(text) = self.run_dir(run_id).and_then(|dir| Ok(std::fs::read_to_string(dir.join("run.log"))?)) else { return (Vec::new(), None) };
-        let all: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with('{')).collect();
+        let Ok(dir) = self.run_dir(run_id) else { return (Vec::new(), None) };
+        let Some(run): Option<Run> = read_json(&dir.join("run.json")) else { return (Vec::new(), None) };
+        let recordings = run.flash_settings.as_ref().is_some_and(flash::RunSettings::uses_recordings)
+            || run.trainer.as_ref().is_some_and(|trainer| trainer.id == flash::pack::TRAINER_ID);
+        let Ok(text) = std::fs::read_to_string(dir.join("run.log")) else { return (Vec::new(), None) };
+        // Native diagnostics (including the backend field) can name private WAVs and models.
+        let all: Vec<&str> = text.lines().filter(|line| {
+            if recordings {
+                matches!(line.strip_prefix("==== "), Some(flash::PREPARE | flash::TRAIN | flash::DIT_TRAIN))
+            } else {
+                !line.trim_start().starts_with('{')
+            }
+        }).collect();
         let tail = all[all.len().saturating_sub(lines)..].iter().map(|line| line.to_string()).collect();
-        (tail, trainer_device(&text))
+        let device = trainer_device(&text).filter(|name| {
+            !recordings || name.strip_prefix("CUDA").is_some_and(|id| id.parse::<u32>().is_ok())
+        });
+        (tail, device)
     }
 
     /// Starts training a dataset; one run at a time, since each wants the card.
@@ -2634,26 +2668,41 @@ impl Training {
             let (trainer_identity, builtin_package, extension) = {
                 let _edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let mut run = self.run(run_id)?;
+                let recording_stage = flash::recording_stage(
+                    run.flash_settings.as_ref(), run.trainer.as_ref(), &stage,
+                )?;
                 run.stage = Some(stage.id.to_string());
                 self.save_run(&run)?;
                 let identity = run.trainer.as_ref();
                 (
                     identity.filter(|identity| identity.generation.is_some()).cloned(),
                     identity.and_then(TrainerIdentity::builtin_package),
-                    recipe_schema::stage_settings(&stage, identity, &run.recipe)?,
+                    if recording_stage {
+                        None
+                    } else {
+                        recipe_schema::stage_settings(&stage, identity, &run.recipe)?
+                    },
                 )
             };
             log.write_all(format!("==== {}\n", stage.id).as_bytes()).await?;
-            let gpu = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
-            let card = gpu.require_cuda()?;
             let signed_trainer = trainer_identity.is_some();
             if let Some(identity) = &trainer_identity {
-                let schema = catalogue_schema_for(identity).context("The signed trainer generation is no longer available for this CUDA build.")?;
-                let (asset, digest) = recipe_schema::package(&schema)?;
-                anyhow::ensure!(trainer == self.downloader.picked_into(asset.asset).join(asset.asset.marker)
-                    && catalogue_identity(&schema, digest).can_resume(identity)
-                    && self.downloader.is_selected_verified(asset), "Reinstall the original signed trainer package before training.");
+                if identity.id == flash::pack::TRAINER_ID {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.notified() => return Ok(false),
+                        result = flash::verify_generation(self, trainer, identity) => result?,
+                    }
+                } else {
+                    let schema = catalogue_schema_for(identity).context("The signed trainer generation is no longer available for this CUDA build.")?;
+                    let (asset, digest) = recipe_schema::package(&schema)?;
+                    anyhow::ensure!(trainer == self.downloader.picked_into(asset.asset).join(asset.asset.marker)
+                        && catalogue_identity(&schema, digest).can_resume(identity)
+                        && self.downloader.is_selected_verified(asset), "Reinstall the original signed trainer package before training.");
+                }
             }
+            let gpu = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            let card = gpu.require_cuda()?;
             let managed_linux_trainer = cfg!(target_os = "linux") && builtin_package.is_some();
             let build = if cfg!(windows) { card.build } else { gpu.cuda_build() };
             let stage_build = stage_cuda_build(build, card.compute, cfg!(windows));
@@ -2666,7 +2715,7 @@ impl Training {
             }
             // Resolve the backend against the installed trainer, even when the
             // stage uses a companion executable from that same package.
-            let companion = (stage.id == flash::CORPUS).then(|| flash::corpus_program(trainer));
+            let companion = flash::companion_program(trainer, stage.id);
             let program = companion.as_deref().unwrap_or(trainer);
             let cuda12_runtime = (cfg!(windows) && !signed_trainer
                 && self.trainer_backend_for(trainer).is_some()
