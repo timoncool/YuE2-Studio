@@ -14163,6 +14163,8 @@ struct MidiRequest {
     song_ids: Option<Vec<String>>,
     #[serde(default)]
     size: Option<String>,
+    #[serde(default)]
+    muscriptor: Option<midi::MuscriptorOptions>,
 }
 
 async fn start_midi(State(state): State<AppState>, Json(input): Json<MidiRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
@@ -14171,9 +14173,11 @@ async fn start_midi(State(state): State<AppState>, Json(input): Json<MidiRequest
         return Err(api_error(StatusCode::CONFLICT, "a track is already being turned into MIDI".into()));
     }
     let size = midi_size(input.size.as_deref().or(Some(preferred_midi_size(&state))))?;
+    let muscriptor = midi::MuscriptorOptions::for_size(input.muscriptor, size)
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
     let ids: Vec<String> = input.song_ids.unwrap_or_default().into_iter().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()).collect();
     if !ids.is_empty() {
-        return start_midi_batch(state, size, ids).await;
+        return start_midi_batch(state, size, ids, muscriptor).await;
     }
     let (song_id, title, audio, output) = match (input.song_id.filter(|id| !id.trim().is_empty()), input.path.filter(|path| !path.trim().is_empty())) {
         (Some(id), _) => {
@@ -14197,7 +14201,7 @@ async fn start_midi(State(state): State<AppState>, Json(input): Json<MidiRequest
     let background = state.clone();
     let transcribed = song_id.clone();
     tokio::spawn(async move {
-        let outcome = transcribe_to_midi(&background, size, transcribed.as_deref(), &audio, &output).await;
+        let outcome = transcribe_to_midi(&background, size, transcribed.as_deref(), &audio, &output, muscriptor).await;
         finish_midi_run(&background, outcome, &output).await;
     });
     Ok(Json(serde_json::json!({ "started": true, "song_id": song_id, "size": size.id })))
@@ -14241,7 +14245,12 @@ async fn finish_midi_run(state: &AppState, outcome: anyhow::Result<usize>, outpu
 /// Several library tracks, one after another. Every track is checked before the
 /// first starts; a track that fails is noted and the next one goes on, and
 /// stopping ends the set with the rest still queued.
-async fn start_midi_batch(state: AppState, size: &'static midi::Size, ids: Vec<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+async fn start_midi_batch(
+    state: AppState,
+    size: &'static midi::Size,
+    ids: Vec<String>,
+    muscriptor: Option<midi::MuscriptorOptions>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let mut tracks = Vec::with_capacity(ids.len());
     for id in &ids {
         let (title, audio) = midi_source(&state, id)?;
@@ -14269,7 +14278,7 @@ async fn start_midi_batch(state: AppState, size: &'static midi::Size, ids: Vec<S
             let Some(id) = run.song_id.clone() else { continue };
             let output = midi_path(&background, &id);
             let outcome = match background.library.get_song(&id).ok().flatten().and_then(|song| background.library.media_path_for_song(&song)) {
-                Some(audio) => transcribe_to_midi(&background, size, Some(&id), &audio, &output).await,
+                Some(audio) => transcribe_to_midi(&background, size, Some(&id), &audio, &output, muscriptor.clone()).await,
                 None => Err(anyhow::anyhow!("the track is no longer in the library")),
             };
             if let Err(error) = &outcome {
@@ -14351,7 +14360,14 @@ async fn midi_tempo(state: &AppState, song_id: Option<&str>, audio: &std::path::
     }
 }
 
-async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id: Option<&str>, audio: &std::path::Path, output: &std::path::Path) -> anyhow::Result<usize> {
+async fn transcribe_to_midi(
+    state: &AppState,
+    size: &'static midi::Size,
+    song_id: Option<&str>,
+    audio: &std::path::Path,
+    output: &std::path::Path,
+    muscriptor: Option<midi::MuscriptorOptions>,
+) -> anyhow::Result<usize> {
     let build = tool_build(&state, "midi").await?;
     let weights = midi::weight_assets(size);
     let model = state.midi.model_entry(size, &weights)?;
@@ -14393,6 +14409,7 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
         std::fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
     }
     let input = decoded.clone().unwrap_or_else(|| audio.to_path_buf());
+    let request_options = muscriptor.clone();
     let background = state.clone();
     let sung = !size.every_instrument();
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, midi::Events)> {
@@ -14435,7 +14452,8 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
                 shown = std::time::Instant::now();
             }
         };
-        let answer = acpp::run_stream(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background), &mut on_event)?;
+        let request = midi::MuscriptorOptions::request(&input, request_options.as_ref());
+        let answer = acpp::run_stream(&background.acpp, build, model, request, &|| midi_stopped(&background), &mut on_event)?;
         let midi = acpp_server::task_artifact(&answer, "midi")
             .map_err(|error| anyhow::anyhow!("MuScriptor: {}", acpp::describe(&error)))?
             .context("MuScriptor returned no MIDI")?;
@@ -14451,7 +14469,7 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
     let (payload, events) = result?;
     let name = if sung { "ROSVOT" } else { "MuScriptor" };
     publish_transcribed_midi(output, &payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state), |bpm| midi::Sidecar {
-        size: size.id.to_string(), bpm,
+        size: size.id.to_string(), muscriptor, bpm,
         made_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default(),
         instruments: events.instruments(), notes: events.notes.clone(), revision: None,
     }).await?;
@@ -14492,14 +14510,18 @@ async fn read_song_midi(State(state): State<AppState>, Path(id): Path<String>) -
         }
         Ok(std::fs::read(midi_sidecar(&file)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()))
     })?;
-    Ok(Json(serde_json::json!({
+    let mut response = serde_json::json!({
         "song_id": id,
         "file": plain_path(&file),
         "size": sidecar.as_ref().map(|sidecar| sidecar.size.clone()),
         "made_at": sidecar.as_ref().map(|sidecar| sidecar.made_at.clone()),
         "instruments": sidecar.as_ref().map(|sidecar| sidecar.instruments.clone()).unwrap_or_default(),
-        "notes": sidecar.map(|sidecar| sidecar.notes).unwrap_or_default(),
-    })))
+        "notes": sidecar.as_ref().map(|sidecar| sidecar.notes.as_slice()).unwrap_or_default(),
+    });
+    if let Some(options) = sidecar.and_then(|sidecar| sidecar.muscriptor) {
+        response["muscriptor"] = serde_json::json!(options);
+    }
+    Ok(Json(response))
 }
 
 /// The .mid itself, named after the song, to save or open elsewhere.
@@ -14539,7 +14561,7 @@ async fn write_song_midi(State(state): State<AppState>, Path(id): Path<String>, 
     let file = midi_path(&state, &id);
     let made_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default();
     let bpm = score::smf::read(&data).ok().and_then(|song| song.tempos.first().copied()).filter(|(_, micros)| *micros > 0).map(|(_, micros)| (60_000_000.0 / f64::from(micros)).round() as u32);
-    let sidecar = midi::Sidecar { size: "edited".into(), bpm, made_at, instruments: midi_edit::instruments(&notes), notes, revision: None };
+    let sidecar = midi::Sidecar { size: "edited".into(), muscriptor: None, bpm, made_at, instruments: midi_edit::instruments(&notes), notes, revision: None };
     let sidecar_bytes = serde_json::to_vec(&sidecar).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let output = file.clone();
     let revision = tokio::task::spawn_blocking(move || song_midi::publish_own_midi_if(&output, &data, &sidecar_bytes, &precondition, || false))

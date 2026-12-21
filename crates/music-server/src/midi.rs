@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::downloads::{Asset, Downloader};
 
+mod muscriptor;
+pub use muscriptor::MuscriptorOptions;
 pub(crate) mod vocal;
 
 /// One size of the model.
@@ -362,6 +364,8 @@ impl Run {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sidecar {
     pub size: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muscriptor: Option<MuscriptorOptions>,
     /// The tempo the file is written at: the track's score or its measured beat; none leaves 120 BPM.
     #[serde(default)]
     pub bpm: Option<u32>,
