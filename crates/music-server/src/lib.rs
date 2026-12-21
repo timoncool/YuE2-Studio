@@ -127,6 +127,7 @@ pub use saving::{set_save_dialog, SaveDialog};
 mod skill;
 mod legacy_library;
 mod library;
+mod community_locales;
 mod analysis_tools;
 mod sound_analysis;
 mod ace;
@@ -2196,6 +2197,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/diagnostics/player-audio", post(diagnostics::player_audio))
         .route("/v1/engine/progress", get(engine_progress))
         .route("/v1/system/resources", get(system_resources))
+        .route("/v1/locales/{language}", get(community_locales::read))
         .route("/v1/proxy/image", get(proxy_image))
         .route("/v1/openrouter/settings", get(openrouter_settings).put(update_openrouter_settings))
         .route("/v1/openrouter/logs", get(openrouter_logs))
