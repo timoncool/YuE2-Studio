@@ -325,6 +325,7 @@ pub(super) const BUILTIN_TRAINER: &str = "music-train-bundled";
 const TRAINER_60: &str = "music-train-6.0";
 const RETAINED_TRAINER: &str = "music-train-5.5";
 const NATIVE_TRAINER_VERSION: &str = "60b27f5ca0b176d5ee20c98f28058e4dc89761db";
+const MEMORY_TRAINER_VERSION: &str = "b31997c16c465af2a1209a70c418b386e22ecf0a";
 const YUE2_STATE_FORMAT: &str = "yue2-joint-state-v1";
 const PREVIOUS_BUILTIN_VERSION: &str = "479cbeb8f5e7de98f85f2ac8c3da305cb73839e8";
 const BUILTIN_55_VERSION: &str = "a67f6cbaa52b444457704118f7b8c01bf31df567";
@@ -674,9 +675,44 @@ impl BuiltinPackages {
 
     fn supports_native_bases(self, package: BuiltinPackage) -> bool {
         !self.local && match package {
-            BuiltinPackage::Current => self.current == NATIVE_TRAINER_VERSION,
+            BuiltinPackage::Current => matches!(self.current, NATIVE_TRAINER_VERSION | MEMORY_TRAINER_VERSION),
             BuiltinPackage::V60 => true,
             BuiltinPackage::V55 => false,
+        }
+    }
+
+    fn supports_planner_memory(self, package: BuiltinPackage) -> bool {
+        !self.local && package == BuiltinPackage::Current && self.current == MEMORY_TRAINER_VERSION
+    }
+
+    fn check_planner_memory(self, identity: &TrainerIdentity, recipe: &yue_train::Recipe) -> Result<()> {
+        if !recipe.low_vram && recipe.ar_crop_frames == 0 {
+            return Ok(());
+        }
+        anyhow::ensure!(self.matching(identity).is_some_and(|package| self.supports_planner_memory(package)),
+            "This trainer does not support low VRAM mode or planner cropping.");
+        if !recipe.base_matched() && recipe.ar_crop_frames > 0 {
+            // Resume must not revalidate unrelated settings from older recipes.
+            yue_train::Recipe {
+                preset: recipe.preset.clone(),
+                ar_crop_frames: recipe.ar_crop_frames,
+                lyric_timing: recipe.lyric_timing,
+                cursor_weight: recipe.cursor_weight,
+                ..Default::default()
+            }.check().map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
+    }
+
+    fn apply_planner_memory(
+        self,
+        command: &mut tokio::process::Command,
+        stage: &yue_train::TrainingStage,
+        package: Option<BuiltinPackage>,
+        low_vram: bool,
+    ) {
+        if package.is_some_and(|package| self.supports_planner_memory(package)) {
+            yue_train::apply_training_memory(command.as_std_mut(), stage, low_vram);
         }
     }
 }
@@ -1645,6 +1681,9 @@ impl Training {
                 "installed": self.installed(bundle) && (!cuda12 || self.downloader.is_verified_install(trainer_backend(package))),
                 "bytes": bundle.bytes,
             });
+            if packages.supports_planner_memory(package) {
+                row["memory_recipe_fields"] = serde_json::json!(yue_train::memory_recipe_fields());
+            }
             if std::env::var_os("YUE_TRAIN_BIN").is_none()
                 && let Some(schema) = schemas.iter().find(|schema| schema.trainer_id == id && schema.trainer_version == version.commit)
             {
@@ -2176,6 +2215,7 @@ impl Training {
         if let Err(problem) = recipe.check() {
             bail!("{problem}");
         }
+        BuiltinPackages::configured().check_planner_memory(&trainer_identity, &recipe.base)?;
         let missing = if recipe.lyric_timing { self.missing_vocals(&dataset)? } else { Vec::new() };
         if !missing.is_empty() && separator.is_none() {
             bail!("the vocal separator is not installed; lyric timing needs the vocals of every song with lyrics");
@@ -2522,6 +2562,7 @@ impl Training {
         recipe.steps = steps;
         recipe.target_kl = 0.0;
         recipe.stop = "kl".into();
+        BuiltinPackages::configured().check_planner_memory(&trainer_identity, &recipe.base)?;
         let output = run_dir.join(format!("output-{}", new_id()));
         let decoder = if training_base.needs_companion() { companion.as_path() } else { Path::new("") };
         let stage = yue_train::continuation_stage(&checkpoint, decoder, &run_dir, &recipe, &output, &state);
@@ -2665,7 +2706,7 @@ impl Training {
         for stage in stages {
             #[cfg(windows)]
             let stage = joint_checkpoint_paths(stage)?;
-            let (trainer_identity, builtin_package, extension) = {
+            let (trainer_identity, builtin_package, low_vram, extension) = {
                 let _edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let mut run = self.run(run_id)?;
                 let recording_stage = flash::recording_stage(
@@ -2677,6 +2718,7 @@ impl Training {
                 (
                     identity.filter(|identity| identity.generation.is_some()).cloned(),
                     identity.and_then(TrainerIdentity::builtin_package),
+                    run.recipe.low_vram,
                     if recording_stage {
                         None
                     } else {
@@ -2736,6 +2778,7 @@ impl Training {
                 music_core::process::runtime_beside(trainer);
             }
             let mut command = tokio::process::Command::new(trainer);
+            BuiltinPackages::configured().apply_planner_memory(&mut command, &stage, builtin_package, low_vram);
             command.env_remove(recipe_schema::ENV);
             if let Some(extension) = extension {
                 command.env(recipe_schema::ENV, extension);
@@ -3309,6 +3352,104 @@ mod tests {
         assert_eq!(std::fs::read(checkpoint).unwrap(), b"resume from step 42");
         for asset in pack().iter().filter(|asset| asset.kind == AssetKind::Model) {
             assert_eq!(std::fs::read(restarted.downloader.path_of(asset)).unwrap(), b"existing weights");
+        }
+    }
+
+    const MEMORY_PACKAGES: BuiltinPackages = BuiltinPackages {
+        current: "b31997c16c465af2a1209a70c418b386e22ecf0a",
+        local: false,
+        macos: false,
+    };
+
+    fn memory_identity(version: &str) -> TrainerIdentity {
+        TrainerIdentity {
+            id: BUILTIN_TRAINER.into(),
+            version: version.into(),
+            generation: None,
+            optimizer_format: YUE2_STATE_FORMAT.into(),
+            weights_revision: yue_train::WEIGHTS_REVISION.into(),
+        }
+    }
+
+    #[test]
+    fn planner_memory_requires_the_exact_managed_current_package() {
+        use BuiltinPackage::{Current, V55, V60};
+        let packages = MEMORY_PACKAGES;
+        let old = BuiltinPackages { current: &V60.source().commit, ..packages };
+        let future = BuiltinPackages { current: "b31997c16c465af2a1209a70c418b386e22ecf0b", ..packages };
+        let local = BuiltinPackages { local: true, ..packages };
+        assert!(packages.supports_native_bases(Current));
+        assert!(packages.supports_native_bases(V60));
+        assert!(old.supports_native_bases(Current));
+        assert!(!future.supports_native_bases(Current));
+        assert!(!local.supports_native_bases(Current));
+        let current = memory_identity(packages.current);
+        let signed = TrainerIdentity {
+            id: "catalogue-external".into(),
+            generation: Some("signed".into()),
+            ..current.clone()
+        };
+        let legacy: yue_train::Recipe = serde_json::from_str(r#"{"steps":750}"#).unwrap();
+        let tape = yue_train::Recipe { low_vram: true, ..legacy.clone() };
+        let crop = yue_train::Recipe { ar_crop_frames: 500, lyric_timing: false, ..legacy.clone() };
+        for (source, identity, supported) in [
+            (packages, current.clone(), true),
+            (packages, memory_identity(&V55.source().commit), false),
+            (packages, memory_identity(&V60.source().commit), false),
+            (old, memory_identity(old.current), false),
+            (future, memory_identity(future.current), false),
+            (future, current.clone(), false),
+            (local, current, false),
+            (local, memory_identity("local-override"), false),
+            (packages, signed, false),
+        ] {
+            assert!(source.check_planner_memory(&identity, &legacy).is_ok());
+            for recipe in [&tape, &crop] {
+                assert_eq!(source.check_planner_memory(&identity, recipe).is_ok(), supported, "{}", identity.version);
+            }
+        }
+    }
+
+    #[test]
+    fn planner_memory_resume_checks_only_the_effective_window_constraints() {
+        let identity = memory_identity(MEMORY_PACKAGES.current);
+        let mut recipe = yue_train::Recipe {
+            preset: "tuned".into(),
+            ar_crop_frames: 15_000,
+            save_every: 0,
+            ..Default::default()
+        };
+        let check = |recipe: &yue_train::Recipe| MEMORY_PACKAGES.check_planner_memory(&identity, recipe);
+        assert!(check(&recipe).unwrap_err().to_string().contains("lyric timing"));
+        recipe.cursor_weight = 0.0;
+        assert!(check(&recipe).is_ok());
+        recipe.ar_crop_frames += 1;
+        assert!(check(&recipe).unwrap_err().to_string().contains("15000"));
+    }
+
+    #[test]
+    fn planner_memory_only_changes_the_verified_joint_command() {
+        use BuiltinPackage::{Current, V55, V60};
+        use std::ffi::OsStr;
+        let key = OsStr::new("YUE2_AITK_HOST_TAPE");
+        let packages = MEMORY_PACKAGES;
+        for (source, package, subcommand, supported) in [
+            (packages, Some(Current), "yue2-joint-train", true),
+            (packages, Some(Current), "yue2-prepare-aitk", false),
+            (packages, Some(V60), "yue2-joint-train", false),
+            (packages, Some(V55), "yue2-joint-train", false),
+            (packages, None, "yue2-joint-train", false),
+            (BuiltinPackages { local: true, ..packages }, Some(Current), "yue2-joint-train", false),
+            (BuiltinPackages { current: NATIVE_TRAINER_VERSION, ..packages }, Some(Current), "yue2-joint-train", false),
+        ] {
+            let stage = yue_train::TrainingStage { id: "train", args: vec![subcommand.into()] };
+            for low_vram in [true, false] {
+                let mut command = tokio::process::Command::new("music-train");
+                command.env(key, "0");
+                source.apply_planner_memory(&mut command, &stage, package, low_vram);
+                let expected = if supported { low_vram.then_some(OsStr::new("1")) } else { Some(OsStr::new("0")) };
+                assert_eq!(command.as_std().get_envs().collect::<Vec<_>>(), [(key, expected)]);
+            }
         }
     }
 
