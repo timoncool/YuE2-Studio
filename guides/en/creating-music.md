@@ -26,6 +26,8 @@ stop mid-phrase. If these choices are missing, update the selected engine and it
 **Listen while generating** starts a preview as soon as audio is available in a supported
 mode. A new take will not interrupt a track you are already playing.
 On audio.cpp, **Vocal language code** can override automatic language selection.
+If your profile offers **HoppouAI v3**, install its separate package and set the
+strength to 1 for normal use or 0 to switch it off. This control takes no custom files.
 
 ### Scores, covers and repeat renders
 
@@ -33,10 +35,17 @@ When your profile offers ABC input, paste the notation in the score card or choo
 from the library. Include the key (for example, `K:C`) and at least one complete bar.
 Do not wrap the notation in `<abc>` tags. A cover made this way follows the notes, not the
 original recording. Leave the input empty and enable **Compose an ABC score first** to
-let Flash write the score instead. For a supplied score on HOT-Step-CPP, clear the LoRA first.
+let Flash write the score instead. On HOT-Step-CPP, **King Balance** and **King Diverse**
+are LM variants in Q4_K_M, Q8_0 and BF16. ABC is off by default on both. You can
+enable it or paste your own notes, use a compatible LoRA and train your own.
 
-Leave **Music codes (CSV) · reuse with original plan** empty for a new composition. If providing
-codes manually, include their original plan. On acemusic.cpp the default step count follows the sampler
+The **Plan** describes the song's structure, separately from the notes. Leave **Music codes**
+empty for a new performance. On acemusic.cpp, install the optional tokenizer to extract
+codes from a local recording in your library without rendering a song. To reuse them,
+turn off **Auto** in **Duration**, set the length and paste the comma-separated codes
+into **Music codes (CSV)**. The original plan is optional.
+
+On acemusic.cpp the default step count follows the sampler
 (AB3: 15, Euler: 16) unless you set it yourself. An LM seed of `-1` follows the song seed;
 use a separate nonnegative value to control it independently.
 
@@ -53,12 +62,16 @@ engine, start a new take.
    Use a supported NVIDIA GPU and install the training tools for recordings when prompted.
    Installing the tools does not start a run.
 2. Keep the default source, **your own recordings**. Add distinct tracks of up to 600 seconds
-   each. Review the suggested style and lyrics, correct any mistakes and mark tracks without
-   vocals as instrumental. If you set a trigger word, keep it for generation.
+   each. Studio suggests a style and lyrics automatically. Correct any mistakes and mark
+   tracks without vocals as instrumental. If you set a trigger word, keep it for generation.
+   Under **Advanced**, you can ask the LM to write a separate plan for each recording
+   and choose how detailed it should be. To train on one style, set the **Caption filter**.
+   Tracks whose style descriptions do not match are excluded. Leave it blank to keep all styles.
 3. Choose **LM** to learn musical sequences or **DiT** to learn how the audio sounds.
    For LM, a 512-token window needs at least 20.48 seconds of usable music. Use a smaller
    supported window for shorter clips. Keep at least one track in the training split.
-4. Start training. To resume later, keep the run folder, prepared data and **both** files
+4. Start training. To take a planned break, schedule a pause and resume the same run later.
+   Keep the run folder, prepared data and **both** files
    from the same checkpoint: the adapter and the optimizer state. The adapter alone is
    enough to generate music, but not to resume training.
 5. In **Create**, choose a compatible HOT-Step-CPP Flash profile. Select the saved LM or DiT
@@ -67,12 +80,13 @@ engine, start a new take.
 Generating examples from prompts is a separate option. It trains on **generated music**,
 not the sound of your recordings. Neither method guarantees a copy of a singer’s voice.
 
-For an existing native Flash LoRA, use the **ACE Music V1 Flash** family in the LoRA search,
-or put a compatible `.safetensors` in the adapter folder shown in Create and refresh. The
-supported layouts are `flash-lm-lora-v1` and `flash-dit-lora-v1` on a DiT-capable profile.
-Select one adapter and its strength. This mode renders a complete track before playback;
-clear the adapter and turn streaming back on for a live preview. Other `.safetensors`
-formats, including adapters requiring external merge or conversion, are not interchangeable.
+For an existing LoRA, filter the search by **ACE Music V1 Flash** and check the target:
+**LM** (`flash-lm-lora-v1`) or **DiT** (`flash-dit-lora-v1` on a DiT-capable profile).
+You can also put a compatible `.safetensors` in the adapter folder shown in Create and
+refresh. Select one adapter. Lower its strength for a subtler effect or raise it for
+a stronger one. On native `flash-server` profiles you can keep it selected while using
+your own ABC and **Listen while generating**. The older `flash-corpus` adapter mode
+renders the whole track offline before playback.
 
 ## What you can do
 

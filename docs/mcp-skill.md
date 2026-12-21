@@ -24,14 +24,14 @@ melodies, genres or performances. Missing measurements are not zeroes.
 
 ## ACE Music V1 Flash
 
-This is not ACE-Step 1.5 or YuE2. The initial Flash choice is Serveurperso Q8_0. Leave low_vram on auto unless the user requests on or off. Here is a short example of a `song_create` request **after** discovery and installation:
+This is not ACE-Step 1.5 or YuE2. Use the discovered Flash profile. Leave `low_vram` on auto where offered unless the user requests on or off. Here is a short example of a `song_create` request **after** discovery and installation:
 
 ```json
 {
   "music_source": {"kind":"native","engine":"acemusic-cpp","model":"acemusic-flash-q8_0"},
   "style": "Night-drive synth-pop. A low, intimate male voice over pulsing bass. A glassy synth answers the verses and the chorus opens into close harmonies.",
   "lyrics": "[Verse 1 - Quiet vocal, bass only]\nЗа стеклом мелькают фонари,\nГород засыпает до зари.\n\n[Chorus - Full drums, harmonies]\nНе глуши мотор, ещё один квартал,\nЯ тебе не всё ещё сказал.",
-  "duration_seconds": 30
+  "parameters": {"auto_duration": true}
 }
 ```
 
@@ -40,9 +40,10 @@ Follow the [model authors' prompting guide](https://github.com/ACE-Music/ACE-Mus
 - Describe audible details in one or two English sentences or a concise tag list: specific genre, vocal register and delivery, lead instruments, energy arc and production. Write the words in the requested singing language. Keep caption plus lyrics within 4,096 characters. Do not put the internal caption/lyric headers in the text.
 - Use one singable phrase per line, number verses, mark sections like `[Verse 1 - Piano only]`, `[Chorus - Stacked harmonies]`, `[Bridge]`. Write every returning chorus in full. Put backing vocals in parentheses. Match the amount of text to the requested duration. For instrumental music describe an instrumental and leave lyrics empty.
 - Keep the evaluated stage sampling defaults unless asked to experiment. Use `language` only where declared; set it to the language of the vocals, not the description. Set precise tempo, key or metre in fields where provided. Do not invent CFG, steps or YuE2-specific options. A seed is not a guarantee of identical music across runtimes.
-- Score composition and score **input** are different. Use the profile defaults to compose a new song. For a cover or an edited melody select a profile with `recipe.abc: true` (Serveurperso), supply the ABC in the top-level `abc` field, and describe the new arrangement. Do not send a WAV path as ABC. Never claim support for direct audio conditioning, retakes, training or LoRAs based on the family name alone.
+- Score composition and score **input** are different. King Balance and King Diverse default to ABC off. For a cover or an edited melody select a profile with `recipe.abc: true`, supply the ABC in the top-level `abc` field, and describe the new arrangement. Do not send a WAV path as ABC. Never claim support for direct audio conditioning, retakes, training or LoRAs based on the family name alone.
 - On Serveurperso, omit `steps` when switching `sampler_mode` unless the user specified a step count. The catalogue's `default_when` selects 15 for AB3 and 16 for Euler. Leave `parameters.lm_seed` at -1 to follow the song seed; zero is a real independent seed. The `low_vram` switch controls server startup, not sampling.
-- Keep `plan`, ABC and `music_tokens` separate. A plan describes structure; ABC supplies notes. Music codes reuse a previous performance, so omit them when changing lyrics or melody. Never invent codes or reuse them across engines.
+- For Auto, set `parameters.auto_duration=true` and omit `duration_seconds`. For manual duration, set `parameters.auto_duration=false` and supply top-level `duration_seconds`.
+- For `flash_extra` and `music_recipe_tokenize`, see **Use a library recording with ACE Music V1 Flash** in the served skill. Keep the plan (structure) separate from ABC (notes). Omit codes when changing lyrics or melody. Never invent codes or reuse them across engines.
 - The same discovery procedure applies to later models. For classic profiles outside this list, keep using their engine-specific tools below.
 
 YuE2 Studio serves MCP at `http://127.0.0.1:8791/mcp` while it is open (Streamable HTTP,
@@ -289,10 +290,11 @@ to create another take with the same parameters.
 
 ### Flash LM and DiT training (HOT-Step)
 
-Only proceed on an explicit request for **synthetic** training. This is not
-voice cloning or training from the original recordings. HOT-Step generates
-new songs from styles, lyrics (or instrumental flags) and durations. It then
-trains an LM adapter from tokens or a DiT adapter from the corresponding latent frames. Check `training_status` for
+For training on recordings, use **Training** in the desktop app, where recordings
+are the default. The MCP tool `hotstep_flash_training_start` supports **synthetic**
+training only. Use it only on explicit request: it generates examples from styles,
+lyrics (or instrumental flags) and durations, not from the recordings.
+HOT-Step trains an LM adapter from tokens or a DiT adapter from latent frames. Check `training_status` for
 `card_trains` and `flash_trainer_ready`. If needed, install only the tools
 and CUDA runtime with `hotstep_flash_training_install`. Select a ready profile from
 `hotstep_cover_profiles` with `recipe.trainer = "flash-lm-train"`.
@@ -302,13 +304,15 @@ Pass `dataset_id`, `generate_from_prompts: true` and
 least four matching songs (three held out) and 512 tokens per song at 25 Hz.
 For DiT, require `recipe.dit_adapter_format = "flash-dit-lora-v1"` and set `flash.settings.target` to `"dit"`. It uses at least one matching song,
 a 768-frame window (minimum 8) and `accum: 1`. Do not send `holdout` or `chunk`
-for DiT, or `accum` for LM. Monitor both stages via `training_status`. For inference, refresh
-`hotstep_cover_profiles` and use only a name returned in the profile's
-`adapters` list. If `recipe.adapter_runtime` is `flash-corpus`, pass
-`parameters: {adapter: "<name>", adapter_scale: 1, stream: false}` to
-`song_create`. This uses the installed CUDA tools for one offline render,
-not a training request. Never pass a path. Omit both adapter parameters to
-return to the streaming server.
+for DiT, or `accum` for LM. Monitor both stages via `training_status`.
+
+For inference, refresh `hotstep_cover_profiles`. In `song_create`, set
+`parameters.adapter` to one compatible LM or DiT name from the profile's
+`adapters` list, never a path. Set `parameters.adapter_scale` for strength.
+Check `recipe.adapter_runtime`:
+
+- `flash-server`: the native server accepts top-level `abc` and `parameters.stream: true` with the adapter selected.
+- `flash-corpus`: the older CUDA tools render offline. Set `parameters.stream: false` for this adapter mode. This is not a training request.
 
 ### Stable Audio 3 Medium training
 

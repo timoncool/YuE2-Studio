@@ -14,9 +14,13 @@ separate YuE2 model or engine.
 
 | Flash runtime | Scores and playback | Memory and adapters |
 | --- | --- | --- |
-| **acemusic.cpp** | Accepts your ABC or can compose a score. Supports preview while rendering. | **Low VRAM: Auto / On / Off**. Auto uses the available GPU budget; On stages generation so audio starts after composition. Decoder tile size can also be set manually. No LoRA in this profile. |
-| **HOT-Step-CPP** | Can compose a score or accept ABC on updated profiles without a LoRA. Preview is available without LoRA when streaming is on. | **Low VRAM** and native LM or DiT adapters render a complete song before playback. [Train an adapter on your recordings](creating-music.md#hot-step-flash-lora) with a supported NVIDIA GPU and the Flash tools. |
-| **audio.cpp** | Can compose a score or accept ABC when the updated profile offers it. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. No LoRA in this profile. |
+| **acemusic.cpp** | Accepts or composes ABC. Supports preview. The optional tokenizer extracts codes from local audio without rendering. Reuse the CSV with manual duration; the original plan is optional. | **Low VRAM: Auto / On / Off**. Auto uses the available GPU budget; On stages generation so audio starts after composition. Decoder tile size can also be set manually. |
+| **HOT-Step-CPP** | Native `flash-server` supports supplied ABC and streaming with one LM or DiT LoRA. The older `flash-corpus` adapter mode renders offline. | **Low VRAM** renders the whole song before playback. [Train an adapter on your recordings](creating-music.md#hot-step-flash-lora) with a supported NVIDIA GPU and the Flash tools. |
+| **audio.cpp** | Can compose a score or accept ABC when the updated profile offers it. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. Supported profiles use the separate **HoppouAI v3** package (0 off, 1 normal), not an arbitrary LoRA file. |
+
+HOT-Step-CPP offers **King Balance** and **King Diverse** LM variants in Q4_K_M,
+Q8_0 and BF16. Both support compatible LoRAs and training. ABC is off by default;
+enable score composition or paste your own notes.
 
 On **Apple silicon**, apply the catalogue update in **Models and engines** to
 see the Metal packages. acemusic.cpp requires macOS 13.0 or later. HOT-Step-CPP and
@@ -55,7 +59,7 @@ Choose the family whose engine will load the adapter; searching for YuE2, ACE-St
 Music3 or Flash is not interchangeable. Results are candidates. Open the files in a result
 to check the detected slots and any compatibility problem. The file list is tied to the
 repository revision it inspected. Refresh it if the repository changed before you install.
-For Flash, choose only a compatible native HOT-Step-CPP LM or DiT file, not a full checkpoint,
+For Flash on HOT-Step-CPP, choose a compatible native LM or DiT file, not a full checkpoint,
 a similarly named LoRA, or a file that needs a separate merge tool.
 
 ## What runs where
