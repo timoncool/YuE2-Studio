@@ -11,6 +11,13 @@ export function supportsFlashDuration(recipe: MusicRecipe): boolean {
     && mode.options?.length === 2 && mode.options.includes('target') && mode.options.includes('limit');
 }
 
+export function flashDurationDraft(draft: RecipeParameters, seconds?: string): RecipeParameters {
+  if (typeof draft.auto_duration === 'boolean') return draft;
+  const manual = Boolean(seconds?.trim()) || draft.duration_mode === 'target' || draft.duration_mode === 'limit'
+    || [draft.plan, draft.music_tokens].some(value => typeof value === 'string' && value.trim());
+  return { ...draft, auto_duration: !manual };
+}
+
 export const durationLabels = {
   en: { title: 'Duration', seconds: 'Seconds', auto: 'Auto', target: 'About', limit: 'At most' },
   ru: { title: 'Длительность', seconds: 'Секунды', auto: 'Авто', target: 'Примерно', limit: 'Не дольше' },

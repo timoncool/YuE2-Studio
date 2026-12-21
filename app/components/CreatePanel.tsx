@@ -116,7 +116,7 @@ import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
-import { FlashDuration, supportsFlashDuration } from './FlashDuration';
+import { FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
 import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
@@ -695,9 +695,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const recipes = groupRecipes(native.audioProfiles, native.hotstepProfiles, native.acemusicProfiles, native.bridgeProfiles);
   const recipeFamily = recipe && recipes.get(recipeKey(recipe));
   const recipeRoute = recipeFamily?.routes.find(route => route.engine === nativeEngine && route.profiles.some(profile => profile.id === native.selectedId));
-  const parameters = recipe && recipeParameters(recipe, native.settings.parameters);
-  const recipeAutoDuration = parameters?.auto_duration === true;
   const flashDuration = recipe && supportsFlashDuration(recipe);
+  const savedDraft = native.settings.parameters ?? {};
+  const recipeDraft = flashDuration ? flashDurationDraft(savedDraft, native.settings.duration_seconds) : savedDraft;
+  const parameters = recipe && recipeParameters(recipe, recipeDraft);
+  const recipeAutoDuration = parameters?.auto_duration === true;
   const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
   const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
@@ -4409,10 +4411,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   <div data-create-field="parameters">
-                  {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile?.adapters ?? []}
+                  {recipe && <MusicRecipeControls recipe={recipe} draft={recipeDraft} adapters={native.profile?.adapters ?? []}
                     separateDuration={flashDuration}
                     adapterSlots={native.profile?.adapter_slots}
-                    invalid={invalidRecipeFields} onChange={native.setParameters} control={CONTROL}
+                    invalid={invalidRecipeFields} control={CONTROL}
+                    onChange={patch => native.setParameters(flashDuration ? { auto_duration: recipeAutoDuration, ...patch } : patch)}
                     directory={native.profile?.model_directory} onRefresh={native.refresh} />}
                   {(heartMuLa || stableAudio) && <div className="mb-3">
                     {heartMuLa && <HeartMuLaControls values={heartSettings} onChange={setHeartSettings} language={language} />}

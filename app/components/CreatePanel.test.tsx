@@ -3504,7 +3504,7 @@ it('Flash defaults to Auto in the footer and restores manual duration with setti
   const recipe: MusicRecipe = {
     family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: false, adapters: false,
     min_seconds: 30, max_seconds: 600, default_seconds: 120, fields: [
-      { key: 'auto_duration', type: 'boolean', default: true, label: { en: 'Automatic duration' } },
+      { key: 'auto_duration', type: 'boolean', default: false, label: { en: 'Automatic duration' } },
       { key: 'duration_mode', type: 'select', default: 'target', options: ['target', 'limit'],
         when: { auto_duration: false }, label: { en: 'Duration mode' } },
     ],
@@ -3535,6 +3535,10 @@ it('Flash defaults to Auto in the footer and restores manual duration with setti
   expect(slider()).toBeNull();
   expect(host.querySelector('[role="switch"][aria-label="Automatic duration"]')).toBeNull();
   expect(listField('Duration mode')).toBeNull();
+  click(buttonNamed('create')!);
+  expect(sent[0]?.parameters).toMatchObject({ auto_duration: true });
+  expect(sent[0]?.parameters).not.toHaveProperty('duration_mode');
+  expect(sent[0]).not.toHaveProperty('duration_seconds');
   click(about);
   expectSelected(about);
   expect(listField('Duration mode')).toBeNull();
@@ -3549,14 +3553,14 @@ it('Flash defaults to Auto in the footer and restores manual duration with setti
   expect(seconds()?.value).toBe('1');
   expect(seconds()?.getAttribute('aria-invalid')).toBe('true');
   click(buttonNamed('create')!);
-  expect(sent).toHaveLength(0);
+  expect(sent).toHaveLength(1);
   expect(document.activeElement).toBe(seconds());
   expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
   type(seconds()!, '180');
   expect(slider()?.value).toBe('180');
   expect(group.textContent).toContain('3:00');
   click(buttonNamed('create')!);
-  expect(sent[0]).toMatchObject({ duration_seconds: 180, parameters: { auto_duration: false, duration_mode: 'target' } });
+  expect(sent[1]).toMatchObject({ duration_seconds: 180, parameters: { auto_duration: false, duration_mode: 'target' } });
   click(limit);
   expectSelected(limit);
   expect(slider()?.value).toBe('180');
@@ -3565,7 +3569,7 @@ it('Flash defaults to Auto in the footer and restores manual duration with setti
   expect(slider()?.getAttribute('aria-valuetext')).toBe('Seconds: 153');
   expect(group.textContent).toContain('2:33');
   click(buttonNamed('create')!);
-  expect(sent[1]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
+  expect(sent[2]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
   click(auto);
   expectSelected(auto);
   expect(slider()).toBeNull();
@@ -3577,15 +3581,25 @@ it('Flash defaults to Auto in the footer and restores manual duration with setti
   expect(listField('Duration mode')).toBeNull();
   expect(seconds()).toBeNull();
   click(buttonNamed('create')!);
-  expect(sent[2]?.parameters).toMatchObject({ auto_duration: true });
-  expect(sent[2]?.parameters).not.toHaveProperty('duration_mode');
-  expect(sent[2]).not.toHaveProperty('duration_seconds');
+  expect(sent[3]?.parameters).toMatchObject({ auto_duration: true });
+  expect(sent[3]?.parameters).not.toHaveProperty('duration_mode');
+  expect(sent[3]).not.toHaveProperty('duration_seconds');
   click(limit);
   expectSelected(limit);
   expect(seconds()?.value).toBe('153');
   expect(slider()?.value).toBe('153');
   click(buttonNamed('create')!);
-  expect(sent[3]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
+  expect(sent[4]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
+
+  const legacySong = { ...song, id: 'legacy', generationParams: { ...song.generationParams, duration_seconds: 153 } };
+  act(() => root.render(panel({ musicEngine: 'acemusic-cpp', onMusicEngineChange: vi.fn(),
+    initialData: { song: legacySong, timestamp: 2 } })));
+  await flush();
+  expectSelected(about);
+  expect(seconds()?.value).toBe('153');
+  expect(slider()?.value).toBe('153');
+  click(buttonNamed('create')!);
+  expect(sent[5]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'target' } });
 });
 
 const flashTargets = [
