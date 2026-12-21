@@ -3349,7 +3349,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         if (!style.trim()) field.push({ kind: 'field', text: recipeText[language].prompt, field: 'style' });
         const invalid = [...invalidControls.map(key => key === 'seed' ? nativeStrings.seed : nativeStrings.duration),
           ...invalidRecipeFields.map(item => fieldLabel(item, language))];
-        if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')), field: 'parameters' });
+        if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')),
+          field: flashDuration && invalidControls.includes('duration_seconds') ? 'flash-duration' : 'parameters' });
       } else if (invalidControls.length) field.push({ kind: 'field', text: createText.checkFields(invalidControls.join(', ')), field: 'ace' });
       if (aceBaseTask && !effectiveAceDit?.includes('-base-')) {
         field.push({ kind: 'field', text: `${tt('aceBaseOnlyPick')} ${tt('aceVariant_base')} / ${tt('aceVariant_xl-base')}`, field: 'ace' });
@@ -4408,11 +4409,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   <div data-create-field="parameters">
-                  {recipe && flashDuration && parameters && <FlashDuration recipe={recipe}
-                    mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
-                    seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
-                    control={CONTROL} onChange={native.setParameters}
-                    onSeconds={value => native.set('duration_seconds', value)} />}
                   {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile?.adapters ?? []}
                     separateDuration={flashDuration}
                     adapterSlots={native.profile?.adapter_slots}
@@ -5275,6 +5271,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         {queueBusy && onCancelAll && <div className="mb-2 flex justify-end">
           <SecondaryButton onClick={() => { stopForever(); onCancelAll(); }}>{t('cancelAll')}</SecondaryButton>
         </div>}
+        {recipe && flashDuration && parameters && <FlashDuration recipe={recipe}
+          mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
+          seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
+          control={CONTROL} onChange={native.setParameters}
+          onSeconds={value => native.set('duration_seconds', value)} />}
         <PickerPill className="mb-2" align="left" label={createText.intoPlaylist}
           status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : 'text-zinc-500'}`} aria-hidden />}
           value={chosenPlaylistName ?? createText.noPlaylist}>

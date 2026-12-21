@@ -3499,11 +3499,12 @@ it('Flash auto_duration omits manual seconds, blocks plans and codes, and restor
   expect(sent[2]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false } });
 });
 
-it('Flash restores the selected duration limit and seconds after automatic duration', async () => {
+it('Flash defaults to Auto in the footer and restores manual duration with settings folded', async () => {
+  localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
   const recipe: MusicRecipe = {
     family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: false, adapters: false,
     min_seconds: 30, max_seconds: 600, default_seconds: 120, fields: [
-      { key: 'auto_duration', type: 'boolean', default: false, label: { en: 'Automatic duration' } },
+      { key: 'auto_duration', type: 'boolean', default: true, label: { en: 'Automatic duration' } },
       { key: 'duration_mode', type: 'select', default: 'target', options: ['target', 'limit'],
         when: { auto_duration: false }, label: { en: 'Duration mode' } },
     ],
@@ -3515,17 +3516,19 @@ it('Flash restores the selected duration limit and seconds after automatic durat
   }));
   const song = { id: 'saved', title: 'Saved take', ditModel: 'acemusic-cpp', style: 'jazz', lyrics: 'Misty morning',
     generationParams: { music_source: { kind: 'native', engine: 'acemusic-cpp', model: flash.id },
-      recipe, parameters: { auto_duration: true } } } as Song;
+      recipe, parameters: {} } } as Song;
   act(() => root.render(panel({ musicEngine: 'acemusic-cpp', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
   await flush();
-  const group = host.querySelector('[data-create-field="parameters"] > [role="group"][aria-label="Duration"]:first-child')!;
+  expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
+  expect(host.querySelectorAll('[role="group"][aria-label="Duration"]')).toHaveLength(1);
+  const group = host.querySelector('footer > [role="group"][aria-label="Duration"]')!;
   const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button[type="button"]'));
   expect(buttons.map(button => button.textContent?.trim())).toEqual(['Auto', 'About', 'At most']);
   const [auto, about, limit] = buttons;
   const expectSelected = (selected: Element) => {
     for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe(String(button === selected));
   };
-  const seconds = () => field('[data-create-field="parameters"] input[placeholder="120"]');
+  const seconds = () => group.querySelector<HTMLInputElement>('input[type="number"][placeholder="120"]');
   const slider = () => group.querySelector<HTMLInputElement>('input[type="range"]');
   expectSelected(auto);
   expect(seconds()).toBeNull();
@@ -3535,7 +3538,7 @@ it('Flash restores the selected duration limit and seconds after automatic durat
   click(about);
   expectSelected(about);
   expect(listField('Duration mode')).toBeNull();
-  expect(host.querySelectorAll('[data-create-field="parameters"] input[placeholder="120"]')).toHaveLength(1);
+  expect(host.querySelectorAll('input[type="number"][placeholder="120"]')).toHaveLength(1);
   expect(seconds()?.getAttribute('min')).toBe('30');
   expect(seconds()?.getAttribute('max')).toBe('600');
   expect(slider()?.value).toBe('120');
@@ -3545,6 +3548,10 @@ it('Flash restores the selected duration limit and seconds after automatic durat
   type(seconds()!, '1');
   expect(seconds()?.value).toBe('1');
   expect(seconds()?.getAttribute('aria-invalid')).toBe('true');
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  expect(document.activeElement).toBe(seconds());
+  expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
   type(seconds()!, '180');
   expect(slider()?.value).toBe('180');
   expect(group.textContent).toContain('3:00');
