@@ -3,7 +3,7 @@
 use super::{
     Active, CardHooks, Dataset, Run, RunStatus, Training, TrainingStepRecord, new_id, now,
 };
-use crate::{ApiError, AppState, Json, State, StatusCode, api_error, music_recipes};
+use crate::{ApiError, AppState, Json, State, StatusCode, api_error, hardware::CudaBuild, music_recipes};
 use anyhow::{Context, Result, ensure};
 use music_engine::yue_train::TrainingStage;
 use serde::{Deserialize, Serialize};
@@ -1009,29 +1009,117 @@ struct ReservedDataset<'a> {
     expected: usize,
 }
 
+pub(crate) struct AdapterRuntime {
+    trainer: PathBuf,
+    identity: super::TrainerIdentity,
+    build: CudaBuild,
+}
+
+impl AdapterRuntime {
+    fn select(
+        training: &Training,
+        shared_cuda: Option<CudaBuild>,
+        trainer_cuda: Option<CudaBuild>,
+        cublas_missing: bool,
+        catalogue: Result<pack::Catalogue>,
+    ) -> Result<Self> {
+        let build = trainer_cuda.context("Flash LoRA requires CUDA")?;
+        ensure!(shared_cuda == Some(build), "Incompatible Flash LoRA CUDA build");
+        ensure!(!cublas_missing, "Install the shared CUDA libraries for Flash LoRA");
+        let (trainer, identity) = match catalogue.and_then(|pack| pack.adapter_trainer(training.downloader())) {
+            Ok(pair) => pair,
+            Err(error) => {
+                let pair = training.flash_adapter_trainer()
+                    .with_context(|| format!("Flash tools unavailable: {error}"))?;
+                if cfg!(windows) && build == CudaBuild::Cuda12 {
+                    ensure!(training.downloader().is_verified_install(super::cuda12_backend()),
+                        "Install the HOT-Step CUDA 12 backend");
+                }
+                pair
+            }
+        };
+        Ok(Self { trainer, identity, build })
+    }
+
+    pub(crate) fn for_plan(state: &AppState, shared_cuda: Option<CudaBuild>) -> Result<Self> {
+        Self::select(
+            &state.training, shared_cuda, crate::trainer_cuda_build(),
+            crate::trainer_cublas_missing(state), pack::Catalogue::for_adapter(),
+        )
+    }
+
+    fn signed(&self) -> bool {
+        self.identity.id == pack::TRAINER_ID
+    }
+
+    fn executable(&self, training: &Training, dir: &Path) -> Result<PathBuf> {
+        let mut exe = corpus_program(&self.trainer);
+        if self.signed() {
+            return Ok(exe);
+        }
+        let (trainer, identity) = training.flash_adapter_trainer()?;
+        ensure!(trainer == self.trainer && identity.version == self.identity.version,
+            "Flash trainer changed");
+        if cfg!(windows) && self.build == CudaBuild::Cuda12 {
+            let backend = super::cuda12_backend();
+            let downloader = training.downloader();
+            ensure!(downloader.is_verified_install(backend), "Install the HOT-Step CUDA 12 backend");
+            exe = super::stage_cuda12_trainer(&exe, &downloader.picked_into(backend).join(backend.marker), dir)?;
+        }
+        music_core::process::runtime_beside(&exe);
+        Ok(exe)
+    }
+}
+
+fn in_flash_generation(program: &Path) -> bool {
+    program.ancestors().skip(1).any(|dir| {
+        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else { return false };
+        name.to_ascii_lowercase().strip_prefix("flash-training-")
+            .is_some_and(|suffix| suffix.len() == 12 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
 impl Training {
+    fn flash_adapter_trainer(&self) -> Result<(PathBuf, super::TrainerIdentity)> {
+        let Some(local) = std::env::var_os("YUE_TRAIN_BIN") else {
+            return self.flash_trainer();
+        };
+        // A failed signed verification must never turn a managed directory into a writable local one.
+        for program in [PathBuf::from(&local), corpus_program(Path::new(&local))] {
+            ensure!(!in_flash_generation(&program) && !in_flash_generation(&fs::canonicalize(&program)?),
+                "Managed Flash tools require a verified generation");
+        }
+        let (trainer, identity) = self.select_builtin_trainer(None, false, super::BuiltinPackage::Current)?;
+        ensure!(trainer == Path::new(&local) && identity.version.starts_with("local-")
+            && corpus_program(&trainer).is_file(), "Invalid local Flash trainer or missing flash-corpus");
+        Ok((trainer, identity))
+    }
+
     /// The stock HTTP endpoint ignores LoRA. Render one song with the author's
     /// companion binary, without starting a training job or retaining its corpus.
     pub(crate) async fn render_flash_adapter(
-        &self,
+        self: &Arc<Self>,
         paths: &std::collections::BTreeMap<String, PathBuf>,
         file: &Path,
         body: serde_json::Value,
         libraries: PathBuf,
+        runtime: AdapterRuntime,
     ) -> Result<(Vec<u8>, serde_json::Value)> {
-        let (trainer, _) = self.flash_trainer()?;
         let gpu = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
         let card = gpu.require_cuda()?;
-        let build = crate::trainer_cuda_build().context("Flash LoRA requires CUDA")?;
+        ensure!(crate::trainer_cuda_build() == Some(runtime.build), "Flash LoRA CUDA build changed");
         let work = tempfile::Builder::new().prefix("flash-render-").tempdir_in(&self.root)?;
+        let training = self.clone();
+        let (work, exe) = tokio::task::spawn_blocking(move || {
+            if runtime.signed() {
+                pack::Catalogue::for_adapter()?.verify_adapter_generation(
+                    training.downloader(), &runtime.trainer, &runtime.identity,
+                )?;
+            }
+            let exe = runtime.executable(&training, work.path())?;
+            Ok::<_, anyhow::Error>((work, exe))
+        }).await??;
         let dir = work.path();
-        let mut exe = corpus_program(&trainer);
-        if cfg!(windows) && build == crate::hardware::CudaBuild::Cuda12 {
-            let backend = super::cuda12_backend();
-            ensure!(self.downloader.is_verified_install(backend), "Install the HOT-Step CUDA 12 backend");
-            exe = super::stage_cuda12_trainer(&exe, &self.downloader.picked_into(backend).join(backend.marker), dir)?;
-        }
-        music_core::process::runtime_beside(&exe);
         let dit = music_recipes::flash_adapter_is_dit(file)?;
         let prompt = adapter_prompt(&body, file, dit)?;
         fs::write(dir.join("prompts.jsonl"), format!("{prompt}\n"))?;

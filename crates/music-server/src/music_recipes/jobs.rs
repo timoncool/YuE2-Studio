@@ -1,4 +1,5 @@
 use super::*;
+use crate::training::flash::AdapterRuntime;
 use acpp_server::{Mode, ModelEntry};
 use native_music_jobs::RecipeFailure;
 
@@ -472,10 +473,17 @@ pub(crate) async fn submit(
         Err(error) => return reject(&request, StatusCode::BAD_REQUEST, error.to_string()),
     };
     let corpus = profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some();
-    if corpus && !corpus_available(&state, &plan) {
-        return reject(&request, StatusCode::CONFLICT,
-            "Flash adapters need the HOT-Step Flash training tools and a compatible CUDA device.".into());
-    }
+    let adapter_runtime = if corpus {
+        let check = state.clone();
+        let shared_cuda = plan.shared_cuda;
+        match tokio::task::spawn_blocking(move || AdapterRuntime::for_plan(&check, shared_cuda)).await {
+            Ok(Ok(runtime)) => Some(runtime),
+            Ok(Err(error)) => return reject(&request, StatusCode::CONFLICT, format!("{error:#}")),
+            Err(error) => return reject(&request, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        }
+    } else {
+        None
+    };
     let derived = match (source, request.cover_of.as_ref()) {
         (Some(song), _) => Some(derivation(
             song,
@@ -563,7 +571,7 @@ pub(crate) async fn submit(
     tokio::spawn(async move {
         let _lease = lease;
         let started = Instant::now();
-        let rendered = render(&state, &profile, &job, &request, plan, payload, preview, &stop).await;
+        let rendered = render(&state, &profile, &job, &request, plan, payload, adapter_runtime, preview, &stop).await;
         let (outcome, backend) = match rendered {
             Ok((output, backend)) => (Ok(output), backend),
             Err(error) => (Err(error), None),
@@ -605,6 +613,7 @@ async fn render(
     request: &CreateMusicJobRequest,
     mut plan: Plan,
     payload: Payload,
+    adapter_runtime: Option<AdapterRuntime>,
     preview: Option<Preview>,
     stop: &Arc<AtomicBool>,
 ) -> anyhow::Result<(native_music_jobs::ShapedOutput, Option<&'static str>)> {
@@ -678,9 +687,9 @@ async fn render(
                 "Flash adapter changed or disappeared");
             adapter::compatible(&file, profile.recipe.dit_adapter_format.is_some(), &profile.recipe.adapter_kinds)
                 .context("Flash adapter changed or disappeared")?;
-            if profile.recipe.adapter_runtime.is_some() {
+            if let Some(runtime) = adapter_runtime {
                 let (audio, details) = state.training.render_flash_adapter(
-                    &plan.paths, &file, payload.body, state.engine_runtime.library_dir()
+                    &plan.paths, &file, payload.body, state.engine_runtime.library_dir(), runtime
                 ).await?;
                 return Ok((audio, details, None));
             }
@@ -720,8 +729,14 @@ async fn render(
 }
 
 pub(super) fn corpus_available(state: &AppState, plan: &Plan) -> bool {
-    plan.shared_cuda.is_some() && plan.shared_cuda == crate::trainer_cuda_build()
-        && !crate::trainer_runtime_missing(state) && state.training.flash_trainer().is_ok()
+    let check = || AdapterRuntime::for_plan(state, plan.shared_cuda).is_ok();
+    if tokio::runtime::Handle::try_current().is_ok_and(|handle|
+        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(check)
+    } else {
+        check()
+    }
 }
 
 pub(super) fn validate_hotstep_props(recipe: &Recipe, body: &Value, props: &Value) -> anyhow::Result<()> {

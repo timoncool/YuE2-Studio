@@ -406,12 +406,15 @@ fn status_ready(downloader: &Downloader, asset: &'static Asset) -> bool {
 
 impl Catalogue {
     pub(super) fn current() -> Result<Self> {
-        let id = runtime_id(
-            OS,
-            ARCH,
-            crate::trainer_cuda_build(),
-            std::env::var_os("YUE_TRAIN_BIN").is_some(),
-        )?;
+        Self::current_for(std::env::var_os("YUE_TRAIN_BIN").is_some())
+    }
+
+    pub(super) fn for_adapter() -> Result<Self> {
+        Self::current_for(false)
+    }
+
+    fn current_for(local: bool) -> Result<Self> {
+        let id = runtime_id(OS, ARCH, crate::trainer_cuda_build(), local)?;
         Self::new(components::model_sets("hotstep")?, &id)
     }
 
@@ -502,6 +505,31 @@ impl Catalogue {
         downloader.picked_into(self.runtime).join(self.runtime.marker)
     }
 
+    fn require_adapter_install(&self, downloader: &Downloader) -> Result<()> {
+        if let Some(local) = std::env::var_os("YUE_TRAIN_BIN") {
+            ensure!(fs::canonicalize(local)? == fs::canonicalize(self.trainer(downloader))?,
+                "Trainer override does not select the current Flash generation");
+        }
+        ensure!(downloader.record_of(self.runtime).is_file(), "Missing Flash tools receipt");
+        Ok(())
+    }
+
+    pub(super) fn adapter_trainer(&self, downloader: &Downloader) -> Result<(PathBuf, TrainerIdentity)> {
+        self.require_adapter_install(downloader)?;
+        ensure!(status_ready(downloader, self.runtime), "Flash tools are not ready");
+        Ok((self.trainer(downloader), self.identity()))
+    }
+
+    pub(super) fn verify_adapter_generation(
+        &self,
+        downloader: &Downloader,
+        trainer: &Path,
+        identity: &TrainerIdentity,
+    ) -> Result<()> {
+        self.require_adapter_install(downloader)?;
+        self.verify_generation(downloader, trainer, identity)
+    }
+
     pub(super) fn verify_generation(
         &self,
         downloader: &Downloader,
@@ -542,7 +570,7 @@ impl Catalogue {
 #[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
-    use super::super::{RECORDING_SCOPE, corpus_program, queue_recording_assets};
+    use super::super::{AdapterRuntime, RECORDING_SCOPE, corpus_program, queue_recording_assets};
     use crate::downloads::DownloadAsset;
     use crate::training::SCOPE;
     use sha2::{Digest, Sha256};
@@ -1172,6 +1200,161 @@ mod tests {
             assert!(downloader.is_verified_install(pack.runtime));
             assert!(!verified(&downloader, pack.runtime));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn flash_adapter_needs_only_verified_tools_and_matching_shared_cuda() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let downloader = training.downloader();
+        let pack = catalogue(files("a"))?;
+        install(downloader, pack.runtime)?;
+        let cuda = Some(CudaBuild::Cuda12);
+        let select = |shared, build, missing| {
+            AdapterRuntime::select(&training, shared, build, missing, catalogue(files("a")))
+        };
+        let runtime = select(cuda, cuda, false)?;
+        assert!(runtime.signed());
+        assert_eq!(runtime.trainer, pack.trainer(downloader));
+        pack.adapter_trainer(downloader)?;
+        let checks = VERIFICATIONS.get();
+        pack.adapter_trainer(downloader)?;
+        assert_eq!(VERIFICATIONS.get(), checks);
+        pack.verify_adapter_generation(downloader, &runtime.trainer, &runtime.identity)?;
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+        let work = tempfile::tempdir()?;
+        assert_eq!(runtime.executable(&training, work.path())?, corpus_program(&runtime.trainer));
+        assert!(fs::read_dir(work.path())?.next().is_none());
+        assert!(verified(downloader, pack.runtime));
+        assert!(pack.resolve(downloader, Target::Lm).is_err());
+        assert!(select(cuda, cuda, true).is_err());
+        assert!(select(None, None, false).is_err());
+        assert!(select(None, cuda, false).is_err());
+        assert!(select(Some(CudaBuild::Cuda13), cuda, false).is_err());
+
+        let record = downloader.record_of(pack.runtime);
+        fs::remove_file(&record)?;
+        assert!(pack.verify_adapter_generation(downloader, &runtime.trainer, &runtime.identity).is_err());
+        assert!(!record.exists());
+        assert!(pack.adapter_trainer(downloader).is_err());
+        fs::write(&record, b"{}")?;
+        assert!(pack.adapter_trainer(downloader).is_err());
+        install(downloader, pack.runtime)?;
+        fs::remove_file(corpus_program(&runtime.trainer))?;
+        assert!(pack.adapter_trainer(downloader).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flash_adapter_accepts_explicit_local_trainer_with_companion() -> Result<()> {
+        const CHILD: &str = "FLASH_ADAPTER_OVERRIDE_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let temp = tempfile::tempdir()?;
+            let training = Training::new(temp.path(), "hotstep");
+            let cuda = Some(CudaBuild::Cuda13);
+            install(training.downloader(), catalogue(files("a"))?.runtime)?;
+            let runtime = AdapterRuntime::select(&training, cuda, cuda, false, catalogue(files("a")))?;
+            assert_eq!(runtime.trainer, PathBuf::from(std::env::var_os("YUE_TRAIN_BIN").unwrap()));
+            assert!(runtime.identity.version.starts_with("local-"));
+            assert_eq!(runtime.executable(&training, temp.path())?, corpus_program(&runtime.trainer));
+            return Ok(());
+        }
+        // Isolate the override from other tests sharing this process.
+        let temp = tempfile::tempdir()?;
+        let trainer = temp.path().join("local-trainer.exe");
+        fs::write(&trainer, b"trainer")?;
+        fs::write(corpus_program(&trainer), b"companion")?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .arg("flash_adapter_accepts_explicit_local_trainer_with_companion")
+            .env(CHILD, "1")
+            .env("YUE_TRAIN_BIN", trainer)
+            .status()?;
+        assert!(status.success());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flash_adapter_override_cannot_downgrade_managed_tools() -> Result<()> {
+        const CHILD: &str = "FLASH_ADAPTER_MANAGED_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let temp = tempfile::tempdir()?;
+            let training = Training::new(temp.path(), "hotstep");
+            let downloader = training.downloader();
+            let pack = catalogue(files("a"))?;
+            install(downloader, pack.runtime)?;
+            let trainer = pack.trainer(downloader);
+            let alias = std::env::current_dir()?.join("alias");
+            junction::create(trainer.parent().unwrap(), &alias)?;
+            let select = |build| AdapterRuntime::select(
+                &training, Some(build), Some(build), false, catalogue(files("a")),
+            );
+            let runtime = select(CudaBuild::Cuda12)?;
+            assert!(runtime.signed());
+            assert_eq!(runtime.executable(&training, temp.path())?, corpus_program(&trainer));
+            pack.verify_adapter_generation(downloader, &runtime.trainer, &runtime.identity)?;
+            assert!(training.flash_adapter_trainer().is_err());
+            fs::write(corpus_program(&trainer), b"y")?;
+            assert!(select(CudaBuild::Cuda13).is_err());
+            install(downloader, pack.runtime)?;
+            fs::remove_file(downloader.record_of(pack.runtime))?;
+            assert!(select(CudaBuild::Cuda13).is_err());
+            fs::remove_dir(alias)?;
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .arg("flash_adapter_override_cannot_downgrade_managed_tools")
+            .current_dir(temp.path())
+            .env(CHILD, "1")
+            .env("YUE_TRAIN_BIN", temp.path().join("alias/music-train.exe"))
+            .status()?;
+        assert!(status.success());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flash_adapter_prefers_signed_cuda12_over_verified_legacy_tools() -> Result<()> {
+        use crate::training::{cuda12_backend, linux_trainer_sha256, selected_pack};
+
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let downloader = training.downloader();
+        let legacy = &selected_pack()[0];
+        let trainer = downloader.picked_into(legacy).join(legacy.marker);
+        let cuda = Some(CudaBuild::Cuda12);
+        let select = || AdapterRuntime::select(&training, cuda, cuda, false, catalogue(files("a")));
+        for asset in [legacy, cuda12_backend()] {
+            let program = downloader.picked_into(asset).join(asset.marker);
+            fs::create_dir_all(program.parent().unwrap())?;
+            let mut paths = vec![program];
+            if asset.id == legacy.id {
+                paths.push(corpus_program(&trainer));
+            }
+            for path in &paths {
+                fs::write(path, b"x")?;
+            }
+            assert!(select().is_err());
+            let record = downloader.record_of(asset);
+            fs::create_dir_all(record.parent().unwrap())?;
+            install_record::write(
+                &record, asset.url, linux_trainer_sha256(asset).unwrap(),
+                &paths, downloader.root(),
+            )?;
+        }
+        let old = select()?;
+        assert!(!old.signed());
+        assert_eq!(old.trainer, trainer);
+        let pack = catalogue(files("a"))?;
+        install(downloader, pack.runtime)?;
+        let current = select()?;
+        assert!(current.signed());
+        assert_eq!(current.trainer, pack.trainer(downloader));
+        fs::remove_file(downloader.record_of(cuda12_backend()))?;
+        assert!(select()?.signed());
         Ok(())
     }
 
