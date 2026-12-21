@@ -5,17 +5,17 @@ export const STUDIO = {
   name: 'Ultimate Music Studio',
   repo: 'https://github.com/timoncool/YuE2-Studio',
   site: 'https://timoncool.github.io/YuE2-Studio/',
-  updated: '2026-12-15',
+  updated: '2026-12-21',
   flash: {
     url: 'https://timoncool.github.io/ACE-Music-Flash-Benchmark/',
     rows: [
       [
-        "Serveurperso BF16",
+        "acemusic.cpp BF16",
         "47.00 / 11.79",
         "36.82 / 11.74"
       ],
       [
-        "Serveurperso Q8_0",
+        "acemusic.cpp Q8_0",
         "34.00 / 7.98",
         "26.15 / 7.94"
       ],
