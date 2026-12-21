@@ -336,6 +336,88 @@ pub(super) fn known_stems() -> &'static [&'static str] {
     })
 }
 
+pub(crate) enum StemFamily {
+    Deformer,
+    BsRoformerSw,
+}
+
+pub(crate) fn stem_weight_family(asset: &Asset) -> Option<StemFamily> {
+    if asset.kind != AssetKind::Model || !asset.pick.is_empty() || asset.unzip_into.is_some() {
+        return None;
+    }
+    match (asset.id, asset.relative_path) {
+        ("deformer_s", "models/deformer/deformer-s-f32.gguf")
+        | ("deformer_m", "models/deformer/deformer-m-f32.gguf") => Some(StemFamily::Deformer),
+        ("bs_roformer_sw", "models/bs-roformer-sw/bs-roformer-sw-f16.gguf") => Some(StemFamily::BsRoformerSw),
+        _ => None,
+    }
+}
+
+pub(crate) struct StemWeights {
+    asset: &'static Asset,
+    family: StemFamily,
+}
+
+impl StemWeights {
+    pub(crate) fn from_id(id: &str) -> Result<Self> {
+        Self::from_asset(id, crate::components::asset(id)?)
+    }
+
+    fn from_asset(id: &str, asset: &'static Asset) -> Result<Self> {
+        let family = stem_weight_family(asset)
+            .filter(|_| id == asset.id)
+            .with_context(|| format!("Incompatible stem model {id}"))?;
+        let pin = crate::components::asset_pin(asset.url)
+            .with_context(|| format!("Missing stem model pin for {id}"))?;
+        if asset.bytes == 0 || asset.bytes != pin.bytes || pin.sha256.len() != 64
+            || !pin.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            bail!("Invalid stem model pin for {id}");
+        }
+        Ok(Self { asset, family })
+    }
+
+    pub(crate) fn asset(&self) -> &'static Asset {
+        self.asset
+    }
+
+    pub(crate) fn installed(&self, separator: &Separator) -> bool {
+        separator.downloader().is_installed(self.asset)
+    }
+
+    pub(crate) fn separate(
+        &self,
+        separator: &Separator,
+        acpp: &crate::acpp::Acpp,
+        audio: &[f32],
+        overlap_seconds: f32,
+        num_overlap: u32,
+        build: acpp_server::asset::Build,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Separated> {
+        if stop() {
+            bail!("stopped");
+        }
+        match self.family {
+            StemFamily::Deformer if !(0.0..=3.9).contains(&overlap_seconds) => {
+                bail!("DeFormer overlap must be between 0 and 3.9 seconds");
+            }
+            StemFamily::BsRoformerSw if !matches!(num_overlap, 1 | 2 | 4 | 8) => {
+                bail!("BS-RoFormer-SW num_overlap must be 1, 2, 4 or 8");
+            }
+            _ => {}
+        }
+        if !self.installed(separator) {
+            bail!("Install the verified stem model {}", self.asset.id);
+        }
+        let model = separator.downloader().path_of(self.asset);
+        match self.family {
+            StemFamily::Deformer => separate_deformer(acpp, &model, self.asset.id, audio, overlap_seconds, build, stop),
+            StemFamily::BsRoformerSw => separate_bs_roformer_sw(acpp, &model, audio, num_overlap, build, stop),
+        }
+    }
+}
+
 fn deformer_task(
     model: &Path, variant: &str, mix: &Path, overlap_seconds: f32,
 ) -> Result<(acpp_server::ModelEntry, serde_json::Value)> {
@@ -556,6 +638,124 @@ pub fn write_wav_stereo(path: &Path, samples: &[f32]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::ModelSets;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    const STEM_FILES: [(&str, &str); 3] = [
+        ("deformer_s", "models/deformer/deformer-s-f32.gguf"),
+        ("deformer_m", "models/deformer/deformer-m-f32.gguf"),
+        ("bs_roformer_sw", "models/bs-roformer-sw/bs-roformer-sw-f16.gguf"),
+    ];
+
+    fn stem_catalogue(entries: &[(&str, &str)]) -> ModelSets {
+        let mut files = json!({});
+        for &(id, path) in entries {
+            let sha: String = Sha256::digest(id.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
+            files[id] = json!({
+                "label": id, "kind": "model", "path": path,
+                "url": format!("https://example.invalid/{id}.gguf"),
+                "bytes": id.len(), "sha256": sha,
+            });
+        }
+        ModelSets::fixture("hotstep", json!({"files": files, "sets": {"hotstep": []}}))
+    }
+
+    #[test]
+    fn stem_weight_checks_selected_bytes_and_dispatches_only_its_overlap() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        let acpp = crate::acpp::Acpp::new(root.path());
+        let sets = stem_catalogue(&STEM_FILES);
+        for (id, relative) in STEM_FILES {
+            let asset = sets.asset(id)?;
+            let weights = StemWeights::from_asset(id, asset)?;
+            assert!(std::ptr::eq(weights.asset(), asset));
+            let path = separator.downloader().path_of(weights.asset());
+            assert_eq!(path, root.path().join("separation").join(relative));
+            let run = |audio: &[f32], seconds, count, stopped: bool| {
+                weights.separate(&separator, &acpp, audio, seconds, count,
+                    acpp_server::asset::Build::Cpu, &|| stopped).err().unwrap().to_string()
+            };
+            let audio = &[0.0, 0.0];
+            assert_eq!(run(audio, f32::NAN, 3, true), "stopped");
+            assert!(run(audio, f32::NAN, 3, false).contains("overlap"));
+            let (seconds, count, engine) = if id == "bs_roformer_sw" {
+                (f32::NAN, 4, "BS-RoFormer-SW")
+            } else {
+                (2.0, 3, "DeFormer")
+            };
+            assert!(run(audio, seconds, count, false).contains(id));
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(&path, id.as_bytes())?;
+            assert!(weights.installed(&separator));
+            assert!(run(&[], seconds, count, false).contains(engine));
+
+            let modified = fs::metadata(&path)?.modified()?;
+            let corrupt = match id {
+                "deformer_s" => "deformer_m",
+                "deformer_m" => "deformer_s",
+                _ => "bs_roformer_xx",
+            };
+            assert_eq!(id.len(), corrupt.len());
+            fs::write(&path, corrupt.as_bytes())?;
+            fs::File::options().write(true).open(&path)?
+                .set_modified(modified + std::time::Duration::from_secs(5))?;
+            assert!(!weights.installed(&separator));
+            assert!(run(audio, seconds, count, false).contains(id));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stem_weight_rejects_missing_foreign_or_incompatible_assets() -> Result<()> {
+        let old = stem_catalogue(&[("roformer", "models/bsroformer/voc_fv6-Q8_0.gguf")]);
+        for (id, _) in STEM_FILES {
+            assert!(old.asset(id).and_then(|asset| StemWeights::from_asset(id, asset)).is_err());
+        }
+        assert!(StemWeights::from_id("htdemucs-6s").is_err());
+        assert!(StemWeights::from_id("deformer_unknown").is_err());
+        let sets = stem_catalogue(&STEM_FILES);
+        let small = sets.asset("deformer_s")?;
+        let medium = sets.asset("deformer_m")?;
+        assert!(StemWeights::from_asset(small.id, medium).is_err());
+        assert!(StemWeights::from_asset(medium.id, small).is_err());
+        for invalid in [
+            Asset { id: "deformer_l", ..*small },
+            Asset { relative_path: medium.relative_path, ..*small },
+            Asset { kind: AssetKind::Runtime, ..*small },
+            Asset { pick: &["part"], ..*small },
+            Asset { unzip_into: Some("models"), ..*small },
+            Asset { bytes: 0, ..*small },
+            Asset { bytes: small.bytes + 1, ..*small },
+            Asset { url: "https://example.invalid/unpinned", ..*small },
+        ] {
+            assert!(StemWeights::from_asset(invalid.id, Box::leak(Box::new(invalid))).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stem_weight_does_not_change_presence_checks_for_neighbours() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        for (id, relative) in STEM_FILES {
+            for (other_id, other_path) in [
+                ("ordinary", relative),
+                (id, "models/deformer/neighbour.gguf"),
+                (id, "models/bs-roformer-sw/neighbour.gguf"),
+            ] {
+                let asset = stem_catalogue(&[(other_id, other_path)]).asset(other_id)?;
+                let path = separator.downloader().path_of(asset);
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(path, b"x")?;
+                assert!(separator.downloader().is_installed(asset));
+                assert!(StemWeights::from_asset(other_id, asset).is_err());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn stem_inventory_preserves_first_occurrence_across_families() {

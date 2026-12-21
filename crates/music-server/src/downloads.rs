@@ -1329,6 +1329,9 @@ impl Downloader {
 }
 
 fn is_native_model_file(asset: &Asset) -> bool {
+    if crate::separation::stem_weight_family(asset).is_some() {
+        return true;
+    }
     asset.kind == AssetKind::Model && Path::new(asset.relative_path).strip_prefix("models").is_ok_and(|path| {
         path.starts_with(crate::ace::ENGINE_ID) || path.starts_with(crate::native_minimax::ENGINE_ID) || path.starts_with("recipes")
     })
