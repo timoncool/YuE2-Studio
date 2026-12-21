@@ -2225,40 +2225,54 @@ fn extract_named_local(archive: &Path, wanted: &[&str], destination: &Path) -> R
             found.push(candidate);
         }
     } else {
-        // A library is asked for by the name the loader looks up,
-        // `libcublas.so.12`; the archive carries it as the versioned file that
-        // name links to, which lands under its own name with the link beside it.
-        let mut links: Vec<(&str, String)> = Vec::new();
+        // Write exact picks immediately, but defer aliases until every regular
+        // file has had a chance to supply the loader's name itself.
+        let mut links = std::collections::BTreeMap::<&str, String>::new();
         for entry in open_tar(archive, format)?.entries().with_context(|| format!("read {}", archive.display()))? {
             let mut entry = entry.with_context(|| format!("read {}", archive.display()))?;
-            if !entry.header().entry_type().is_file() {
-                continue;
-            }
-            let path = entry.path().context("read tar entry")?.to_string_lossy().replace('\\', "/");
-            let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-            // Only sonames may resolve by version. A manual such as ffmpeg.1
-            // can precede the actual executable in a distribution archive.
-            let Some(candidate) = wanted.iter().copied().find(|&candidate| {
-                name == candidate || ((candidate.ends_with(".so") || candidate.contains(".so."))
+            let Some(name) = regular_tar_basename(&entry)? else { continue };
+            for &candidate in wanted {
+                if name == candidate && !found.contains(&candidate) {
+                    let target = destination.join(candidate);
+                    let mode = entry.header().mode().ok();
+                    write_entry(&mut entry, &target, mode)?;
+                    written.push(target);
+                    found.push(candidate);
+                } else if (candidate.ends_with(".so") || candidate.contains(".so."))
                     && name.strip_prefix(candidate).and_then(|rest| rest.strip_prefix('.'))
-                        .is_some_and(|version| version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))))
-            }) else {
-                continue;
-            };
-            if found.contains(&candidate) {
-                continue;
+                        .is_some_and(|version| version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+                    && links.get(candidate).is_none_or(|best| name < *best)
+                {
+                    // Break ties by filename, not by the order of tar entries.
+                    links.insert(candidate, name.clone());
+                }
             }
-            let mode = entry.header().mode().ok();
-            write_entry(&mut entry, &destination.join(&name), mode)?;
-            written.push(destination.join(&name));
-            if name != candidate {
-                links.push((candidate, name));
+        }
+        links.retain(|candidate, _| !found.contains(candidate));
+        // Several loader names can share a file, possibly itself an exact pick.
+        let mut needed: std::collections::HashSet<&str> = links.values().map(String::as_str)
+            .filter(|name| !found.contains(name)).collect();
+        if !needed.is_empty() {
+            for entry in open_tar(archive, format)?.entries().with_context(|| format!("read {}", archive.display()))? {
+                let mut entry = entry.with_context(|| format!("read {}", archive.display()))?;
+                let Some(name) = regular_tar_basename(&entry)? else { continue };
+                if !needed.remove(name.as_str()) {
+                    continue;
+                }
+                let target = destination.join(&name);
+                let mode = entry.header().mode().ok();
+                write_entry(&mut entry, &target, mode)?;
+                written.push(target);
+                if needed.is_empty() {
+                    break;
+                }
             }
-            found.push(candidate);
+            anyhow::ensure!(needed.is_empty(), "{} changed during extraction", archive.display());
         }
         for (candidate, name) in links {
             link_beside(&destination.join(candidate), &name)?;
             written.push(destination.join(candidate));
+            found.push(candidate);
         }
     }
     let missing: Vec<&str> = wanted.iter().copied().filter(|candidate| !found.contains(candidate)).collect();
@@ -2266,6 +2280,18 @@ fn extract_named_local(archive: &Path, wanted: &[&str], destination: &Path) -> R
         bail!("{} did not contain {}", archive.display(), missing.join(", "));
     }
     Ok(written)
+}
+
+fn regular_tar_basename(entry: &tar::Entry<'_, impl io::Read>) -> Result<Option<String>> {
+    if !entry.header().entry_type().is_file() {
+        return Ok(None);
+    }
+    let path = entry.path().context("read tar entry")?.to_string_lossy().replace('\\', "/");
+    let name = picked_file_name(&path);
+    if Path::new(name).file_name().and_then(|file| file.to_str()) != Some(name) {
+        return Ok(None);
+    }
+    Ok(Some(name.to_owned()))
 }
 
 /// The file a picked archive entry lands as: its base name.
@@ -4754,6 +4780,114 @@ mod tests {
         }
         tar.into_inner().unwrap().finish().unwrap();
         archive
+    }
+
+    fn soname_archive(root: &Path, files: &[(&str, &str)]) -> PathBuf {
+        let archive = root.join("libraries.tar.gz");
+        let encoder = flate2::write::GzEncoder::new(fs::File::create(&archive).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(encoder);
+        for &(name, body) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("pkg/lib/{name}"), body.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+        archive
+    }
+
+    #[test]
+    fn soname_exact_files_keep_their_bytes_in_either_pick_and_tar_order() {
+        let root = std::env::temp_dir().join(format!("downloads-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
+        let short = "libggml.so";
+        let major = "libggml.so.0";
+        let full = "libggml.so.0.29.0";
+        let files = [(short, "short"), (major, "major"), (full, "full")];
+        let mut reversed = files;
+        reversed.reverse();
+        for entries in [files, reversed] {
+            let archive = soname_archive(&root, &entries);
+            for wanted in [&[short, major, full][..], &[full, major, short], &[short]] {
+                let out = root.join(uuid::Uuid::now_v7().to_string());
+                fs::create_dir(&out).unwrap();
+                let written = extract_named_local(&archive, wanted, &out).unwrap();
+                assert_eq!(written.len(), wanted.len());
+                for (name, body) in files {
+                    let path = out.join(name);
+                    if wanted.contains(&name) {
+                        assert!(written.contains(&path));
+                        assert_eq!(fs::read_to_string(path).unwrap(), body, "{name}");
+                    } else {
+                        assert!(!path.exists(), "{name}");
+                    }
+                }
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn soname_exact_short_file_survives_a_version_pick_in_either_tar_order() {
+        let root = std::env::temp_dir().join(format!("downloads-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
+        let files = [("libggml.so.0.29.0", "first"), ("libggml.so.0.30.0", "second"), ("libggml.so", "short")];
+        let mut reversed = files;
+        reversed.reverse();
+        for entries in [files, reversed] {
+            let archive = soname_archive(&root, &entries);
+            let out = root.join(uuid::Uuid::now_v7().to_string());
+            fs::create_dir(&out).unwrap();
+            let written = extract_named_local(&archive, &["libggml.so", "libggml.so.0"], &out).unwrap();
+            assert_eq!(written.len(), 3);
+            assert_eq!(fs::read_to_string(out.join("libggml.so")).unwrap(), "short");
+            assert_eq!(fs::read_to_string(out.join("libggml.so.0")).unwrap(), "first");
+            assert!(written.contains(&out.join("libggml.so.0.29.0")));
+            assert!(!out.join("libggml.so.0.30.0").exists());
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn soname_exact_full_file_can_also_supply_both_loader_names() {
+        let root = std::env::temp_dir().join(format!("downloads-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
+        let archive = linux_archive(&root);
+        let names = ["libfoo.so", "libfoo.so.1", "libfoo.so.1.2.3"];
+        for wanted in [&names[..2], &names[..]] {
+            let out = root.join(format!("out-{}", wanted.len()));
+            fs::create_dir(&out).unwrap();
+            let written = extract_named_local(&archive, wanted, &out).unwrap();
+            assert_eq!(written.len(), names.len());
+            assert_eq!(fs::read_dir(&out).unwrap().count(), names.len());
+            for name in names {
+                let path = out.join(name);
+                assert!(written.contains(&path));
+                assert_eq!(fs::read_to_string(path).unwrap(), "library", "{name}");
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn soname_exact_missing_names_reject_non_numeric_versions_and_unrelated_files() {
+        let root = std::env::temp_dir().join(format!("downloads-{}", uuid::Uuid::now_v7()));
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let archive = soname_archive(&root, &[
+            ("libggml.so.0.rc1", "preview"),
+            ("libggml.so.0..1", "empty segment"),
+            ("libother.so.1", "unrelated"),
+            ("tool.1", "manual"),
+            ("libfoo.dylib.1", "not a soname"),
+        ]);
+        for name in ["libggml.so", "libggml.so.0", "libmissing.so", "tool", "libfoo.dylib"] {
+            let error = extract_named_local(&archive, &[name], &out).unwrap_err();
+            assert!(error.to_string().contains(&format!("did not contain {name}")));
+        }
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// A program packed without its execute bit - a zip or a tar made on Windows - is made executable after unpacking;
