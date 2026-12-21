@@ -14,6 +14,7 @@ fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
 
 pub(super) struct Payload {
     pub(super) body: Value,
+    adapter_slot: Option<&'static str>,
     pub(super) session: serde_json::Map<String, Value>,
     pub(super) stream: bool,
     pub(super) hissy_strength: f64,
@@ -216,20 +217,19 @@ impl Profile {
             }
             body
         };
-        let adapter = request
-            .parameters
-            .get("adapter")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        ensure!(
-            adapter.is_empty() || (recipe.adapters && plan
-                .adapter_slots_with_runtime(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds,
-                    recipe.uses_flash_corpus())
-                .contains_key(&adapter)),
-            "Select a local adapter compatible with this profile"
-        );
-        let offline_adapter = !adapter.is_empty() && recipe.adapter_runtime.is_some();
+        let adapter = match request.parameters.get("adapter") {
+            Some(value) if recipe.uses_flash_server() => value.as_str().context("Invalid adapter")?,
+            value => value.and_then(Value::as_str).unwrap_or(""),
+        };
+        let adapter_slot = if adapter.is_empty() {
+            None
+        } else {
+            ensure!(recipe.adapters && identifier(adapter), "Select a local adapter compatible with this profile");
+            let slots = plan.adapter_slots_with_runtime(recipe.dit_adapter_format.is_some(),
+                &recipe.adapter_kinds, recipe.uses_flash_corpus());
+            Some(*slots.get(adapter).context("Select a local adapter compatible with this profile")?)
+        };
+        let offline_adapter = adapter_slot.is_some() && recipe.offline_flash_adapter();
         if offline_adapter {
             ensure!(score.is_empty(), "Flash adapters do not support an input ABC score.");
             ensure!(request.parameters.get("stream").is_none_or(|value| value == false),
@@ -259,7 +259,7 @@ impl Profile {
                     "Option {} is inactive for the selected mode", field.key);
                 continue;
             }
-            if adapter.is_empty() && matches!(field.key.as_str(), "adapter" | "adapter_scale") {
+            if adapter_slot.is_none() && matches!(field.key.as_str(), "adapter" | "adapter_scale") {
                 request.parameters.remove(&field.key);
                 continue;
             }
@@ -368,7 +368,7 @@ impl Profile {
             .get("steps")
             .and_then(Value::as_u64)
             .and_then(|n| n.try_into().ok());
-        Ok(Payload { body, session, stream, hissy_strength })
+        Ok(Payload { body, adapter_slot, session, stream, hissy_strength })
     }
 }
 
@@ -481,8 +481,8 @@ pub(crate) async fn submit(
         Ok(body) => body,
         Err(error) => return reject(&request, StatusCode::BAD_REQUEST, error.to_string()),
     };
-    let corpus = profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some();
-    let adapter_runtime = if corpus {
+    let selected_runtime = profile.recipe.adapter_runtime.as_deref().filter(|_| payload.adapter_slot.is_some());
+    let adapter_runtime = if payload.adapter_slot.is_some() && profile.recipe.offline_flash_adapter() {
         let check = state.clone();
         let shared_cuda = plan.shared_cuda;
         match tokio::task::spawn_blocking(move || AdapterRuntime::for_plan(&check, shared_cuda)).await {
@@ -547,7 +547,7 @@ pub(crate) async fn submit(
         generation_settings: json!({"music_source": request.music_source, "family":profile.recipe.family, "recipe":profile.recipe,
             "parameters":request.parameters, "profile_id":profile.set.id,"model":name,"output_format":format,
             "roles":profile.set.roles,"runtime":plan.runtime_key,"catalogue_sequence":profile.snapshot.sequence(),
-            "adapter_runtime":if corpus { profile.recipe.adapter_runtime.as_deref() } else { None },
+            "adapter_runtime":selected_runtime,
             "duration_seconds":request.duration_seconds, "seed":request.seed,"steps":request.steps,
             "abc":request.abc,"input_abc":request.abc,"instrumental_only":request.instrumental_only,
             "fade_in":request.fade_in,"fade_out":request.fade_out,"mp3_bitrate":request.mp3_bitrate}),
@@ -615,13 +615,70 @@ impl Profile {
     }
 }
 
+impl Payload {
+    async fn prepare_adapter(
+        &mut self, recipe: &Recipe, models: &FsPath,
+    ) -> anyhow::Result<(PathBuf, Option<tempfile::TempDir>)> {
+        let name = self.body["adapter"].as_str().context("Invalid adapter")?;
+        ensure!(identifier(name), "Invalid adapter name");
+        let dir = models.join("adapters");
+        let file = dir.join(format!("{name}.safetensors"));
+        let allow_dit = recipe.dit_adapter_format.is_some();
+        let kinds = recipe.adapter_kinds.clone();
+        let offline = recipe.offline_flash_adapter();
+        let native = recipe.uses_flash_server();
+        let expected = self.adapter_slot.context("Missing Flash adapter slot")?;
+        let (path, work) = tokio::task::spawn_blocking(move || {
+            ensure!(file.is_file() && !file.is_symlink() && !dir.is_symlink(),
+                "Flash adapter changed or disappeared");
+            let (path, work) = if native {
+                let work = tempfile::tempdir()?;
+                let (prepared, dit) = adapter::prepare_for_render(file.clone(), work.path())?;
+                ensure!(dit == (expected == "dit"), "Flash adapter slot changed");
+                // Hoppou conversion already writes a private file. Native Hub IDs can be
+                // replaced while HOT-Step starts, so validate and serve the same snapshot.
+                let snapshot = if prepared == file {
+                    let snapshot = work.path().join("adapter.safetensors");
+                    let mut source = std::fs::File::open(&file)?;
+                    let mut target = std::fs::File::create_new(&snapshot)?;
+                    std::io::copy(&mut source, &mut target)?;
+                    snapshot
+                } else {
+                    prepared
+                };
+                (std::path::absolute(snapshot)?, Some(work))
+            } else {
+                (file, None)
+            };
+            // The server must receive a native file, never an unconverted Hoppou source.
+            let slot = adapter::compatible_with_runtime(&path, allow_dit, &kinds, offline)
+                .context("Flash adapter changed or disappeared")?;
+            ensure!(!native || slot == expected, "Prepared Flash adapter slot changed");
+            Ok::<_, anyhow::Error>((path, work))
+        }).await??;
+        if native {
+            let (key, scale_key) = if expected == "dit" {
+                ("dit_lora", "dit_lora_scale")
+            } else {
+                ("lora", "lora_scale")
+            };
+            let body = self.body.as_object_mut().context("Invalid Flash request")?;
+            let scale = body.remove("adapter_scale").filter(Value::is_number).context("Invalid adapter scale")?;
+            body.remove("adapter");
+            body.insert(key.into(), json!(path.to_str().context("Invalid Flash adapter path")?));
+            body.insert(scale_key.into(), scale);
+        }
+        Ok((path, work))
+    }
+}
+
 async fn render(
     state: &AppState,
     profile: &Profile,
     job: &MusicJob,
     request: &CreateMusicJobRequest,
     mut plan: Plan,
-    payload: Payload,
+    mut payload: Payload,
     adapter_runtime: Option<AdapterRuntime>,
     preview: Option<Preview>,
     stop: &Arc<AtomicBool>,
@@ -688,23 +745,19 @@ async fn render(
         .await?;
     }
     let run = async {
-        if let Some(selected) = payload.body.get("adapter") {
-            let name = selected.as_str().context("Invalid adapter")?;
-            ensure!(identifier(name), "Invalid adapter name");
-            let file = plan.model_dir.join("adapters").join(format!("{name}.safetensors"));
-            ensure!(file.is_file() && !file.is_symlink() && !plan.model_dir.join("adapters").is_symlink(),
-                "Flash adapter changed or disappeared");
-            let corpus = profile.recipe.uses_flash_corpus() && adapter_runtime.is_some();
-            adapter::compatible_with_runtime(&file, profile.recipe.dit_adapter_format.is_some(),
-                &profile.recipe.adapter_kinds, corpus)
-                .context("Flash adapter changed or disappeared")?;
+        // The server opens a converted adapter after accepting the synth request.
+        let _adapter_work = if payload.body.get("adapter").is_some() {
+            let (file, work) = payload.prepare_adapter(&profile.recipe, &plan.model_dir).await?;
             if let Some(runtime) = adapter_runtime {
                 let (audio, details) = state.training.render_flash_adapter(
                     &plan.paths, &file, payload.body, state.engine_runtime.library_dir(), runtime
                 ).await?;
                 return Ok((audio, details, None));
             }
-        }
+            work
+        } else {
+            None
+        };
         if profile.engine == ACEMUSIC {
             acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body, preview.as_ref(), stop).await
         } else {
@@ -880,4 +933,151 @@ async fn hotstep(
         check_filtered_wav(&wav, original)?;
     }
     Ok((wav.to_vec(), details, child.dit_backend()))
+}
+
+#[cfg(test)]
+mod native_adapter_tests {
+    use super::*;
+    use super::super::adapter::fixtures;
+
+    fn king() -> Profile {
+        let engine = hotstep_cover::ENGINE;
+        let mut table: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
+        let raw = &mut table["sets"][engine][0]["recipe"];
+        raw["adapter_runtime"] = json!("flash-server");
+        for field in raw["fields"].as_array_mut().unwrap() {
+            if let Some(when) = field.get_mut("when").and_then(Value::as_object_mut) {
+                when.remove("adapter");
+            }
+            if field["key"] == "generate_score" {
+                field["default"] = json!(false);
+            }
+        }
+        let snapshot = components::ModelSets::fixture(engine, table);
+        let set = snapshot.sets().unwrap()[0].clone();
+        let recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
+        Profile { engine, set, recipe, snapshot }
+    }
+
+    fn request(parameters: Value) -> CreateMusicJobRequest {
+        serde_json::from_value(json!({"style":"rock","lyrics":"test","seed":42,"parameters":parameters})).unwrap()
+    }
+
+    fn render_fixture() -> (Profile, Plan, tempfile::TempDir) {
+        let profile = king();
+        let root = tempfile::tempdir().unwrap();
+        let build = if cfg!(target_os = "macos") { Build::Metal } else { Build::Cpu };
+        let plan = profile.resolve(&Downloader::new(root.path().to_owned()), build).unwrap();
+        (profile, plan, root)
+    }
+
+    fn write_adapter(plan: &Plan, base: &str, factors: fixtures::Factors<'_>) -> PathBuf {
+        let dir = plan.model_dir.join("adapters");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("choice.safetensors");
+        let (tensors, size) = fixtures::header(&[(base, factors)]);
+        let header = serde_json::to_vec(&tensors).unwrap();
+        let mut data = (header.len() as u64).to_le_bytes().to_vec();
+        data.extend(header);
+        data.extend(1.0f32.to_le_bytes().repeat(size as usize / 4));
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn king_native_maps_lm_and_dit_without_enabling_abc() {
+        let (profile, plan, _root) = render_fixture();
+        assert!(!profile.recipe.offline_flash_adapter() && profile.recipe.uses_flash_corpus());
+        let plain = profile.payload(&mut request(json!({})), &plan).unwrap();
+        assert!(plain.adapter_slot.is_none() && plain.body["abc"] == false);
+        assert!(plain.body.get("adapter").is_none() && plain.body.get("adapter_scale").is_none());
+        for (base, factors, key, other) in [
+            ("blk.0.attn_q", fixtures::DORA, "lora", "dit_lora"),
+            ("backbone.layer.1.gdn.qkv", fixtures::LOKR, "dit_lora", "lora"),
+        ] {
+            let file = write_adapter(&plan, base, factors);
+            let mut song = request(json!({"adapter":"choice","adapter_scale":0.75,"stream":true,
+                "hissy_strength":0.5,"music_sampling_top_k":37}));
+            let mut payload = profile.payload(&mut song, &plan).unwrap();
+            assert_eq!(payload.body["adapter"], "choice");
+            assert!(payload.body.get(key).is_none());
+            let (_, work) = payload.prepare_adapter(&profile.recipe, &plan.model_dir).await.unwrap();
+            let work = work.unwrap();
+            assert_eq!(song.parameters["adapter"], "choice");
+            let sent = FsPath::new(payload.body[key].as_str().unwrap());
+            assert!(sent.is_absolute());
+            assert_eq!(sent.parent(), Some(work.path()));
+            let original = std::fs::read(&file).unwrap();
+            write_adapter(&plan, base, fixtures::LORA);
+            assert_ne!(std::fs::read(&file).unwrap(), original);
+            assert_eq!(std::fs::read(sent).unwrap(), original);
+            drop(work);
+            assert!(!sent.exists());
+            assert_eq!(payload.body[format!("{key}_scale")], 0.75);
+            assert!(payload.body.get(other).is_none() && payload.body.get(format!("{other}_scale")).is_none());
+            assert!(payload.body.get("adapter").is_none() && payload.body.get("adapter_scale").is_none());
+            assert!(payload.stream && payload.body["stream"] == true && payload.body["redo"] == 16);
+            assert_eq!(payload.hissy_strength, 0.5);
+            assert_eq!(payload.body["sampling"]["music"]["top_k"], 37);
+            assert!(payload.body["abc"] == false && payload.body.get("score").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn king_native_streams_with_generated_or_manual_score() {
+        let (profile, plan, _root) = render_fixture();
+        write_adapter(&plan, "blk.0.attn_q", fixtures::LORA);
+        for manual in [false, true] {
+            let mut song = request(json!({"adapter":"choice","stream":true,"generate_score":!manual}));
+            song.abc = manual.then(|| "K:C\nCDEF|".into());
+            let mut payload = profile.payload(&mut song, &plan).unwrap();
+            let _prepared = payload.prepare_adapter(&profile.recipe, &plan.model_dir).await.unwrap();
+            assert!(payload.stream && payload.body["abc"] == true);
+            assert_eq!(payload.body.get("score").and_then(Value::as_str), song.abc.as_deref());
+            assert_eq!(payload.body["lora_scale"], 1);
+        }
+    }
+
+    #[test]
+    fn king_native_requires_managed_flash_and_reserves_adapter_paths() {
+        let profile = king();
+        let raw = profile.set.recipe.as_ref().unwrap();
+        for (key, value) in [
+            ("hot_flash_score_v1", json!(false)), ("abc", json!(true)), ("runtimes", json!({})),
+            ("route", json!("other")), ("trainer", Value::Null), ("adapters", json!(false)),
+            ("adapter_format", json!("other")), ("adapter_kinds", json!(["unknown"])),
+        ] {
+            let mut invalid = raw.clone();
+            invalid[key] = value;
+            assert!(Recipe::decode(profile.engine, &profile.set, &invalid).is_err(), "{key}");
+        }
+        for name in ["lora", "dit_lora", "lora_scale", "dit_lora_scale", "lm_lora_scale", "gain_scale",
+            "adapter_scale", "path", "lora_path", "adapter_path"] {
+            let mut set = profile.set.clone();
+            set.roles.insert(name.into(), "other".into());
+            assert!(profile.recipe.validate(profile.engine, &set).is_err(), "{name}");
+            for (key, wire) in [(name, "other"), ("other", name)] {
+                let mut invalid = raw.clone();
+                invalid["fields"].as_array_mut().unwrap().push(json!({
+                    "key":key,"wire":wire,"label":{"en":"extra"},"type":"text","default":""
+                }));
+                assert!(Recipe::decode(profile.engine, &profile.set, &invalid).is_err(), "{key} -> {wire}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn king_native_rejects_injection_and_rechecks_slot_at_render() {
+        let (profile, plan, _root) = render_fixture();
+        write_adapter(&plan, "blk.0.attn_q", fixtures::LORA);
+        for params in [
+            json!({"adapter":"../choice"}), json!({"adapter":"missing"}), json!({"adapter":42}),
+            json!({"adapter":"choice","adapter_scale":3}), json!({"lora":"bad"}), json!({"dit_lora":"bad"}),
+        ] {
+            assert!(profile.payload(&mut request(params), &plan).is_err());
+        }
+        let mut payload = profile.payload(&mut request(json!({"adapter":"choice"})), &plan).unwrap();
+        write_adapter(&plan, "backbone.layer.1.gdn.qkv", fixtures::LORA);
+        assert!(payload.prepare_adapter(&profile.recipe, &plan.model_dir).await.is_err());
+    }
 }

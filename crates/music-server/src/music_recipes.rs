@@ -195,8 +195,17 @@ impl Recipe {
         self.needs.iter().any(|feature| feature == "flash-no-abc-v1")
     }
 
-    fn uses_flash_corpus(&self) -> bool {
+    fn offline_flash_adapter(&self) -> bool {
         self.adapter_runtime.as_deref() == Some("flash-corpus")
+    }
+
+    fn uses_flash_server(&self) -> bool {
+        self.adapter_runtime.as_deref() == Some("flash-server")
+    }
+
+    // Adapter::for_hub uses this capability for Hoppou conversion, not executable selection.
+    fn uses_flash_corpus(&self) -> bool {
+        self.offline_flash_adapter() || self.uses_flash_server()
     }
 
     fn has_duration_mode(&self) -> bool {
@@ -321,6 +330,13 @@ impl Recipe {
             ensure!(self.abc == self.hot_flash_score_v1 && !set.roles.contains_key("score")
                 && !self.fields.iter().any(|field| field.key == "score" || field.wire.as_deref() == Some("score")),
                 "HOT-Step Flash score is reserved for the Studio request");
+            let reserved = |key: &str| matches!(key, "lora" | "dit_lora" | "lora_scale" | "dit_lora_scale"
+                | "lora_file" | "dit_lora_file" | "adapter_file" | "path" | "paths")
+                || key.ends_with("_path") || key.ends_with("_paths")
+                || (self.uses_flash_server() && key.ends_with("_scale") && key != "adapter_scale");
+            ensure!(!set.roles.contains_key("adapter_scale") && !set.roles.keys().any(|key| reserved(key))
+                && !self.fields.iter().any(|field| reserved(&field.key) || field.wire.as_deref().is_some_and(reserved)),
+                "Flash adapter paths and scales are reserved for the Studio renderer");
         }
         if self.acpp_flash_score_v1 {
             ensure!(engine == audio_cpp_music::ENGINE && self.family == "ace_music" && self.route == "ace_music"
@@ -345,17 +361,24 @@ impl Recipe {
             "Unknown adapter layout"
         );
         if let Some(format) = &self.dit_adapter_format {
-            ensure!(format == "flash-dit-lora-v1" && self.adapter_runtime.as_deref() == Some("flash-corpus"),
+            ensure!(format == "flash-dit-lora-v1" && self.uses_flash_corpus(),
                 "Unknown DiT adapter layout");
         }
-        if let Some(runtime) = self.adapter_runtime.as_deref() {
-            ensure!(runtime == "flash-corpus" && self.adapters && hot_flash
+        if self.adapter_runtime.is_some() {
+            ensure!(self.uses_flash_corpus() && self.adapters && hot_flash
                 && self.trainer.as_deref() == Some("flash-lm-train")
                 && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)),
                 "Invalid adapter runtime");
         }
+        if self.uses_flash_server() {
+            ensure!(self.hot_flash_score_v1 && ["adapter", "adapter_scale", "generate_score"].iter().all(|key|
+                self.fields.iter().any(|field| field.key == *key && field.when.is_empty()
+                    && field.wire.as_deref().is_none_or(|wire| wire == *key)
+                    && (*key != "generate_score" || field.kind == "boolean"))),
+                "Flash server adapters require managed score support and unconditional adapter and score controls");
+        }
         for (index, kind) in self.adapter_kinds.iter().enumerate() {
-            ensure!(self.adapter_runtime.as_deref() == Some("flash-corpus")
+            ensure!(self.uses_flash_corpus()
                 && matches!(kind.as_str(), "dora" | "lokr")
                 && !self.adapter_kinds[..index].contains(kind), "Invalid additional adapter kind: {kind}");
         }
@@ -655,7 +678,7 @@ impl Plan {
     }
 
     fn adapter_slots_with_runtime(
-        &self, allow_dit: bool, kinds: &[String], corpus: bool,
+        &self, allow_dit: bool, kinds: &[String], allow_conversion: bool,
     ) -> BTreeMap<String, &'static str> {
         let dir = self.model_dir.join("adapters");
         if dir.is_symlink() {
@@ -670,7 +693,7 @@ impl Plan {
                 let name = f.file_name();
                 let id = name.to_str()?.strip_suffix(".safetensors")?;
                 if !identifier(id) { return None; }
-                let slot = adapter::compatible_with_runtime(&f.path(), allow_dit, kinds, corpus).ok()?;
+                let slot = adapter::compatible_with_runtime(&f.path(), allow_dit, kinds, allow_conversion).ok()?;
                 Some((id.to_owned(), slot))
             })
             .collect()
@@ -1016,8 +1039,8 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         let shared_bytes = shared.iter().map(|asset| asset.bytes).sum::<u64>();
         let allow_dit = p.recipe.dit_adapter_format.is_some();
         let adapter_kinds = p.recipe.adapter_kinds.clone();
-        let corpus = p.recipe.uses_flash_corpus();
-        let adapters = p.recipe.adapters && (p.recipe.adapter_runtime.is_none()
+        let allow_conversion = p.recipe.uses_flash_corpus();
+        let adapters = p.recipe.adapters && (!p.recipe.offline_flash_adapter()
             || jobs::corpus_available(state, &plan));
         let filter = p.hissyfilter_assets(dl, &plan).ok();
         let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed, filter_bytes)) = tokio::task::spawn_blocking(move || {
@@ -1037,7 +1060,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
                 }
             }
             let names = if adapters {
-                plan.adapter_slots_with_runtime(allow_dit, &adapter_kinds, corpus)
+                plan.adapter_slots_with_runtime(allow_dit, &adapter_kinds, allow_conversion)
             } else {
                 BTreeMap::new()
             };
