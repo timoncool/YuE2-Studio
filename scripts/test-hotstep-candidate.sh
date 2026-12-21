@@ -39,6 +39,13 @@ touch "$runtime_dir"/{libcudart,libcublas,libcublasLt}.so
 printf '%s\n' '#!/bin/bash' 'echo "release $major.0"' > "$CUDA13_ROOT/bin/nvcc"
 chmod +x "$CUDA13_ROOT/bin/nvcc"
 unset YUE_BUILD_JOBS
+export link_case=disabled real_tar=no
+if [[ $(command uname -s) == Linux ]]; then
+    link_case=valid
+    if command -v tar >/dev/null && [[ $(command tar --version) == *"GNU tar"* ]]; then
+        real_tar=yes
+    fi
+fi
 
 # Git Bash does not ship jq. Only the fixture's string fields and result are needed.
 jq() {
@@ -115,6 +122,17 @@ cmake() {
             shift
         done
         touch "$fixture_build/libggml-cuda.so"
+        if [[ $link_case != disabled ]]; then
+            local library="$fixture_build/libggml.so"
+            echo ggml > "$library.0.29.0"
+            ln "$library.0.29.0" "$fixture_build/libggml-base.so"
+            ln -s libggml.so.0 "$library"
+            case "$link_case" in
+                valid) ln -s libggml.so.0.29.0 "$library.0" ;;
+                broken) ln -s missing.so "$library.0" ;;
+                outside) ln -s "$fixture_build/libggml.so.0.29.0" "$library.0" ;;
+            esac
+        fi
         echo ace-train > "$fixture_build/ace-train"
         if [[ $companion == present ]]; then
             echo flash-corpus > "$fixture_build/flash-corpus"
@@ -146,12 +164,28 @@ readelf() { printf '%s\n' '(SONAME) [runtime.so]' '(RUNPATH) [$ORIGIN]'; }
 patchelf() { echo '$ORIGIN'; }
 tar() {
     echo 'tar invoked' >> "$log"
+    local archive_args=("$@")
+    [[ $# == 7 && $1 == --dereference && $2 == --hard-dereference ]] || return 1
+    shift 2
     [[ $# == 5 && $1 == -czf && $3 == -C && $5 == . ]] || return 1
     [[ $trainer_destination == "$4/music-train" && $(<"$4/music-train") == ace-train ]] || return 1
     if [[ $companion == absent ]]; then
         [[ ! -e "$4/flash-corpus" ]] || return 1
     else
         [[ $corpus_destination == "$4/flash-corpus" && $(<"$4/flash-corpus") == flash-corpus ]] || return 1
+    fi
+    if [[ $real_tar == yes ]]; then
+        local extracted="${2%/*}/extracted" library
+        [[ -L "$4/libggml.so" && -L "$4/libggml.so.0" &&
+           "$4/libggml-base.so" -ef "$4/libggml.so.0.29.0" ]] || return 1
+        command tar "${archive_args[@]}"
+        mkdir "$extracted"
+        command tar -xzf "$2" -C "$extracted"
+        for library in "$extracted"/libggml.so{,.0,.0.29.0} "$extracted/libggml-base.so"; do
+            [[ -f "$library" && ! -L "$library" && $(stat -c %h "$library") == 1 &&
+               $(<"$library") == ggml ]] || return 1
+        done
+        echo '[OK] GNU tar: independent regular ggml files, nlink=1' >&2
     fi
     printf 'archive' > "$2"
 }
@@ -197,6 +231,24 @@ out="$workspace/companion cuda12"
 companion=present YUE_BUILD_JOBS=2 check_build "$candidate" cuda12 2 "$out" cuda12 "$candidate"
 out="$workspace/companion cuda13"
 companion=present YUE_BUILD_JOBS=3 check_build "$candidate" cuda 3 "$out" cuda13 "$candidate"
+
+if [[ $link_case != disabled ]]; then
+    for invalid_link in broken outside; do
+        invalid_out="$workspace/$invalid_link link"
+        : > "$log"
+        if link_case=$invalid_link major=13 expected_jobs=4 \
+            bash "$builder" "$invalid_out" cuda13 "$candidate" 2>"$workspace/error"; then
+            echo "Unexpected success with $invalid_link ggml link" >&2
+            exit 1
+        fi
+        grep -Fq 'ggml link must resolve to a regular file in the package' "$workspace/error"
+        if grep -Fxq 'tar invoked' "$log" || compgen -G "$invalid_out/*.tar.gz" > /dev/null; then
+            echo "Unexpected packaging with $invalid_link ggml link" >&2
+            exit 1
+        fi
+        echo "[OK] $invalid_link ggml link rejected before tar"
+    done
+fi
 
 missing_out="$workspace/missing output"
 : > "$log"

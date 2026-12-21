@@ -127,6 +127,17 @@ if (( ${#tools[@]} > 1 )); then
     install -m 755 "$build/flash-corpus" "$package/flash-corpus"
 fi
 find "$build" -name 'libggml*.so*' -exec cp -a -t "$package" -- {} +
+for library in "$package"/libggml*.so*; do
+    if [[ -L "$library" ]]; then
+        if ! resolved=$(realpath -e -- "$library") || [[ ${resolved%/*} != "$package" || ! -f "$resolved" ]]; then
+            echo "[ERROR] ggml link must resolve to a regular file in the package: $library" >&2
+            exit 1
+        fi
+    elif [[ -e "$library" && ! -f "$library" ]]; then
+        echo "[ERROR] expected a regular ggml library: $library" >&2
+        exit 1
+    fi
+done
 if [[ ! -f "$package/libggml-cuda.so" ]]; then
     echo '[ERROR] the trainer build did not produce the ggml CUDA backend' >&2
     exit 1
@@ -155,7 +166,7 @@ cp "$checkout/$source_dir/LICENSE" "$package/LICENSE-HOT-Step.txt"
 cp "$ggml/LICENSE" "$package/LICENSE-ggml.txt"
 
 archive="$output/$asset"
-tar -czf "$work/$asset" -C "$package" .
+tar --dereference --hard-dereference -czf "$work/$asset" -C "$package" .
 bytes=$(stat -c %s "$work/$asset")
 sha256=$(sha256sum < "$work/$asset")
 mv -f -- "$work/$asset" "$archive"
