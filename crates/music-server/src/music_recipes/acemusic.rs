@@ -226,6 +226,51 @@ fn unicode_profile_works_with_normal_and_filtered_server_directories() {
 
 const SYNTH_MODELS: [&str; 3] = ["lm", "dit", "decoder"];
 const ENCODE_MODELS: [&str; 2] = ["encoder", "tokenizer"];
+const MAX_FRAMES: usize = RECORDING_SECONDS as usize * 25;
+
+pub(super) fn set_source(
+    profile: &Profile,
+    plan: &Plan,
+    parameters: &mut BTreeMap<String, Value>,
+    body: &mut Value,
+) -> anyhow::Result<()> {
+    let recipe = &profile.recipe;
+    let runtime = format!("recipe-acemusic-cpp-bec15d1a-{}", plan.runtime_key);
+    let supports = |key: &str, wire: &str| recipe.fields.iter().any(|field|
+        field.key == key && !field.session && field.wire.as_deref().unwrap_or(key) == wire);
+    ensure!(profile.engine == ACEMUSIC && recipe.family == "ace_music" && recipe.route == "synth"
+        && matches!(profile.set.id.as_str(), "acemusic-flash-q8_0" | "acemusic-flash-bf16"
+            | "acemusic-flash-q6_k" | "acemusic-flash-q5_k_m")
+        && recipe.runtimes.get(&plan.runtime_key).is_some_and(|files| files.as_slice() == [runtime])
+        && supports("music_tokens", "music_tokens") && supports("stream", "streaming"),
+        "This profile does not support recording continuation.");
+    ensure!(parameters.get("source_song_id").and_then(Value::as_str).is_some_and(identifier),
+        "Select a valid library recording.");
+    ensure!(body.get("music_tokens").is_none()
+        && parameters.get("music_tokens").and_then(Value::as_str).is_some_and(|s| s.trim().is_empty()),
+        "Clear music codes before continuing a recording.");
+    ensure!(["caption", "lyrics"].iter().all(|key| body[*key].as_str().is_some_and(|s| !s.contains('\0'))),
+        "Invalid recording caption or lyrics.");
+    for (key, default) in [("source_start", 0), ("source_end", -1)] {
+        body[key] = parameters.entry(key.into()).or_insert_with(|| json!(default)).clone();
+    }
+    source_frames(body, MAX_FRAMES)?;
+    Ok(())
+}
+
+fn source_frames(body: &Value, available: usize) -> anyhow::Result<usize> {
+    let start = body["source_start"].as_f64().context("Expected source start in seconds.")?;
+    let end = body["source_end"].as_f64().context("Expected source end in seconds.")?;
+    let max = f64::from(RECORDING_SECONDS);
+    ensure!((0.0..=max).contains(&start) && (end == -1.0 || (end > start && end <= max)),
+        "Invalid recording interval (0 to 600 seconds).");
+    // pipeline.h converts seconds to float before snapping to pairs of 25 Hz frames.
+    let first = ((start as f32 * 25.0) as usize).min(available) / 2 * 2;
+    let end = if end == -1.0 { available } else { ((end as f32 * 25.0) as usize).min(available) };
+    let frames = end.saturating_sub(first) / 2 * 2;
+    ensure!(frames > 0, "The selected recording interval is empty.");
+    Ok(frames)
+}
 
 async fn start(
     exe: &FsPath,
@@ -270,6 +315,7 @@ pub(super) async fn render(
     paths: &BTreeMap<String, PathBuf>,
     build: Build,
     mut body: Value,
+    recording: Option<Vec<u8>>,
     preview: Option<&Preview>,
     stop: &AtomicBool,
 ) -> anyhow::Result<(Vec<u8>, Value, Option<&'static str>)> {
@@ -318,8 +364,16 @@ pub(super) async fn render(
             "Invalid lyrics language");
         command.env("ACEMUSIC_LYRICS_LANGUAGE", code);
     }
-    let (process, http, url, _) = start(exe, command, paths, &[], build, stop).await?;
-    let accepted = hotstep_runtime::json_response(http.post(format!("{url}/synth")).json(&body).send().await?).await?;
+    let extras: &[&str] = if recording.is_some() { &ENCODE_MODELS } else { &[] };
+    let (process, http, url, props) = start(exe, command, paths, extras, build, stop).await?;
+    let continuing = recording.is_some();
+    let http = if continuing {
+        ensure!(props["encoder"] == true && props["tokenizer"] == true, "acemusic.cpp tokenization unavailable");
+        local_client(&url)?
+    } else {
+        http
+    };
+    let accepted = submit_synth(&http, &url, body, recording, stop).await?;
     let id = job_id(&accepted)?;
     let job = format!("{url}/job?id={id}");
     let listen = async {
@@ -329,10 +383,15 @@ pub(super) async fn render(
     };
     let result = async {
         loop {
-            let status = hotstep_runtime::json_response(http.get(&job).send().await?).await?;
+            let status: Value = if continuing {
+                serde_json::from_slice(&read_reply(http.get(&job), JSON_LIMIT).await?)?
+            } else {
+                hotstep_runtime::json_response(http.get(&job).send().await?).await?
+            };
             match status["status"].as_str() {
                 Some("done") => break,
                 Some("running") => tokio::time::sleep(Duration::from_millis(300)).await,
+                _ if continuing => anyhow::bail!("acemusic.cpp continuation failed"),
                 _ => anyhow::bail!("acemusic.cpp: {}", status["status"]),
             }
         }
@@ -405,6 +464,44 @@ async fn token_job(
     anyhow::bail!(interrupted)
 }
 
+fn local_client(url: &str) -> anyhow::Result<reqwest::Client> {
+    ensure!(url.strip_prefix("http://127.0.0.1:")
+        .and_then(|port| port.parse::<u16>().ok()).is_some_and(|port| port != 0),
+        "Expected local acemusic.cpp server");
+    Ok(reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?)
+}
+
+async fn encode_audio(
+    http: &reqwest::Client,
+    url: &str,
+    audio: Vec<u8>,
+    caption: &str,
+    lyrics: &str,
+    stop: &AtomicBool,
+) -> anyhow::Result<(bytes::Bytes, String)> {
+    let filename = if audio.starts_with(b"RIFF") { "audio.wav" } else { "audio.mp3" };
+    let input = Form::new().part("audio", Part::bytes(audio).file_name(filename));
+    let latents = bytes::Bytes::from(token_job(http, url, "vae", input, MAX_FRAMES * FRAME_BYTES, stop).await?);
+    ensure!(!latents.is_empty() && latents.len() % FRAME_BYTES == 0, "Invalid acemusic.cpp latent shape");
+    for sample in latents.chunks_exact(size_of::<f32>()) {
+        ensure!(f32::from_le_bytes(sample.try_into()?).is_finite(), "Nonfinite acemusic.cpp latent");
+    }
+    let input = Form::new()
+        .part("src_latents", Part::stream(latents.clone()).file_name("latents.bin"))
+        .text("caption", caption.to_owned())
+        .text("lyrics", lyrics.to_owned());
+    let bytes = token_job(http, url, "tokenize", input, JSON_LIMIT, stop).await?;
+    let result: Value = serde_json::from_slice(&bytes)?;
+    let mut body = json!({});
+    parameter(&mut body, "music_tokens", &result["codes"])?;
+    let codes = body["music_tokens"].as_str().context("Empty acemusic.cpp music codes")?;
+    Ok((latents, codes.to_owned()))
+}
+
 async fn tokenize_audio(
     url: &str,
     audio: Vec<u8>,
@@ -412,30 +509,41 @@ async fn tokenize_audio(
     lyrics: &str,
     stop: &AtomicBool,
 ) -> anyhow::Result<String> {
-    ensure!(url.strip_prefix("http://127.0.0.1:")
-        .and_then(|port| port.parse::<u16>().ok()).is_some_and(|port| port != 0),
-        "Expected local acemusic.cpp server");
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()?;
-    let filename = if audio.starts_with(b"RIFF") { "audio.wav" } else { "audio.mp3" };
-    let input = Form::new().part("audio", Part::bytes(audio).file_name(filename));
-    let latents = token_job(&http, url, "vae", input, 15000 * FRAME_BYTES, stop).await?;
-    ensure!(!latents.is_empty() && latents.len() % FRAME_BYTES == 0, "Invalid acemusic.cpp latent shape");
-    for sample in latents.chunks_exact(size_of::<f32>()) {
-        ensure!(f32::from_le_bytes(sample.try_into()?).is_finite(), "Nonfinite acemusic.cpp latent");
-    }
-    let input = Form::new()
-        .part("src_latents", Part::bytes(latents).file_name("latents.bin"))
-        .text("caption", caption.to_owned())
-        .text("lyrics", lyrics.to_owned());
-    let bytes = token_job(&http, url, "tokenize", input, JSON_LIMIT, stop).await?;
-    let result: Value = serde_json::from_slice(&bytes)?;
-    let mut body = json!({});
-    parameter(&mut body, "music_tokens", &result["codes"])?;
-    body["music_tokens"].as_str().context("Empty acemusic.cpp music codes").map(str::to_owned)
+    let http = local_client(url)?;
+    let (_, codes) = encode_audio(&http, url, audio, caption, lyrics, stop).await?;
+    Ok(codes)
+}
+
+async fn submit_synth(
+    http: &reqwest::Client,
+    url: &str,
+    mut body: Value,
+    recording: Option<Vec<u8>>,
+    stop: &AtomicBool,
+) -> anyhow::Result<Value> {
+    let submit = http.post(format!("{url}/synth"));
+    let Some(audio) = recording else {
+        ensure!(body.get("source_start").is_none(), "Missing library recording.");
+        return hotstep_runtime::json_response(submit.json(&body).send().await?).await;
+    };
+    let caption = body["caption"].as_str().context("Missing caption")?;
+    let lyrics = body["lyrics"].as_str().context("Missing lyrics")?;
+    let (latents, codes) = encode_audio(http, url, audio, caption, lyrics, stop).await?;
+    let available = (latents.len() / FRAME_BYTES).min(codes.split(',').count());
+    let frames = source_frames(&body, available)?;
+    let capacity = match body.get("duration") {
+        Some(value) => (value.as_f64().context("Invalid song duration.")? as f32 * 25.0) as usize,
+        None if body["duration_mode"] == "auto" => MAX_FRAMES,
+        None => anyhow::bail!("Missing song duration."),
+    };
+    ensure!(capacity / 2 > frames / 2,
+        "Choose a longer song duration or a shorter recording interval.");
+    body["source_tokens"] = Value::String(codes);
+    let form = Form::new()
+        .part("request", Part::bytes(serde_json::to_vec(&body)?).file_name("request.json"))
+        .part("src_latents", Part::stream(latents).file_name("latents.bin"));
+    ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+    Ok(serde_json::from_slice(&read_reply(submit.multipart(form), JSON_LIMIT).await?)?)
 }
 
 pub(super) async fn tokenize(
@@ -477,7 +585,7 @@ impl TokenizeRecording {
     }
 }
 
-fn add_tokenizer_models(profile: &Profile, dl: &Downloader, plan: &mut Plan) -> anyhow::Result<()> {
+pub(super) fn add_tokenizer_models(profile: &Profile, dl: &Downloader, plan: &mut Plan) -> anyhow::Result<()> {
     let files = profile.flash_extra_assets(dl, plan, "tokenizer")?;
     ensure!(ENCODE_MODELS.iter().all(|role| !plan.paths.contains_key(*role)), "Duplicate tokenizer role");
     ensure!(files.iter().all(|asset| dl.is_installed(asset)), "Incomplete tokenizer package");
@@ -554,7 +662,9 @@ fn check_wav(audio: &[u8]) -> anyhow::Result<()> {
 
     // RIFF chunk sizes exclude their alignment byte. Give Hound only the
     // format and complete data chunks, without copying or changing the WAV.
-    let (header, mut chunks) = audio.split_at_checked(12).context("Missing WAV header")?;
+    let (header, _) = audio.split_at_checked(12).context("Missing WAV header")?;
+    let size = u32::from_le_bytes(header[4..8].try_into()?) as usize;
+    let mut chunks = audio.get(12..size.saturating_add(8)).context("Invalid RIFF size")?;
     let mut format = None;
     let data = loop {
         let length = chunks.get(4..8).context("Missing WAV chunk header")?;
@@ -584,7 +694,7 @@ fn check_wav(audio: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn recording_audio(library: &library::Library, id: &str) -> Result<Vec<u8>, (StatusCode, Json<ApiError>)> {
+pub(super) fn recording_audio(library: &library::Library, id: &str) -> Result<Vec<u8>, (StatusCode, Json<ApiError>)> {
     use std::io::Read;
 
     let missing = || api_error(StatusCode::NOT_FOUND, "Library recording unavailable.".into());
@@ -616,8 +726,11 @@ fn recording_audio(library: &library::Library, id: &str) -> Result<Vec<u8>, (Sta
         let source = bytes::Bytes::from(bytes);
         let mp3 = check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
             .map_err(|_| invalid())?;
-        // engine_readable treats any ID3 prefix as MP3, even on tagged FLAC or AAC.
-        if !mp3 && source.starts_with(b"ID3") {
+        if mp3 {
+            // Re-decoding a padded VBR stream with estimated gapless trimming can lose its tail.
+            source.into()
+        } else if source.starts_with(b"ID3") {
+            // engine_readable treats any ID3 prefix as MP3, even on tagged FLAC or AAC.
             let decoded = audio_pcm::decode_stereo_bytes(source.into(), &extension).map_err(|_| invalid())?;
             audio_pcm::wav24_bytes(&decoded).map_err(|_| invalid())?
         } else {
@@ -795,6 +908,16 @@ mod tests {
         let slow = frame(1, 32);
         mp3.extend(slow.repeat(37));
         check_compressed(mp3.clone().into(), "mp3", 1, RECORDING_LIMIT).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), root.path().to_owned()).unwrap();
+        let path = root.path().join("padded.mp3");
+        let mut padded = vec![0; 128];
+        padded.extend_from_slice(&mp3);
+        std::fs::write(&path, &padded).unwrap();
+        let song = library.create_song(serde_json::from_value(json!({
+            "title":"VBR", "engine_id":"manual", "audio_path":path
+        })).unwrap()).unwrap();
+        assert_eq!(recording_audio(&library, &song.id).unwrap(), padded);
         mp3.extend(slow.repeat(4));
         let error = check_compressed(mp3.into(), "mp3", 1, RECORDING_LIMIT).unwrap_err();
         assert_eq!(error.to_string(), "Recording too long");
@@ -824,6 +947,17 @@ mod tests {
         wav[4..8].copy_from_slice(&size.to_le_bytes());
         check_wav(&wav).unwrap();
         assert!(check_wav(&wav[..wav.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn wav_chunks_must_fit_inside_the_declared_riff() {
+        let audio = audio_post::Stereo::new(vec![0.25; 2], vec![-0.25; 2], 48000);
+        let mut wav = audio_pcm::wav24_bytes(&audio).unwrap();
+        let size = (wav.len() - 8) as u32;
+        for declared in [0, 4, size - 1, size + 1, u32::MAX] {
+            wav[4..8].copy_from_slice(&declared.to_le_bytes());
+            assert!(check_wav(&wav).is_err());
+        }
     }
 
     #[test]
@@ -885,6 +1019,7 @@ mod tests {
         latents: Vec<u8>,
         codes: Value,
         calls: Mutex<Vec<String>>,
+        synth: Mutex<Option<Value>>,
         stop: AtomicBool,
     }
 
@@ -892,18 +1027,29 @@ mod tests {
         let call = format!("{} {}", request.method(), request.uri());
         mock.calls.lock().unwrap().push(call.clone());
         match call.as_str() {
-            "POST /vae" | "POST /tokenize" => {
+            "POST /synth" if request.headers()["content-type"] == "application/json" => {
+                let Json(body) = Json::<Value>::from_request(request, &()).await.unwrap();
+                *mock.synth.lock().unwrap() = Some(body);
+                Json(json!({"id":"0000000000000001"})).into_response()
+            }
+            "POST /vae" | "POST /tokenize" | "POST /synth" => {
                 let mut form = Multipart::from_request(request, &()).await.unwrap();
                 let mut fields = BTreeMap::new();
                 while let Some(field) = form.next_field().await.unwrap() {
                     let name = field.name().unwrap().to_owned();
-                    assert_eq!(field.file_name().is_some(), matches!(name.as_str(), "audio" | "src_latents"));
+                    assert_eq!(field.file_name().is_some_and(|s| !s.is_empty()),
+                        matches!(name.as_str(), "audio" | "src_latents" | "request"));
                     assert!(fields.insert(name, field.bytes().await.unwrap()).is_none());
                 }
                 if call == "POST /vae" {
                     assert_eq!(fields.len(), 1);
                     assert!(fields["audio"].as_ref() == mock.recording.as_slice());
                     Json(json!({"id":mock.vae_id})).into_response()
+                } else if call == "POST /synth" {
+                    assert_eq!(fields.len(), 2);
+                    assert_eq!(fields["src_latents"].as_ref(), mock.latents.as_slice());
+                    *mock.synth.lock().unwrap() = Some(serde_json::from_slice(&fields["request"]).unwrap());
+                    Json(json!({"id":"0000000000000001"})).into_response()
                 } else {
                     assert_eq!(fields.len(), 3);
                     assert!(fields["src_latents"].as_ref() == mock.latents.as_slice());
@@ -926,25 +1072,102 @@ mod tests {
         }
     }
 
-    async fn run_mock(
+    async fn spawn_mock(
         recording: &[u8], vae_id: &'static str, vae_status: &'static str, latents: Vec<u8>, codes: Value,
-    ) -> (anyhow::Result<String>, Vec<String>) {
+    ) -> (Arc<Mock>, String, tokio::task::JoinHandle<()>) {
         let mock = Arc::new(Mock {
             recording: recording.to_vec(),
             vae_id, vae_status, latents, codes,
             calls: Mutex::new(Vec::new()),
+            synth: Mutex::new(None),
             stop: AtomicBool::new(false),
         });
         let app = Router::new().fallback(am_server).with_state(mock.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (mock, url, server)
+    }
+
+    async fn run_mock(
+        recording: &[u8], vae_id: &'static str, vae_status: &'static str, latents: Vec<u8>, codes: Value,
+    ) -> (anyhow::Result<String>, Vec<String>) {
+        let (mock, url, server) = spawn_mock(recording, vae_id, vae_status, latents, codes).await;
         let result = tokio::time::timeout(Duration::from_secs(5),
             tokenize_audio(&url, recording.to_vec(), "instrumental", "текст\nпесни", &mock.stop)
         ).await.unwrap();
         server.abort();
         let calls = mock.calls.lock().unwrap().clone();
         (result, calls)
+    }
+
+    #[tokio::test]
+    async fn synth_uses_json_for_regular_jobs_and_two_complete_files_for_continuation() {
+        let codes = "0,2,3,4,5,6,7,8,32767";
+        let latents = 0.125f32.to_le_bytes().repeat(128 * 10);
+        let (mock, url, server) = spawn_mock(RECORDING, VAE_ID, "done", latents, json!(codes)).await;
+        let http = local_client(&url).unwrap();
+        let mut body = json!({"caption":"instrumental","lyrics":"текст\nпесни","streaming":true,"seed":9});
+        for plan in [None, Some("plan")] {
+            let mut ordinary = body.clone();
+            ordinary["music_tokens"] = json!("1,2");
+            if let Some(plan) = plan {
+                ordinary["plan"] = json!(plan);
+            }
+            submit_synth(&http, &url, ordinary.clone(), None, &mock.stop).await.unwrap();
+            assert_eq!(mock.synth.lock().unwrap().take(), Some(ordinary));
+        }
+        assert_eq!(mock.calls.lock().unwrap().drain(..).collect::<Vec<_>>(), ["POST /synth", "POST /synth"]);
+        body["source_start"] = json!(0.12);
+        body["source_end"] = json!(0.24);
+        body["duration_mode"] = json!("auto");
+        let accepted = submit_synth(&http, &url, body.clone(), Some(RECORDING.to_vec()), &mock.stop).await.unwrap();
+        assert_eq!(job_id(&accepted).unwrap(), "0000000000000001");
+        body["source_tokens"] = json!(codes);
+        assert_eq!(mock.synth.lock().unwrap().take(), Some(body));
+        assert_eq!(*mock.calls.lock().unwrap(), [
+            "POST /vae", "GET /job?id=0123456789abcdef", "GET /job?id=0123456789abcdef&result=1",
+            "POST /tokenize", "GET /job?id=FEDCBA9876543210", "GET /job?id=FEDCBA9876543210&result=1",
+            "POST /synth",
+        ]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn cancelled_invalid_or_too_short_continuations_do_not_synthesize() {
+        let two_seconds = vec!["1"; 50].join(",");
+        for (status, frames, codes, start, duration) in [
+            ("running", 4, "1,2,3,4", 0.0, 60),
+            ("failed", 4, "1,2,3,4", 0.0, 60),
+            ("done", 4, "1,32768", 0.0, 60),
+            ("done", 3, "1,2,3,4", 0.08, 60),
+            ("done", 4, "1,2,3", 0.08, 60),
+            ("done", 50, two_seconds.as_str(), 0.0, 2),
+        ] {
+            let (mock, url, server) = spawn_mock(RECORDING, VAE_ID, status, vec![0; frames * FRAME_BYTES], json!(codes)).await;
+            let body = json!({"caption":"instrumental","lyrics":"текст\nпесни","streaming":true,
+                "source_start":start,"source_end":-1,"duration":duration});
+            let error = submit_synth(&local_client(&url).unwrap(), &url, body, Some(RECORDING.to_vec()), &mock.stop)
+                .await.unwrap_err();
+            let calls = mock.calls.lock().unwrap();
+            assert!(!calls.iter().any(|call| call == "POST /synth"));
+            if status == "running" {
+                assert_eq!(error.to_string(), "Stopped.");
+                assert_eq!(calls.last().unwrap(), "POST /job?id=0123456789abcdef&cancel=1");
+            }
+            server.abort();
+        }
+    }
+
+    #[test]
+    fn continuation_rounds_float_seconds_to_complete_frame_pairs() {
+        let frames = |start: f64, end: f64| source_frames(&json!({"source_start":start,"source_end":end}), 9);
+        assert_eq!(frames(0.12, 0.24).unwrap(), 4);
+        assert_eq!(frames(0.12, -1.0).unwrap(), 6);
+        assert_eq!(frames(0.0, 600.0).unwrap(), 8);
+        assert_eq!(frames(0.0, 0.0799999999).unwrap(), 2);
+        assert!(frames(0.0, 0.079).is_err());
+        assert!(frames(0.32, -1.0).is_err());
     }
 
     #[tokio::test]

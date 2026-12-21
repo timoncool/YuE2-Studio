@@ -16,6 +16,7 @@ fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
 
 pub(super) struct Payload {
     pub(super) body: Value,
+    recording: Option<Vec<u8>>,
     adapter_slot: Option<&'static str>,
     pub(super) session: serde_json::Map<String, Value>,
     pub(super) stream: bool,
@@ -68,6 +69,9 @@ impl Profile {
     ) -> anyhow::Result<Payload> {
         // Only the original input preserves the RNG sequence for a fresh composition.
         request.abc = settings["input_abc"].as_str().map(str::to_owned);
+        if request.parameters.contains_key("source_song_id") {
+            return self.payload(request, plan);
+        }
         let saved_plan = settings["plan"].as_str().filter(|s| !s.trim().is_empty());
         let codes = audio_codes.and_then(Value::as_str).filter(|s| !s.trim().is_empty());
         let Some((saved_plan, codes)) = saved_plan.zip(codes).filter(|_| self.engine == ACEMUSIC
@@ -204,7 +208,17 @@ impl Profile {
             );
         }
         let mut hoppou_v3_scale = 0.0;
+        let reserved = |name: &str| matches!(name, "source_song_id" | "source_start" | "source_end"
+            | "source_tokens" | "src_latents")
+            || (self.engine == ACEMUSIC && (name.starts_with("source_")
+                || matches!(name, "latents" | "audio" | "path" | "url")));
+        ensure!(!recipe.fields.iter().any(|field| reserved(&field.key)
+            || field.wire.as_deref().is_some_and(reserved)), "Recording options are reserved.");
         for (key, value) in &request.parameters {
+            if matches!(key.as_str(), "source_song_id" | "source_start" | "source_end") {
+                ensure!(request.parameters.contains_key("source_song_id"), "Select a library recording.");
+                continue;
+            }
             if key == HOPPOU_SCALE {
                 ensure!(acpp_ace && recipe.acpp_flash_score_v1, "Unsupported profile option {key}");
                 let scale = value.as_f64().context("Expected a number for hoppou_v3_scale")?;
@@ -468,12 +482,16 @@ impl Profile {
             body["abc"] = json!(true);
             body["score"] = json!(score);
         }
+        if request.parameters.contains_key("source_song_id") {
+            ensure!(stream && body["streaming"] == true, "Recording continuation requires streaming.");
+            acemusic::set_source(self, plan, &mut request.parameters, &mut body)?;
+        }
         request.steps = request
             .parameters
             .get("steps")
             .and_then(Value::as_u64)
             .and_then(|n| n.try_into().ok());
-        Ok(Payload { body, adapter_slot, session, stream, hissy_strength, hoppou_v3_scale })
+        Ok(Payload { body, recording: None, adapter_slot, session, stream, hissy_strength, hoppou_v3_scale })
     }
 }
 
@@ -538,6 +556,7 @@ pub(crate) async fn replay(
 
 pub(super) fn stored_request(request: &CreateMusicJobRequest, source_id: Option<&str>) -> Value {
     if let Some(song_id) = source_id
+        && !request.parameters.contains_key("source_song_id")
         && request.parameters.get("auto_duration").is_some_and(|value| value == true)
     {
         // Resume through replay so the saved plan and codes come from the source song.
@@ -577,16 +596,14 @@ pub(crate) async fn submit(
     if let Some((free, total)) = recipe_memory(plan.build) {
         profile.apply_memory_defaults(plan.build, free.unwrap_or(total));
     }
-    let name = &profile.recipe.title;
     let payload = match source {
         Some(song) => profile.replay_payload(&mut request, &plan, &song.generation_settings, song.audio_codes.as_ref()),
         None => profile.payload(&mut request, &plan),
     };
-    let payload = match payload {
+    let mut payload = match payload {
         Ok(body) => body,
         Err(error) => return reject(&request, StatusCode::BAD_REQUEST, error.to_string()),
     };
-    let selected_runtime = profile.recipe.adapter_runtime.as_deref().filter(|_| payload.adapter_slot.is_some());
     let adapter_runtime = if payload.adapter_slot.is_some() && profile.recipe.offline_flash_adapter() {
         let check = state.clone();
         let shared_cuda = plan.shared_cuda;
@@ -627,6 +644,29 @@ pub(crate) async fn submit(
             "Wait for active generation or training to finish.".into(),
         );
     }
+    let (profile, plan) = if let Some(id) = request.parameters.get("source_song_id").and_then(Value::as_str) {
+        let id = id.to_owned();
+        let library = state.library.clone();
+        let dl = dl.clone();
+        let prepared = tokio::task::spawn_blocking(move || {
+            let mut plan = plan;
+            acemusic::add_tokenizer_models(&profile, &dl, &mut plan).map_err(|_| {
+                api_error(StatusCode::CONFLICT, "Install the ACE Music tokenizer package first.".into())
+            })?;
+            let recording = acemusic::recording_audio(&library, &id)?;
+            Ok::<_, (StatusCode, Json<ApiError>)>((profile, plan, recording))
+        }).await;
+        match prepared {
+            Ok(Ok((profile, plan, recording))) => {
+                payload.recording = Some(recording);
+                (profile, plan)
+            }
+            Ok(Err((status, Json(error)))) => return reject(&request, status, error.error),
+            Err(_) => return reject(&request, StatusCode::INTERNAL_SERVER_ERROR, "Recording preparation failed.".into()),
+        }
+    } else {
+        (profile, plan)
+    };
     if let Err(error) = state.ace_runtime.stop().await {
         return reject(&request, StatusCode::CONFLICT, format!("ACE-Step is busy: {error:#}"));
     }
@@ -636,6 +676,8 @@ pub(crate) async fn submit(
     } else {
         evict_kept_models(&state, "before recipe").await;
     }
+    let name = &profile.recipe.title;
+    let selected_runtime = profile.recipe.adapter_runtime.as_deref().filter(|_| payload.adapter_slot.is_some());
     let job = MusicJob {
         id: format!("{}-{}", profile.set.id, uuid_suffix()),
         client_ref: request.client_ref.clone(),
@@ -985,7 +1027,8 @@ async fn render(
             None
         };
         if profile.engine == ACEMUSIC {
-            acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body, preview.as_ref(), stop).await
+            acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body,
+                payload.recording, preview.as_ref(), stop).await
         } else {
             hotstep(&exe, &plan.model_dir, &profile.recipe,
                 payload.body, payload.hissy_strength, preview.as_ref(), stop).await
@@ -1198,6 +1241,128 @@ mod audio_overlap_tests {
         let plan = profile.resolve(dl, build).unwrap();
         assert!(plan.exe.is_some(), "Missing fixture runtime: {}", plan.runtime_key);
         plan
+    }
+
+    #[test]
+    fn recording_replay_and_resume_keep_source_and_original_inputs_on_all_four_profiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        let table = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
+        let snapshot = components::ModelSets::fixture(ACEMUSIC, table);
+        let sets = snapshot.sets().unwrap();
+        assert_eq!(sets.len(), 4);
+        for set in sets {
+            let recipe = Recipe::decode(ACEMUSIC, set, set.recipe.as_ref().unwrap()).unwrap();
+            let profile = Profile { engine: ACEMUSIC, set: set.clone(), recipe, snapshot: snapshot.clone() };
+            let plan = fixture_plan(&profile, &dl);
+            for auto in [false, true] {
+                let mut song = request();
+                song.parameters.insert("source_song_id".into(), json!("recording-1"));
+                if auto {
+                    song.duration_seconds = None;
+                    song.parameters.insert("auto_duration".into(), json!(true));
+                } else {
+                    song.parameters.insert("source_start".into(), json!(1.25));
+                    song.parameters.insert("source_end".into(), json!(6));
+                    song.parameters.insert("plan".into(), json!("input plan"));
+                }
+                let submitted = profile.payload(&mut song, &plan).unwrap();
+                assert!(submitted.stream && submitted.recording.is_none());
+                assert_eq!(submitted.body["streaming"], true);
+                assert_eq!(submitted.body["source_start"], if auto { json!(0) } else { json!(1.25) });
+                assert_eq!(submitted.body["source_end"], if auto { json!(-1) } else { json!(6) });
+                assert_eq!(submitted.body.get("duration").is_none(), auto);
+                if auto {
+                    assert_eq!(submitted.body["duration_mode"], "auto");
+                }
+                for key in ["source_song_id", "music_tokens", "source_tokens", "src_latents"] {
+                    assert!(submitted.body.get(key).is_none());
+                }
+                let saved = stored_request(&song, Some("finished-song"));
+                assert_eq!(saved["parameters"]["source_song_id"], "recording-1");
+                for key in ["source_start", "source_end"] {
+                    assert_eq!(saved["parameters"][key], submitted.body[key]);
+                }
+                for key in ["source_tokens", "src_latents", "path"] {
+                    assert!(saved["parameters"].get(key).is_none());
+                }
+                let mut resumed = serde_json::from_value(saved.clone()).unwrap();
+                assert_eq!(profile.payload(&mut resumed, &plan).unwrap().body, submitted.body);
+                let mut replay = serde_json::from_value(saved).unwrap();
+                let finished = json!({"abc":"final score","plan":"final plan"});
+                let replayed = profile.replay_payload(&mut replay, &plan, &finished, Some(&json!("123,456"))).unwrap();
+                assert_eq!(replayed.body, submitted.body);
+                assert_eq!(replay.parameters, song.parameters);
+            }
+        }
+    }
+
+    #[test]
+    fn recording_rejects_untrusted_parameters_and_incompatible_profiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        let mut ace = profile(ACEMUSIC, true);
+        let plan = fixture_plan(&ace, &dl);
+        let mut recording = request();
+        recording.parameters.insert("source_song_id".into(), json!("recording-1"));
+        for (key, value) in [
+            ("source_song_id", json!("")), ("source_song_id", json!("../sample")),
+            ("source_song_id", json!(42)), ("source_song_id", json!("https://example.org/song")),
+            ("source_start", json!(-1)), ("source_start", json!("0")), ("source_start", json!(600)),
+            ("source_end", json!(null)), ("source_end", json!(-2)), ("source_end", json!(600.01)),
+            ("source_end", json!(0)), ("source_end", json!(0.07)), ("source_end", json!(false)),
+            ("stream", json!(false)), ("music_tokens", json!("123,456")), ("source_tokens", json!("1,2")),
+            ("src_latents", json!([1,2])), ("source_path", json!("track.wav")), ("path", json!("track.wav")),
+        ] {
+            let mut invalid = recording.clone();
+            invalid.parameters.insert(key.into(), value);
+            assert!(ace.payload(&mut invalid, &plan).is_err(), "{key}");
+        }
+        for key in ["source_start", "source_end"] {
+            let mut missing = request();
+            missing.parameters.insert(key.into(), json!(1));
+            assert!(ace.payload(&mut missing, &plan).is_err());
+        }
+        let other = profile(audio_cpp_music::ENGINE, false);
+        assert!(other.payload(&mut recording.clone(), &fixture_plan(&other, &dl)).is_err());
+        let original = ace.set.id.clone();
+        ace.set.id = "unknown".into();
+        assert!(ace.payload(&mut recording.clone(), &plan).is_err());
+        ace.set.id = original;
+        let runtime = ace.recipe.runtimes.remove(&plan.runtime_key).unwrap();
+        ace.recipe.runtimes.insert(plan.runtime_key.clone(), vec!["old-server".into()]);
+        assert!(ace.payload(&mut recording.clone(), &plan).is_err());
+        ace.recipe.runtimes.insert(plan.runtime_key.clone(), runtime);
+        let codes = ace.recipe.fields.iter().position(|field| field.key == "music_tokens").unwrap();
+        ace.recipe.fields[codes].wire = Some("source_tokens".into());
+        assert!(ace.payload(&mut request(), &plan).is_err());
+        ace.recipe.fields[codes].wire = None;
+        ace.recipe.fields[codes].key = "source_song_id".into();
+        assert!(ace.payload(&mut request(), &plan).is_err());
+        ace.recipe.fields.remove(codes);
+        assert!(ace.payload(&mut recording, &plan).is_err());
+    }
+
+    #[test]
+    fn plain_music_codes_still_work_offline_with_or_without_a_plan() {
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        let ace = profile(ACEMUSIC, false);
+        let plan = fixture_plan(&ace, &dl);
+        for supplied in [false, true] {
+            let mut song = request();
+            song.parameters.insert("stream".into(), json!(false));
+            song.parameters.insert("music_tokens".into(), json!("1,2"));
+            if supplied {
+                song.parameters.insert("plan".into(), json!("saved"));
+            }
+            let payload = ace.payload(&mut song, &plan).unwrap();
+            assert!(!payload.stream && payload.recording.is_none());
+            assert_eq!(payload.body["streaming"], false);
+            assert_eq!(payload.body["music_tokens"], "1,2");
+            assert_eq!(payload.body.get("plan").is_some(), supplied);
+            assert!(payload.body.get("source_start").is_none() && payload.body.get("redo").is_none());
+        }
     }
 
     #[test]
