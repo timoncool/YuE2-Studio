@@ -696,6 +696,7 @@ describe('saving a model set from Settings', () => {
     selections = [localCover] as { capability: string; mode: string; local_engine: string | null; cloud_model: string | null }[],
     readCloudCatalog = async () => response(emptyCloudCatalog),
     karaoke = { provider: 'parakeet', openrouter_model: null as string | null },
+    karaokeStatus = undefined as ((init?: RequestInit) => Response) | undefined,
     assistant = { provider: 'none', openrouter_model: null as string | null },
   } = {}) {
     const close = vi.fn();
@@ -734,6 +735,7 @@ describe('saving a model set from Settings', () => {
         engines: [{ id: 'cover-engine', display_name: 'Test cover engine', capabilities: ['cover_art'], execution_mode: 'local', installed: true }],
       });
       if (url === '/v1/configuration') return response({ selections });
+      if (url === '/v1/karaoke/status' && karaokeStatus) return karaokeStatus(init);
       if (url === '/v1/karaoke/status' || url === '/v1/assistant/status' || url === '/v1/assistant/runtime') {
         const status = url === '/v1/karaoke/status' ? karaoke : assistant;
         return response({
@@ -831,6 +833,74 @@ describe('saving a model set from Settings', () => {
     await mountSettings({ initialTarget: 'models:karaoke', karaoke: { provider, openrouter_model: null } });
     const active = [...host.querySelectorAll('button[aria-pressed="true"]')];
     expect(active.some(button => button.textContent?.includes(label))).toBe(true);
+  });
+
+  const crisper = { kind: 'model', id: 'crisperwhisper-turbo', label: 'CrisperWhisper', bytes: 1024, installed: false };
+  const asr = { kind: 'model', id: 'qwen3-asr-06b-q8', label: 'ASR', bytes: 2048, variant_bytes: 4096, installed: true };
+  const aligner = { kind: 'model', id: 'qwen3-align-06b-q8', label: 'Aligner', bytes: 2048, installed: true };
+  const whisperPicker = () => host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label*="CrisperWhisper"]');
+  async function whisperOptions() {
+    await act(async () => whisperPicker()!.click());
+    return [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label*="CrisperWhisper"] [role="option"]')];
+  }
+
+  it.each([
+    { assets: [crisper] },
+    { assets: [asr, crisper] },
+    { assets: [{ ...asr, variant_bytes: undefined }, aligner, crisper] },
+    { assets: [{ ...asr, variant_bytes: 0 }, aligner, crisper] },
+  ])('keeps the original Whisper control without advertised pair support ($#)', async ({ assets }) => {
+    await mountSettings({ initialTarget: 'models:karaoke', karaokeStatus: () => response({ provider: 'whisper', assets }) });
+    expect([...host.querySelectorAll('button[aria-pressed="true"]')].some(button => button.textContent === 'CrisperWhisper 2.0 Turbo')).toBe(true);
+    expect(whisperPicker()).toBeNull();
+    expect(host.textContent).not.toContain('Qwen3-ASR');
+  });
+
+  it('defaults to Crisper, saves either model and manages the Qwen pair under the ASR id', async () => {
+    let saved: string | null = null;
+    const writes: unknown[] = [];
+    await mountSettings({ initialTarget: 'models:karaoke', karaokeStatus: init => {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        saved = body.whisper_model === crisper.id ? null : body.whisper_model;
+      }
+      return response({ provider: 'whisper', whisper_model: saved, assets: [asr, aligner, crisper],
+        set: { ready: saved === asr.id, with_model: true, bytes: 4096, installed_bytes: 4096 } });
+    } });
+    expect(whisperPicker()!.value).toContain('CrisperWhisper');
+    expect(whisperPicker()!.getAttribute('aria-label')).toContain('Qwen3-ASR');
+    const options = await whisperOptions();
+    expect(options).toHaveLength(2);
+    expect(options[1].textContent).toContain('Qwen3-ASR + ForcedAligner ✓ · 4 kB');
+    await act(async () => options[1].click());
+    expect(whisperPicker()!.value).toContain('Qwen3-ASR');
+    for (const action of ['remove', 'download']) {
+      const button = whisperPicker()!.closest('.scroll-mt-4')!.querySelector<HTMLButtonElement>(`button[title="${action}"]`)!;
+      await act(async () => button.click());
+      const url = action === 'remove' ? '/v1/karaoke/remove' : '/v1/karaoke/install';
+      expect(JSON.parse(String(calls.find(call => call.url === url)?.init?.body))).toEqual({ asset_id: 'whisper', model_id: asr.id });
+    }
+    const [first] = await whisperOptions();
+    await act(async () => first.click());
+    expect(writes).toEqual([{ whisper_model: asr.id }, { whisper_model: crisper.id }]);
+    expect(whisperPicker()!.value).toContain('CrisperWhisper');
+  });
+
+  it('restores saved Qwen without a check for missing alignment and follows server null after a refused change', async () => {
+    let saved: string | null = asr.id;
+    await mountSettings({ initialTarget: 'models:karaoke', karaokeStatus: init => {
+      if (init?.method === 'PUT') {
+        saved = null;
+        return response({ error: 'Rejected' }, 409);
+      }
+      return response({ provider: 'whisper', whisper_model: saved, assets: [asr, { ...aligner, installed: false }, crisper] });
+    } });
+    expect(whisperPicker()!.value).toContain('Qwen3-ASR + ForcedAligner');
+    expect(whisperPicker()!.value).not.toContain('✓');
+    const [first] = await whisperOptions();
+    await act(async () => first.click());
+    expect(whisperPicker()!.value).toContain('CrisperWhisper');
   });
 
   it('opens the karaoke group of Models and scrolls to it for the models:karaoke target', async () => {

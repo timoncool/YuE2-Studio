@@ -193,9 +193,18 @@ export const OptionalGroup: React.FC<{
   const box = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<OptionalStatus | null>(null);
   const separation = settingsUrl?.endsWith('/separation/settings') === true;
+  const qwenAsr = status?.assets?.find(asset => asset.kind === 'model' && asset.id === 'qwen3-asr-06b-q8');
+  const qwenAligner = status?.assets?.find(asset => asset.kind === 'model' && asset.id === 'qwen3-align-06b-q8');
+  const qwen = qwenAsr && qwenAligner && Number(qwenAsr.variant_bytes) > 0
+    ? { ...qwenAsr, label: 'Qwen3-ASR + ForcedAligner', installed: qwenAsr.installed && qwenAligner.installed }
+    : null;
+  const supportsQwen = Boolean(qwen);
+  const engineChoices = useMemo(() => supportsQwen ? configuredEngines?.map(choice =>
+    choice.id === 'whisper' ? { ...choice, label: choice.label + ' / Qwen3-ASR' } : choice
+  ) : configuredEngines, [configuredEngines, supportsQwen]);
   const engines = separation ? SEPARATION_ENGINES.filter(choice =>
     choice.id === 'htdemucs' || choice.id === 'roformer' || status?.engines?.[choice.id]
-  ) : configuredEngines;
+  ) : engineChoices;
   const writingSeparator = useRef(false);
   const [savingSeparator, setSavingSeparator] = useState(false);
   const [separatorConfirmed, setSeparatorConfirmed] = useState(false);
@@ -275,7 +284,9 @@ export const OptionalGroup: React.FC<{
         setEngine(savedEngine);
       }
       if (body.runtime) setDevice(body.runtime);
-      if (body.whisper_model) setModel(body.whisper_model);
+      if (body.whisper_model || (engineIds.split('\n').includes('whisper') && savedEngine !== 'parakeet')) {
+        setModel(body.whisper_model ?? '');
+      }
       // read once like the provider: the polls of a running download put the pick back to what is installed
       if (!modelRead.current && body.chosen_model) {
         modelRead.current = true;
@@ -480,14 +491,16 @@ export const OptionalGroup: React.FC<{
   const models = assets.filter((asset) => {
     if (separation || asset.kind !== 'model') return false;
     if (!engines || engines.length === 0) return false;
-    // CrisperWhisper is one model, its weights the row that stands for the whole folder.
     if (engine === 'whisper') return asset.id === 'crisperwhisper-turbo';
     // Parakeet comes as v3 and Ultra; the engine build follows the card, so only the models are a choice.
     if (engine === 'parakeet') return asset.id === 'parakeet-tdt-int8' || asset.id === 'parakeet-ultra-int8';
     if (engine === 'open_router') return false;
     return true;
   });
-  const chosenModel = (models.some(asset => asset.id === model) ? model : '')
+  if (engine === 'whisper' && qwen) models.push(qwen);
+  const chosenModel = engine === 'whisper' && model !== qwen?.id
+    ? models.find(asset => asset.id === 'crisperwhisper-turbo')?.id ?? ''
+    : (models.some(asset => asset.id === model) ? model : '')
     || models.find((asset) => asset.installed)?.id || models[0]?.id || '';
   /// Engines that run here and therefore have something to download.
   const localEngines = (engines ?? []).filter((choice) => choice.device !== false);
