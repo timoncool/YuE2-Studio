@@ -108,7 +108,7 @@ it('prepares imports explicitly, controls only its current tokenizer job and wai
   library.songs = [recording, { ...recording, id: 'other', fromPerson: false },
     { ...recording, id: 'draft', isGenerating: true }, { ...recording, id: 'empty', audioUrl: '' },
     { ...recording, id: 'song', title: 'Song', ditModel: 'yue2-cpp', nativeReplayAvailable: true }];
-  const job = { id: 'mine', component_ids: ['tokenizer-q8'], status: 'downloading' as const,
+  const job = { id: 'mine & yours', component_ids: ['tokenizer-q8'], status: 'downloading' as const,
     total_bytes: 2000, downloaded_bytes: 500, error: null };
   const request = vi.fn(async (url: string, _options: RequestInit) =>
     url === '/setup/download' ? Response.json(job, { status: 202 }) : Response.json({}));
@@ -169,7 +169,8 @@ it('prepares imports explicitly, controls only its current tokenizer job and wai
     expect(host.querySelector('progress')?.value).toBe(50);
     await clickTwice(button('cancel')!);
     expect(request).toHaveBeenCalledTimes(3);
-    expect(request).toHaveBeenLastCalledWith('/setup/cancel', expect.objectContaining({ method: 'POST', body: '{}' }));
+    expect(request).toHaveBeenLastCalledWith('/setup/cancel?job_id=mine%20%26%20yours',
+      expect.objectContaining({ method: 'POST', body: '{}' }));
     render({ ...job, status: 'cancelled' });
     await clickTwice(prepare()!);
     render({ ...job, component_ids: ['backbone'] });
@@ -186,15 +187,39 @@ it('prepares imports explicitly, controls only its current tokenizer job and wai
     render({ ...next, status: 'completed' });
     expect(titles()).toEqual(['Song']);
     render(null);
+    let accept!: (response: Response) => void;
+    request.mockImplementationOnce(() => new Promise<Response>(resolve => { accept = resolve; }));
     await clickTwice(prepare()!);
+    const beforeAcceptance = request.mock.calls.length;
+    updatedAt++;
     render(null);
+    await act(async () => { accept(Response.json(job, { status: 202 })); });
     expect(prepare()?.disabled).toBe(true);
+    await clickTwice(prepare()!);
+    expect(request).toHaveBeenCalledTimes(beforeAcceptance);
     updatedAt++;
     render(null);
     expect(prepare()?.disabled).toBe(false);
+    request.mockImplementationOnce(() => new Promise<Response>(resolve => { accept = resolve; }));
     await clickTwice(prepare()!);
-    render(job);
+    const observed = { ...job, id: 'observed & active' };
+    updatedAt++;
+    render(observed);
+    await act(async () => { accept(Response.json(observed, { status: 202 })); });
     expect(button('cancel')?.disabled).toBe(false);
+    const beforeConflict = request.mock.calls.length;
+    vi.mocked(setupStatusChanged).mockClear();
+    request.mockResolvedValueOnce(new Response('job changed', { status: 409 }));
+    await clickTwice(button('cancel')!);
+    expect(request).toHaveBeenCalledTimes(beforeConflict + 1);
+    expect(request).toHaveBeenLastCalledWith('/setup/cancel?job_id=observed%20%26%20active',
+      expect.objectContaining({ method: 'POST', body: '{}' }));
+    expect(setupStatusChanged).toHaveBeenCalledTimes(1);
+    expect(button('cancel')).toBeUndefined();
+    render({ ...observed, id: 'replacement' });
+    expect(button('cancel')).toBeUndefined();
+    expect(prepare()?.disabled).toBe(true);
+    expect(request.mock.calls.filter(([url]) => url.startsWith('/setup/cancel'))).toHaveLength(2);
     render(null, { ready: true, missing_bytes: 0 });
     expect(titles()).toEqual(['Voice', 'Song']);
     expect(prepare()).toBeUndefined();

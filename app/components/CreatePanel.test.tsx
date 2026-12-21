@@ -3162,7 +3162,7 @@ it('withholds tokenizer controls when a failed setup refresh retains an old job'
   await render();
   expect(control('cancel')).toBeUndefined();
   expect(control('Prepare recordings')).toBeUndefined();
-  expect(request.mock.calls.some(([url]) => url === '/setup/cancel')).toBe(false);
+  expect(request.mock.calls.some(([url]) => url.startsWith('/setup/cancel'))).toBe(false);
   setupReadFailed = false;
   await render();
   expect(control('cancel')?.disabled).toBe(false);

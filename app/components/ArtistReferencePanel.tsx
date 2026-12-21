@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { apiUrl } from '../services/apiBase';
 import { recordingRange, referenceRange } from '../i18n/referenceRange';
 import { setupStatusChanged } from '../services/studioQueries';
@@ -56,6 +56,10 @@ function PrepareRecordings({ setup, updatedAt, setupError, visible }: {
   const own = active && active.id === jobId &&
     active.component_ids?.some(id => id === 'tokenizer-q8' || id === 'tokenizer-f32') ? active : null;
   const downloading = active?.status === 'downloading';
+  const latestStatus = useRef({ previous: active?.id, updatedAt });
+  useLayoutEffect(() => {
+    latestStatus.current = { previous: active?.id, updatedAt };
+  }, [active?.id, updatedAt]);
   useEffect(() => {
     if (!waiting || setupError) return;
     if (active?.id !== waiting.previous || updatedAt !== waiting.updatedAt) setWaiting(undefined);
@@ -67,10 +71,15 @@ function PrepareRecordings({ setup, updatedAt, setupError, visible }: {
     setPending(true);
     setProblem('');
     try {
-      const response = await fetch(cancel ? '/setup/cancel' : '/setup/download', {
+      const url = cancel ? '/setup/cancel?job_id=' + encodeURIComponent(own!.id) : '/setup/download';
+      const response = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cancel ? {} : { audio_tokenizer: true }),
       });
+      if (cancel && response.status === 409) {
+        setJobId(undefined);
+        return;
+      }
       if (!response.ok || (!cancel && response.status !== 202))
         throw new Error(`HTTP ${response.status}: ${await response.text()}`);
       if (cancel) setCancelledId(own!.id);
@@ -78,7 +87,8 @@ function PrepareRecordings({ setup, updatedAt, setupError, visible }: {
         const result: ReferenceSetup['active'] = await response.json();
         if (!result?.id) throw new Error(text.failed);
         setJobId(result.id);
-        setWaiting({ previous: active?.id, updatedAt });
+        const snapshot = latestStatus.current;
+        setWaiting(snapshot.previous === result.id ? undefined : snapshot);
         setCancelledId(undefined);
       }
     } catch (error) {
