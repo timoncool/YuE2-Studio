@@ -3427,6 +3427,27 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn write_trainer_receipt(downloader: &Downloader, asset: &Asset, digest: &str) {
+        let directory = downloader.picked_into(asset);
+        let mut files = vec![directory.join(asset.marker)];
+        for &(name, _) in crate::pin_sha::runtime_libraries(asset.url) {
+            let path = directory.join(name);
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        for path in &files {
+            if !path.try_exists().unwrap() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, b"fixture").unwrap();
+            }
+        }
+        let record = downloader.record_of(asset);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        crate::install_record::write(&record, asset.url, digest, &files, downloader.root()).unwrap();
+    }
+
+    #[cfg(windows)]
     #[tokio::test]
     async fn upgrading_an_already_installed_trainer_preserves_training_inputs() {
         let data = tempfile::tempdir().unwrap();
@@ -3436,10 +3457,7 @@ mod tests {
         let previous = training.previous_trainer();
         std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
         std::fs::write(&previous, b"previous trainer").unwrap();
-        crate::install_record::write(
-            &training.downloader.record_of(&PREVIOUS_TRAINER), PREVIOUS_TRAINER.url,
-            crate::pin_sha::sha256(PREVIOUS_TRAINER.url).unwrap(), std::slice::from_ref(&previous), training.downloader.root(),
-        ).unwrap();
+        write_trainer_receipt(training.downloader(), &PREVIOUS_TRAINER, crate::pin_sha::sha256(PREVIOUS_TRAINER.url).unwrap());
         let checkpoint = training.runs_dir().join("previous-run/checkpoints/step-42.safetensors");
         std::fs::create_dir_all(checkpoint.parent().unwrap()).unwrap();
         std::fs::write(&checkpoint, b"resume from step 42").unwrap();
@@ -3455,10 +3473,7 @@ mod tests {
         std::fs::write(&managed, b"current trainer").unwrap();
         training.remove_older_trainers();
         assert!(obsolete.exists(), "an unpacked marker alone cannot retire older runtimes");
-        crate::install_record::write(
-            &training.downloader.record_of(trainer), trainer.url, crate::pin_sha::sha256(trainer.url).unwrap(),
-            std::slice::from_ref(&managed), training.downloader.root(),
-        ).unwrap();
+        write_trainer_receipt(training.downloader(), trainer, crate::pin_sha::sha256(trainer.url).unwrap());
 
         let restarted = Training::new(data.path(), "yue2");
         assert!(!obsolete.exists(), "a verified replacement retires obsolete runtimes at startup");
@@ -3925,14 +3940,9 @@ mod tests {
         let downloader = training.downloader();
         for package in BuiltinPackage::ALL {
             for asset in [&selected_version(package)[0], trainer_backend(package)] {
-                let program = downloader.picked_into(asset).join(asset.marker);
                 let record = downloader.record_of(asset);
-                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-                std::fs::create_dir_all(record.parent().unwrap()).unwrap();
-                std::fs::write(&program, b"fixture").unwrap();
-                let files = std::slice::from_ref(&program);
                 for digest in ["", &"0".repeat(64)] {
-                    crate::install_record::write(&record, asset.url, digest, files, downloader.root()).unwrap();
+                    write_trainer_receipt(downloader, asset, digest);
                     assert_eq!(crate::install_record::matches(&record, asset.url, downloader.root()), Some(true));
                     assert!(!downloader.is_verified_install(asset));
                     assert!(!downloader.is_installed(asset));
@@ -3940,11 +3950,39 @@ mod tests {
                     assert_eq!(attempt.unwrap_err().to_string(), "cancelled");
                 }
                 let digest = crate::pin_sha::sha256(asset.url).unwrap();
-                crate::install_record::write(&record, asset.url, digest, files, downloader.root()).unwrap();
+                write_trainer_receipt(downloader, asset, digest);
                 assert!(downloader.is_verified_install(asset));
                 downloader.install_all_with_cancel(SCOPE, &[asset], Some(&|| true)).await.unwrap();
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_trainer_requires_every_recorded_runtime_dll() {
+        let data = tempfile::tempdir().unwrap();
+        let training = Training::new(data.path(), "yue2");
+        let downloader = training.downloader();
+        let trainer = &pack()[0];
+        let name = crate::pin_sha::runtime_libraries(trainer.url).iter()
+            .map(|&(name, _)| name)
+            .find(|&name| name != trainer.marker && name.to_ascii_lowercase().ends_with(".dll"))
+            .expect("the Windows trainer manifest must require a DLL besides the marker");
+        write_trainer_receipt(downloader, trainer, crate::pin_sha::sha256(trainer.url).unwrap());
+        assert!(downloader.is_verified_install(trainer));
+
+        let directory = downloader.picked_into(trainer);
+        let dll = directory.join(name);
+        let original = std::fs::read(&dll).unwrap();
+        std::fs::remove_file(&dll).unwrap();
+        assert!(directory.join(trainer.marker).is_file());
+        assert_eq!(crate::install_record::matches(&downloader.record_of(trainer), trainer.url, downloader.root()), Some(false));
+        assert!(!downloader.is_verified_install(trainer));
+        assert!(!downloader.is_installed(trainer));
+
+        std::fs::write(&dll, original).unwrap();
+        assert!(downloader.is_verified_install(trainer));
+        assert!(downloader.is_installed(trainer));
     }
 
     #[cfg(windows)]
@@ -3974,10 +4012,7 @@ mod tests {
             assert!(training.select_builtin_trainer(Some(&saved), true, package).is_err());
             assert!(training.select_trainer(None, Some(&saved), true).await.unwrap_err()
                 .to_string().contains("no completed installation"));
-            crate::install_record::write(
-                &record, asset.url, crate::pin_sha::sha256(asset.url).unwrap(),
-                std::slice::from_ref(&program), downloader.root(),
-            ).unwrap();
+            write_trainer_receipt(downloader, asset, crate::pin_sha::sha256(asset.url).unwrap());
             let (path, identity) = training.select_builtin_trainer(Some(&saved), true, package).unwrap();
             assert_eq!(path, program);
             assert!(identity.can_resume(&saved));
@@ -4035,10 +4070,7 @@ mod tests {
         let previous = downloader.picked_into(&PREVIOUS_TRAINER).join(PREVIOUS_TRAINER.marker);
         std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
         std::fs::write(&previous, b"previous trainer").unwrap();
-        crate::install_record::write(
-            &previous_record, PREVIOUS_TRAINER.url, crate::pin_sha::sha256(PREVIOUS_TRAINER.url).unwrap(),
-            std::slice::from_ref(&previous), downloader.root(),
-        ).unwrap();
+        write_trainer_receipt(downloader, &PREVIOUS_TRAINER, crate::pin_sha::sha256(PREVIOUS_TRAINER.url).unwrap());
         for asset in pack().iter().filter(|asset| asset.kind == AssetKind::Model) {
             let file = downloader.path_of(asset);
             std::fs::write(file, b"existing weights").unwrap();
@@ -4077,10 +4109,7 @@ mod tests {
         assert!(!restarted.pack_ready());
 
         std::fs::write(&program, b"current trainer").unwrap();
-        crate::install_record::write(
-            &record, current.url, crate::pin_sha::sha256(current.url).unwrap(),
-            std::slice::from_ref(&program), downloader.root(),
-        ).unwrap();
+        write_trainer_receipt(downloader, current, crate::pin_sha::sha256(current.url).unwrap());
         let restarted = Training::new(data.path(), "yue2");
         let (executable, identity) = restarted.select_trainer(None, Some(&saved), true).await.unwrap();
         if trainer_source().commit != BuiltinPackage::V55.source().commit {
@@ -4094,10 +4123,7 @@ mod tests {
             assert_ne!(downloader.record_of(old), record);
             std::fs::create_dir_all(retained.parent().unwrap()).unwrap();
             std::fs::write(&retained, b"5.5 trainer").unwrap();
-            crate::install_record::write(
-                &downloader.record_of(old), old.url, crate::pin_sha::sha256(old.url).unwrap(),
-                std::slice::from_ref(&retained), downloader.root(),
-            ).unwrap();
+            write_trainer_receipt(downloader, old, crate::pin_sha::sha256(old.url).unwrap());
             let restarted = Training::new(data.path(), "yue2");
             restarted.remove_older_trainers();
             let (selected, old_id) = restarted.select_trainer(Some(RETAINED_TRAINER), None, false).await.unwrap();
