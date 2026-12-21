@@ -1930,7 +1930,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     }
     setScoreOpening(keepOrigin && scoreOpening);
     setScoreOrigin(null);
-    setCodes(clearedCodes);
+    setCodes(latest => latest === codes ? clearedCodes : latest);
     setCompositionTitle('');
     setPlans([]);
     setSelectedPlan(0);

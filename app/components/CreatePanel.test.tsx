@@ -5992,6 +5992,38 @@ it('keeps manual audio.cpp codes and mode across a failed catalogue refresh and 
   expect(sent[1]).toMatchObject({ semantic_tokens: '1,2', cot: 'full', abc_sampling });
 });
 
+it('keeps the audio.cpp mode and codes edited during transcription through completion and undo', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/v1/music/audio-cpp/models'
+    ? Response.json({ engine: 'audio.cpp', engine_installed: true, models: [{ id: 'yue2', ready: true, missing: [] }] })
+    : Response.json({})));
+  const music_source = { kind: 'audio_cpp', model: 'yue2' };
+  const abc = 'X:1\nK:C\nCDEF|';
+  const song = { title: 'Take', ditModel: 'audio.cpp', style: 'piano', lyrics: 'Morning',
+    generationParams: { music_source, cot: 'full', abc } } as Song;
+  const initialData = { song, timestamp: 1 };
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData })));
+  await flush();
+  click(buttonNamed('Render full sequence')!);
+  let finish!: (score: string) => void;
+  transcribe.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const recording = { id: 'recording', title: 'Recording', lyrics: '' } as Song;
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData,
+    request: { id: 1, kind: 'transcribe', song: recording, melodyOnly: true } })));
+  await flush();
+  click(buttonNamed('Continue fragment')!);
+  const codes = () => field('textarea[aria-label="semanticTokens"]')!;
+  type(codes(), '5,6');
+  const replacement = 'X:2\nK:D\nDEFG|';
+  await act(async () => finish(replacement));
+  expect(codes().value).toBe('5,6');
+  expect(field('textarea[aria-label="scoreCardTitle"]')?.value).toBe(replacement);
+  click(buttonNamed('scoreUndo')!);
+  expect(codes().value).toBe('5,6');
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ music_source, abc, semantic_tokens: '5,6' });
+  expect(sent[0]).not.toHaveProperty('parameters');
+});
+
 it('keeps a new audio.cpp prefix and its mode when undoing a score clear', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     engine: 'audio.cpp', engine_installed: true, models: [{ id: 'yue2', ready: true, missing: [] }],
