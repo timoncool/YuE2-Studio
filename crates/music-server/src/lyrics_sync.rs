@@ -734,6 +734,8 @@ impl LyricsSync {
         session_options.insert("qwen3_asr.forced_aligner_path".into(), aligner.to_str().context("invalid Qwen3 aligner path")?.into());
         let mut default_request_options = serde_json::Map::new();
         default_request_options.insert("return_timestamps".into(), true.into());
+        default_request_options.insert("audio_chunk_mode".into(), "fixed".into());
+        default_request_options.insert("clamp_timestamps_to_audio".into(), true.into());
         Ok(acpp_server::ModelEntry {
             id: QWEN_ASR.into(),
             family: "qwen3_asr".into(),
@@ -1947,7 +1949,10 @@ mod tests {
         let aligner = Path::new(entry.session_options["qwen3_asr.forced_aligner_path"].as_str().unwrap());
         assert!(aligner.is_absolute());
         assert_eq!(aligner, models.join("qwen3-forced-aligner-0.6b-q8_0.gguf"));
+        assert!(!entry.session_options.contains_key("vad_model_path"));
         assert_eq!(entry.default_request_options["return_timestamps"], true);
+        assert_eq!(entry.default_request_options["audio_chunk_mode"].as_str(), Some("fixed"));
+        assert_eq!(entry.default_request_options["clamp_timestamps_to_audio"].as_bool(), Some(true));
         assert!(entry.load_options.is_empty());
         assert!(entry.busy_timeout_ms.is_none() && entry.output_rate.is_none());
     }
