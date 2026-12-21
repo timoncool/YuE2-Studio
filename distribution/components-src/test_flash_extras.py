@@ -86,18 +86,37 @@ class FlashExtrasTest(unittest.TestCase):
                 self.assertEqual(entry["bytes"], size)
                 self.assertEqual(entry["sha256"], digest)
 
-        license_entry = files["flash-training-license"]
-        self.assertEqual(license_entry["path"], "models/flash-training/LICENSE")
-        self.assertEqual(license_entry["url"], (
+        license_paths = {
+            "flash-training-license": "models/flash-training/LICENSE",
+            "flash-hissyfilter-license": "models/recipes/hotstep-flash/flash-hissyfilter-LICENSE",
+        }
+        license_url = (
             "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/"
             "8a6eb3204b38ac4929d7508afd66509e77cbbcf0/LICENSE"
-        ))
-        self.assertEqual(license_entry["bytes"], 14145)
-        self.assertEqual(license_entry["sha256"],
-                         "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16")
+        )
+        license_sha256 = "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16"
+        for file_id, path in license_paths.items():
+            with self.subTest(file_id=file_id):
+                entry = files[file_id]
+                self.assertEqual(entry["kind"], "model")
+                self.assertEqual(entry["path"], path)
+                self.assertEqual(entry["url"], license_url)
+                self.assertEqual(entry["bytes"], 14145)
+                self.assertEqual(entry["sha256"], license_sha256)
+
         for field in ("path", "sha256"):
             self.assertNotEqual(files["ace-flash-am-notice"][field],
                                 files["ace-flash-hoppouai-notice"][field])
-            for file_id in (*EXPECTED, "flash-training-license"):
+            unique_ids = (*EXPECTED, *license_paths) if field == "path" else EXPECTED
+            for file_id in unique_ids:
                 matches = [key for key, entry in files.items() if entry[field] == files[file_id][field]]
                 self.assertEqual(matches, [file_id], field)
+
+        def assert_license_pair(catalogue_files):
+            matches = {key for key, entry in catalogue_files.items() if entry["sha256"] == license_sha256}
+            self.assertEqual(matches, set(license_paths))
+
+        assert_license_pair(files)
+        duplicate = {**files["flash-training-license"], "path": EXTRAS + "LICENSE"}
+        with self.assertRaises(AssertionError):
+            assert_license_pair({**files, "third-license": duplicate})
