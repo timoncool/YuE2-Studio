@@ -1066,6 +1066,8 @@ const LossLine: React.FC<{ steps: TrainingRun['steps'] }> = ({ steps }) => {
 };
 
 const isYue2 = (run: TrainingRun) => run.engine === 'yue2' || run.engine === 'yue2-cpp';
+const isFlashRecording = (run: TrainingRun) => run.engine === 'hotstep' && run.flash_settings?.source === 'recordings';
+const isInterruptedTraining = (run: TrainingRun) => run.status === 'interrupted' && (isYue2(run) || isFlashRecording(run));
 
 /** Trains a stopped or finished run further: the steps it is to reach in
  *  all, from the checkpoint the server says it can go on from. */
@@ -1074,21 +1076,28 @@ const ContinueRun: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => 
   const from = run.resume_step;
   const [steps, setSteps] = useState('');
   const [starting, setStarting] = useState(false);
+  const pending = useRef(false);
   if (from === undefined) {
-    const explain = run.checkpoints.length > 0 || (run.status === 'interrupted' && isYue2(run));
+    const explain = run.checkpoints.length > 0 || isInterruptedTraining(run);
     return run.resume_refused && explain ? <p className="mt-3 text-[11px] leading-4 text-zinc-500">{tt(`trainingResume_${run.resume_refused}`)}</p> : null;
   }
   const suggested = continueTarget(run, from);
   const lastStep = run.steps[run.steps.length - 1]?.step;
   const target = Number(steps || suggested);
-  const valid = Number.isInteger(target) && target > from;
+  const flash = isFlashRecording(run);
+  const valid = Number.isInteger(target) && target > from
+    && (!flash || (/^\d*$/.test(steps) && target < 2147483647));
   const start = () => {
-    if (!valid || starting || busy) return;
+    if (!valid || pending.current || busy) return;
+    pending.current = true;
     setStarting(true);
     void continueRun(run.id, target)
       .then(onChanged)
       .catch(problem => onError(errorText(problem)))
-      .finally(() => setStarting(false));
+      .finally(() => {
+        pending.current = false;
+        setStarting(false);
+      });
   };
   return (
     <div className="mt-3 rounded-lg border border-zinc-200 p-2.5 dark:border-white/10">
@@ -1101,7 +1110,8 @@ const ContinueRun: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => 
           {t('trainingContinueTo')}
           <input
             value={steps}
-            onChange={event => setSteps(event.target.value.replace(/[^0-9]/g, ''))}
+            onChange={event => setSteps(flash ? event.target.value : event.target.value.replace(/[^0-9]/g, ''))}
+            aria-invalid={flash && !valid}
             onKeyDown={event => { if (event.key === 'Enter') start(); }}
             placeholder={String(suggested)}
             inputMode="numeric"
@@ -1111,7 +1121,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => 
         </label>
       </div>
       {busy && <p className={HINT}>{activeTrainingStrings[language].busy}</p>}
-      {run.status === 'interrupted' && lastStep !== undefined && (
+      {run.status === 'interrupted' && lastStep !== undefined && (!flash || valid) && (
         <div className="mt-1.5"><Notice variant="plain" text={tt('trainingInterruptedAt').replace('{step}', String(lastStep)).replace('{from}', String(from)).replace('{to}', String(target))} /></div>
       )}
       <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{tt('trainingContinueHint').replace('{step}', String(from))}</p>
@@ -1539,7 +1549,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const shortcuts = state.datasets.flatMap(set => {
     const run = state.active ? activeRun : !dataset ? state.runs.find(entry => entry.dataset_id === set.id) : undefined;
     if (!run || run.dataset_id !== set.id) return [];
-    if (!state.active && (run.status !== 'interrupted' || !isYue2(run))) return [];
+    if (!state.active && !isInterruptedTraining(run)) return [];
     return [{ set, run }];
   });
   // one step after another: training once there are songs, the result once there was a run

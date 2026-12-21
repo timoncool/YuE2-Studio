@@ -197,6 +197,10 @@ const interrupted = {
   status: 'interrupted', stage: 'train', stages: ['train'], recipe: { steps: 80 }, steps: [], checkpoints: [], installed: [],
 };
 const resumable = { ...interrupted, resume_step: 20, checkpoints: [20] };
+const flashRecording = {
+  ...interrupted, id: 'flash', engine: 'hotstep', recipe: { preset: 'hotstep-flash', steps: 80 },
+  stage: 'flash-lm-train', stages: ['flash-corpus', 'flash-lm-train'], flash_settings: { source: 'recordings' },
+};
 const activeRun = { ...interrupted, id: 'live', dataset_id: 'a', dataset_name: 'Songs A', name: 'Live run', status: 'running' };
 const twoSets = {
   ...baseState, active: activeRun.id, runs: [resumable, activeRun],
@@ -213,6 +217,85 @@ async function tryBusyContinuation(host: HTMLElement, press: (text: string) => P
   });
   await press('trainingContinue');
 }
+
+it.each(['lm', 'dit'])('opens the exact interrupted Flash %s recording run after restart and continues only on request', async profile => {
+  const stage = 'flash-' + profile + '-train';
+  const run = { ...flashRecording, stage, stages: ['flash-corpus', stage], resume_step: 20, steps: [{ step: 24, loss: 1 }] };
+  const { host, press, calls, unmount } = await mountTraining({ ...baseState, runs: [run, interrupted] });
+  try {
+    expect(host.textContent).toContain('After a restart');
+    expect(host.querySelector('#training-run-flash')).toBeNull();
+    await press('Open result');
+    expect(document.activeElement?.id).toBe('training-run-flash');
+    expect(document.activeElement?.textContent).toContain(profile === 'lm' ? 'HOT-Step LM' : 'HOT-Step DiT');
+    expect(document.activeElement?.querySelector('input')?.placeholder).toBe('80');
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+    await press('trainingContinue');
+    const posts = calls.filter(call => call.init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe('/v1/training/runs/flash/continue');
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ steps: 80 });
+  } finally {
+    await unmount();
+  }
+});
+
+it('explains why interrupted Flash recordings cannot resume without a checkpoint', async () => {
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [{ ...flashRecording, resume_refused: 'no_checkpoint' }] });
+  try {
+    expect(host.textContent).not.toContain('After a restart');
+    await press('Open result');
+    expect(host.textContent).toContain('trainingResume_no_checkpoint');
+    expect(host.textContent).not.toContain('trainingContinue');
+  } finally {
+    await unmount();
+  }
+});
+
+it('checks Flash recording targets against the saved step and exclusive limit for Enter and clicks', async () => {
+  const run = { ...flashRecording, resume_step: 20, steps: [{ step: 24, loss: 1 }] };
+  const { host, press, calls, unmount } = await mountTraining({ ...baseState, runs: [run] });
+  try {
+    await press('Open result');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="trainingContinueTo"]')!;
+    const button = [...host.querySelectorAll('button')].find(entry => entry.textContent === 'trainingContinue')!;
+    const type = (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    for (const value of ['19', '20', '20.5', '-80', '2147483647', '2147483648']) {
+      await type(value);
+      expect(button.disabled).toBe(true);
+      await act(async () => { enter(); button.click(); });
+    }
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+    for (const value of ['', '21', '2147483646']) {
+      await type(value);
+      expect(button.disabled).toBe(false);
+    }
+    await act(async () => { enter(); enter(); button.click(); });
+    const posts = calls.filter(call => call.init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ steps: 2147483646 });
+  } finally {
+    await unmount();
+  }
+});
+
+it('blocks Flash recording continuation during preparation', async () => {
+  const { host, press, calls, unmount } = await mountTraining({
+    ...baseState, runs: [{ ...flashRecording, resume_step: 20 }],
+    prepare: { dataset: 'set', finished: false, stages: [], pending: [], notices: [], failures: [] },
+  });
+  try {
+    await press('Open result');
+    await tryBusyContinuation(host, press);
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
 
 it('blocks both ways to continue B and opens the exact active result in A without stopping it', async () => {
   const { host, press, calls, unmount } = await mountTraining(twoSets);
@@ -306,6 +389,9 @@ it.each(['no_checkpoint', 'prepared_gone'])('explains %s even with no checkpoint
 
 it.each([
   { runs: [{ ...resumable, id: 'newer', status: 'done' }, interrupted] },
+  { runs: [{ ...resumable, id: 'newer', status: 'done' }, flashRecording] },
+  { runs: [{ ...flashRecording, flash_settings: { source: 'prompts' } }] },
+  { runs: [{ ...flashRecording, flash_settings: {} }] },
   { runs: [{ ...interrupted, engine: 'hotstep' }] },
   { runs: [{ ...interrupted, engine: 'rvc-burn' }] },
 ])('does not advertise recovery for newer success or another engine: %j', async ({ runs }) => {
