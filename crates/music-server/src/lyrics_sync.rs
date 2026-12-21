@@ -674,7 +674,20 @@ impl LyricsSync {
     }
 
     pub fn whisper_model_ready(&self, model: Option<&str>) -> bool {
-        self.pinned(&whisper_assets(model))
+        if !self.pinned(&whisper_assets(model)) {
+            return false;
+        }
+        if model != Some(QWEN_ASR) {
+            return true;
+        }
+        let asr = self.downloader.root().join(QWEN_ASR_PATH);
+        let aligner = self.downloader.root().join(QWEN_ALIGNER_PATH);
+        let nonempty_gguf = |path: &Path| {
+            path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+                && path.metadata().is_ok_and(|file| file.is_file() && file.len() > 0)
+        };
+        nonempty_gguf(&asr) && nonempty_gguf(&aligner)
+            && matches!(same_file::is_same_file(&asr, &aligner), Ok(false))
     }
 
     /// CrisperWhisper runs here: every file of the model, and the audio.cpp server of the build `runtime` runs on.
@@ -1887,7 +1900,17 @@ mod tests {
                 assert!(sync.downloader().is_installed(asset));
             }
             assert!(sync.whisper_model_ready(model));
-            fs::remove_file(sync.downloader().path_of(missing)).unwrap();
+            let path = sync.downloader().path_of(missing);
+            fs::write(&path, b"").unwrap();
+            assert!(!sync.whisper_model_ready(model), "empty {}", missing.id);
+
+            fs::remove_file(&path).unwrap();
+            fs::hard_link(sync.downloader().path_of(present), &path).unwrap();
+            assert!(sync.downloader().is_installed(missing));
+            assert!(sync.downloader().is_installed(present));
+            assert!(!sync.whisper_model_ready(model), "both names refer to the same file");
+
+            fs::remove_file(&path).unwrap();
             assert!(sync.downloader().is_installed(present));
             assert!(!sync.downloader().is_installed(missing));
             assert!(!sync.whisper_model_ready(model), "missing {}", missing.id);
