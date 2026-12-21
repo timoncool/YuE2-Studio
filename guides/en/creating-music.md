@@ -65,12 +65,13 @@ engine, start a new take.
    each. Studio suggests a style and lyrics automatically. Correct any mistakes and mark
    tracks without vocals as instrumental. If you set a trigger word, keep it for generation.
    Under **Advanced**, you can ask the LM to write a separate plan for each recording
-   and choose how detailed it should be. To train on one style, set the **Caption filter**.
-   Tracks whose style descriptions do not match are excluded. Leave it blank to keep all styles.
+   and choose how detailed it should be. Enter text in **Style contains** to include only
+   tracks whose style descriptions contain that text. Leave it blank to keep all styles.
 3. Choose **LM** to learn musical sequences or **DiT** to learn how the audio sounds.
    For LM, a 512-token window needs at least 20.48 seconds of usable music. Use a smaller
    supported window for shorter clips. Keep at least one track in the training split.
-4. Start training. To take a planned break, schedule a pause and resume the same run later.
+4. For a planned break, set **Advanced → Pause at step** before starting training.
+   Start training, then resume the paused run from the training history when ready.
    Keep the run folder, prepared data and **both** files
    from the same checkpoint: the adapter and the optimizer state. The adapter alone is
    enough to generate music, but not to resume training.
