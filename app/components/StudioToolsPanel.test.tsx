@@ -151,6 +151,57 @@ it('keeps the initiating separator in the header across the audio.cpp handoff an
   }
 });
 
+it.each([false, true])('lets the user replace a removed separator (model included: %s)', async withModel => {
+  const panel = restorePanel();
+  const page = toolsPageStrings.en;
+  const engines = { htdemucs: { ready: true }, roformer: { ready: false }, deformer_s: { ready: true } };
+  let settings = { engine: 'deformer_m', runtime: 'cpu', stems: ['vocals'], overlap_seconds: 0, num_overlap: 2 };
+  const save = vi.fn((body: typeof settings) => {
+    settings = body;
+    return Response.json(settings);
+  });
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') {
+      if (settings.engine === 'deformer_s') return Response.json({
+        ...separationReady, engines, engine: settings.engine, settings, stems: DEFORMER_STEMS,
+        model: { id: settings.engine, label: 'DeFormer S', installed: true, bytes: 100, note: '' },
+      });
+      return Response.json({
+        engine: settings.engine, settings, engines, error: 'Choose another separator.', stems: ['vocals'],
+        ready: false, assets: [], runtime_installed: false, download: null, run: null,
+        model: withModel ? { id: settings.engine, label: 'DeFormer M', installed: false, bytes: 0, note: '' } : undefined,
+      });
+    }
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(panel.host.textContent).toContain(page.unavailable);
+    expect(panel.host.textContent).toContain('DeFormer M');
+    expect(panel.host.textContent).not.toContain('Choose another separator.');
+    expect(panel.host.textContent).not.toContain(en.updateWhyAudiocppServer);
+    expect(panel.button(en.download)).toBeUndefined();
+    expect(panel.button(en.stemsStart)).toBeUndefined();
+    expect(save).not.toHaveBeenCalled();
+    const cards = [...panel.host.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${page.model}"] [role="radio"]`)];
+    expect(cards).toHaveLength(3);
+    expect(cards.some(card => card.getAttribute('aria-checked') === 'true')).toBe(false);
+    const next = { ...settings, engine: 'deformer_s' };
+    await act(async () => cards.find(card => card.textContent?.includes('DeFormer S'))!.click());
+    expect(save).toHaveBeenCalledExactlyOnceWith(next);
+    expect(panel.host.textContent).not.toContain(page.unavailable);
+    expect(panel.button(en.stemsStart)?.disabled).toBe(false);
+  } finally {
+    await panel.close();
+  }
+});
+
 it('offers only DeFormer variants with boolean readiness and keeps legacy settings intact', async () => {
   const panel = restorePanel();
   const page = toolsPageStrings.en;

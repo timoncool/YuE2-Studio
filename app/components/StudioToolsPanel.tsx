@@ -76,7 +76,8 @@ const isDeformer = (engine: SeparationEngine) => engine === 'deformer_s' || engi
 const swOverlapProfiles = [1, 2, 4, 8];
 
 interface SeparationStatus {
-  model: { id?: string; label: string; bytes: number; installed: boolean; note: string };
+  model?: { id?: string; label: string; bytes: number; installed: boolean; note: string } | null;
+  error?: string;
   runtime_installed: boolean;
   missing_bytes?: number;
   ready: boolean;
@@ -267,6 +268,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     try {
       const separation = await readStatus<SeparationStatus>('/v1/separation/status');
       if (stale()) return;
+      if (!separation?.settings) throw new Error('Missing separation settings');
       setSnapshot({ status: separation, settingsRevision });
       if (songId) {
         const body = await readStatus<{ song_id?: string; stems: string[]; revision?: string }>(
@@ -378,6 +380,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 
   const settings: SeparationStatus['settings'] = status?.settings ?? { stems: status?.stems ?? [], runtime: 'auto' };
   const selectedEngine = settings.engine ?? status?.engine ?? 'htdemucs';
+  const unavailable = Boolean(status && (!status.model || (status.error && !status.engines?.[selectedEngine])));
   // what separating again replaces: the stems it makes that the song has already
   const replacing = stems.filter(stem => settings.stems.includes(stem));
   const run = status?.run?.song_id === songId ? status?.run : null;
@@ -386,10 +389,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const percent = run && run.progress > 0 ? Math.round(run.progress * 100) : null;
   const download = status?.download && !status.download.done ? status.download : null;
   const downloadEngine = download?.engine;
-  const downloadingSelectedAsset = status && download?.asset_id && !downloadEngine && download.asset_id === status.model.id;
+  const downloadingSelectedAsset = download?.asset_id && !downloadEngine && download.asset_id === status?.model?.id;
   const downloadingModel = downloadEngine
-    ? (status?.engine === downloadEngine ? status.model.label : separatorNames[downloadEngine])
-    : downloadingSelectedAsset ? status.model.label : null;
+    ? (status?.engine === downloadEngine && status.model ? status.model.label : separatorNames[downloadEngine])
+    : downloadingSelectedAsset ? status?.model?.label : null;
   const downloadLabel = download && (download.waiting_for_runtime
     ? [downloadingModel, t('midiStage_waiting_for_runtime')].filter(Boolean).join(' · ')
     : downloadingModel
@@ -412,10 +415,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   ].filter(Boolean).join(' · ');
   const stemMissingBytes = status?.missing_bytes;
   const stemMissingSize = stemMissingBytes && stemMissingBytes > 0 ? bytesText(stemMissingBytes) : undefined;
-  const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
+  const serverMissing = Boolean(!unavailable && status?.model && status.engine !== 'roformer' && !status.ready &&
     ((status.model.installed && !stemMissingSize) || (settings.runtime === 'cuda' && status.card === null)));
   const missingStemTrackReason = songsError ? failureStrings[language].songs : songsLoaded ? t('songNotFound') : t('loadingSong');
-  const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem')
+  const stemsReason = unavailable ? page.unavailable : !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem')
     : !restoreTrack?.metadata && !chosen ? missingStemTrackReason
     : nativeStems?.songId !== songId ? t('loadingSong')
     : settings.stems.length === 0 ? page.whichStems : null;
@@ -477,11 +480,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       case 'analysis': return <SoundComparison songs={songs} songId={songId} />;
       case 'stems': return (
           <ToolCard icon={<Scissors size={17} />} title={t('stemsTitle')}
-          state={status && (downloadingModel ? <ToolState tone="busy">{downloadLabel}</ToolState>
+          state={status && (unavailable ? <ToolState tone="blocked">{page.unavailable}</ToolState>
+            : downloadingModel ? <ToolState tone="busy">{downloadLabel}</ToolState>
             : status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
               : serverMissing ? <ToolState tone="blocked">{page.unavailable}</ToolState>
                 : <ToolState tone="missing">{stemMissingSize ? page.needsDownload(stemMissingSize) : page.needsDownloadShort}</ToolState>)}
-          description={selectedEngine === 'deformer_s' ? page.sepSmallHint
+          description={unavailable ? separatorNames[selectedEngine] ?? status?.model?.label ?? selectedEngine
+            : selectedEngine === 'deformer_s' ? page.sepSmallHint
             : selectedEngine === 'deformer_m' ? page.sepMediumHint
             : selectedEngine === 'bs_roformer_sw' ? `${page.sepSix}: ${status?.stems.map(stemLabel).join(', ')}`
             : selectedEngine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
@@ -494,7 +499,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               </div>
               <SecondaryButton disabled={busy} onClick={() => void changeStemDownload('cancel')}>{t('cancelDownload')}</SecondaryButton>
             </div>
-          ) : status && !status.ready && !serverMissing ? (
+          ) : unavailable ? null : status?.model && !status.ready && !serverMissing ? (
             <ActionRow>
               <PrimaryButton disabled={busy || settingsSyncPending} onClick={() => void changeStemDownload('install')}>
                 <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
@@ -557,7 +562,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
                 { id: 'deformer_s', name: separatorNames.deformer_s, hint: page.sepSmallHint },
                 { id: 'deformer_m', name: separatorNames.deformer_m, hint: page.sepMediumHint },
-              ] as const).filter(model => model.id === 'htdemucs' || model.id === 'roformer'
+              ] as const).filter(model => unavailable && model.id === selectedEngine ? false
+                : model.id === 'htdemucs' || model.id === 'roformer'
                 || typeof status?.engines?.[model.id]?.ready === 'boolean').map(model => {
                 if (model.id === downloadEngine) return model;
                 if (!status || model.id !== status.engine) {
@@ -575,13 +581,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 // Retrying a device read-back can report failure without starting another PUT.
                 else if (stemWrite.pending === 'device') setStemSaving(null);
               }} />
-{status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
+{!unavailable && status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
               <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
               </SecondaryButton>
             )}
           </div>
-          {selectedEngine === 'bs_roformer_sw' && typeof settings.num_overlap === 'number' && swOverlapProfiles.includes(settings.num_overlap) && (
+          {!unavailable && selectedEngine === 'bs_roformer_sw' && typeof settings.num_overlap === 'number' && swOverlapProfiles.includes(settings.num_overlap) && (
             <fieldset className="@container min-w-0" disabled={settingsDisabled}>
               <FieldLabel hint={swOverlap.hint}>{swOverlap.label}</FieldLabel>
               <Segments label={swOverlap.label} value={String(settings.num_overlap)}
@@ -592,7 +598,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 }} />
             </fieldset>
           )}
-          {isDeformer(selectedEngine) && (
+          {!unavailable && isDeformer(selectedEngine) && (
             <div>
               <FieldLabel hint={page.sepOverlapHint}>{page.sepOverlap}</FieldLabel>
               <NumberField label={page.sepOverlap} look="field" clock={false} decimals={1}
@@ -600,7 +606,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 onChange={overlap_seconds => void saveSettings({ ...settings, engine: selectedEngine, overlap_seconds })} />
             </div>
           )}
-          <div className="grid">
+          {!unavailable && <div className="grid">
             <FieldLabel>{page.whichStems}</FieldLabel>
             <div className="flex flex-wrap gap-2">
               {(status?.stems ?? []).map(stem => {
@@ -617,7 +623,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 );
               })}
             </div>
-          </div>
+          </div>}
           <ConfirmDialog
             isOpen={replaceStemsFor !== null && replaceStemsFor === songId && !stemsReason}
             title={t('replaceStemsTitle')}
