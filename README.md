@@ -50,6 +50,8 @@ In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” 
 
 Enable ABC to compose a score first, or turn it off to go straight to audio. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
 
+On HOT-Step-CPP, try **King Balance** for vocal and instrumental detail or **King Diverse** for more varied arrangements. These Flash language model variants come in Q4_K_M, Q8_0 and BF16. Choose a standard Flash profile instead if you need an ABC score or a LoRA.
+
 Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and local analysis of dynamics, frequency balance and stereo width. [Flash guide](guides/en/creating-music.md#ace-music-v1-flash)
 
 ## Models

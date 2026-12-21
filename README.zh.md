@@ -26,6 +26,8 @@ Windows x64 提供安装程序和便携 ZIP，Linux x86-64 提供 DEB 和 AppIma
 
 开启 ABC 会先生成乐谱，关闭则直接生成音乐。如果当前配置支持 ABC 输入，可以将自己的 ABC 乐谱粘贴到乐谱栏。想用 Flash 重做旧歌，请复用提示词，切换模型后创建新版本。重新渲染仍使用原引擎。
 
+在 HOT-Step-CPP 中，想突出人声和乐器的细节，可以试试 **King Balance**；想尝试更多编曲变化，可以选择 **King Diverse**。这两个版本都由 Flash 语言模型微调而来，分别提供 Q4_K_M、Q8_0 和 BF16 格式。如需使用 ABC 乐谱或 LoRA，请选择常规 Flash 配置。
+
 6.0 还新增了 YuE2 的 Ruach FTW 4.6B v1 和 v2、全屏歌词编辑，以及本地动态、频率平衡和立体声宽度分析。 [Flash 指南（英文）](guides/en/creating-music.md#ace-music-v1-flash)
 
 打开 **创作**，选择 ACE Music V1 Flash 和已安装的模型配置，输入风格和歌词，或载入示例。点击 **创作**，然后在 **音乐库** 中播放成品。
