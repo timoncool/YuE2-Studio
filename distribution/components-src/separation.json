@@ -10,6 +10,30 @@
       "vram_gb": 2,
       "note": "Six stems: drums, bass, other, vocals, guitar, piano. MIT-licensed, runs on audio.cpp's server."
     },
+    "deformer_s": {
+      "label": "DeFormer S (F32)",
+      "kind": "model",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/stem-models-ae9df7c0/deformer-s-f32.gguf",
+      "bytes": 184104032,
+      "sha256": "cd45b82c0a51b1c74b00f8a188b24607d3e6e4814da34ec16d81a0eb28059ff6",
+      "path": "models/deformer/deformer-s-f32.gguf"
+    },
+    "deformer_m": {
+      "label": "DeFormer M (F32)",
+      "kind": "model",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/stem-models-ae9df7c0/deformer-m-f32.gguf",
+      "bytes": 610025632,
+      "sha256": "cf2daec7d46ea20008fb5ead2f1d1bfcdf3a90969f4c6a024677daad62ba5b25",
+      "path": "models/deformer/deformer-m-f32.gguf"
+    },
+    "bs_roformer_sw": {
+      "label": "BS-RoFormer SW (F16)",
+      "kind": "model",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/stem-models-ae9df7c0/bs-roformer-sw-f16.gguf",
+      "bytes": 349607616,
+      "sha256": "c475e6fbdf3fa5a056d808035afe5d77e1d1fb45acaa06e678dbc2092ed1c86a",
+      "path": "models/bs-roformer-sw/bs-roformer-sw-f16.gguf"
+    },
     "roformer": {
       "label": "Mel-Band RoFormer voc_fv6 (Q8_0)",
       "kind": "model",
