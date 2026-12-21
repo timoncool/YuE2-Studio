@@ -65,6 +65,50 @@ test.each(sets.hotstep)('$id hides the sampler when an adapter is selected', asy
   expect(sampler()).toBeNull();
 });
 
+test('native Flash displays plugin names but changes only the exact selected ID', async () => {
+  const group = 'flash_plugins';
+  const scheduler = 'md_ht_scheduler v5.1';
+  const recipe: MusicRecipe = {
+    ...sets.hotstep[0].recipe, adapter_runtime: 'flash-server', groups: { [group]: { en: 'Plugins' } },
+    fields: [
+      { group, key: 'flash_solver', type: 'select', label: { en: 'Solver' }, default: 'native',
+        options: ['native', 'heun', 'HEUN'] },
+      { group, key: 'flash_scheduler', type: 'select', label: { en: 'Scheduler' }, default: 'native',
+        options: ['native', scheduler] },
+      { group, key: 'flash_shift', type: 'number', label: { en: 'Shift' }, default: 1, min: 0.01, max: 20 },
+      { group, key: 'flash_t6_kinetic_energy', type: 'number', control: 'slider', label: { en: 'Energy' },
+        default: 0.3, min: 0, max: 3, step: 0.05, when: { flash_scheduler: scheduler } },
+    ],
+  };
+  const draft: RecipeParameters = { sampler_mode: 'ab3', steps: '23', flash_shift: '2', flash_t6_kinetic_energy: '1.5' };
+  const select = async (label: string, labels: string[], index: number, change: RecipeParameters) => {
+    const input = host.querySelector<HTMLInputElement>(`[role="combobox"][aria-label="${label}"]`)!;
+    await act(async () => input.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+    expect(options.map(option => option.textContent)).toEqual(labels);
+    await act(async () => options[index].click());
+    expect(onChange).toHaveBeenLastCalledWith(change);
+    Object.assign(draft, change);
+    await renderControls(recipe, draft);
+    expect(input.value).toBe(labels[index]);
+  };
+  const solvers = ['Native', 'Heun (2 NFE)', 'HEUN'];
+  const schedules = ['Native', 'MD HT Scheduler (HAP+TPT) v5.1'];
+  const note = 'This solver replaces the main sampler.';
+  await renderControls(recipe, draft);
+  expect(host.textContent).not.toContain(note);
+  expect(host.querySelector('[aria-label="Shift"]')).toBeNull();
+  await select('Solver', solvers, 1, { flash_solver: 'heun' });
+  expect(host.textContent).toContain(note);
+  await select('Scheduler', schedules, 1, { flash_scheduler: scheduler });
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Shift"]')?.value).toBe('2');
+  expect(host.querySelector<HTMLInputElement>('input[type=range][aria-label="Energy"]')?.value).toBe('1.5');
+  await select('Solver', solvers, 0, { flash_solver: 'native' });
+  expect(host.textContent).not.toContain(note);
+  await select('Scheduler', schedules, 0, { flash_scheduler: 'native' });
+  expect(host.querySelector('[aria-label="Shift"], [aria-label="Energy"]')).toBeNull();
+});
+
 test('Flash restores the hiss slider after removing LoRA and only explains advertised controls', async () => {
   const recipe: MusicRecipe = {
     ...sets.hotstep[0].recipe,

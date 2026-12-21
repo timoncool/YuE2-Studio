@@ -8,7 +8,8 @@ import { useI18n } from '../context/I18nContext';
 import { offlineAdapterHint, offlineHissHint, recipeText } from '../i18n/musicRecipes';
 import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
-import { activeRecipeFields, fieldLabel, hissReductionUnavailable, parameterOptions, recipeDefault, recipeFieldChange, recipeValue, recipeVariantAvailable, type MusicRecipe, type RecipeField, type RecipeParameters, type RecipeRoute } from '../services/musicRecipes';
+import { activeRecipeFields, fieldLabel, flashPluginField, hissReductionUnavailable, parameterOptions, recipeDefault, recipeFieldChange, recipeValue, recipeVariantAvailable, type MusicRecipe, type RecipeField, type RecipeParameters, type RecipeRoute } from '../services/musicRecipes';
+import flashPlugins from '../services/hotFlashPlugins.json';
 import { Disclosure } from './kit/Disclosure';
 import { CatalogSegments } from './kit/Catalog';
 import { Select } from './kit/Select';
@@ -17,6 +18,18 @@ import { FieldLabel } from './kit/FieldLabel';
 import { SliderField } from './kit/SliderField';
 import { recipeFieldHint } from '../i18n/recipeFieldHints';
 import { durationLabels } from './FlashDuration';
+
+const pluginText = {
+  en: { native: 'Native', replaces: 'This solver replaces the main sampler.' },
+  ru: { native: 'Штатный', replaces: 'Этот алгоритм заменяет основной сэмплер.' },
+  zh: { native: '原生', replaces: '此求解器将替代主采样器。' },
+  ja: { native: '標準', replaces: 'メインサンプラーの代わりにこのソルバーを使用します。' },
+  ko: { native: '기본', replaces: '이 솔버가 주 샘플러를 대체합니다.' },
+  pt: { native: 'Nativo', replaces: 'Este algoritmo substitui o amostrador principal.' },
+  hu: { native: 'Beépített', replaces: 'Ez az algoritmus váltja fel a fő mintavételezőt.' },
+  de: { native: 'Standard', replaces: 'Dieser Solver ersetzt den Hauptsampler.' },
+  sl: { native: 'Vgrajeni', replaces: 'Ta algoritem nadomesti glavni vzorčevalnik.' },
+};
 
 export function RecipeAttribution({ recipe }: { recipe: MusicRecipe }) {
   const credit = recipe.attribution;
@@ -134,7 +147,13 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
   const adapter = draft.adapter ?? recipe.fields.find(field => field.key === 'adapter')?.default;
   const hideAdapterPlan = recipe.family === 'ace_music' && recipe.adapter_runtime === 'flash-server'
     && (typeof adapter !== 'string' || adapterSlots?.[adapter] !== 'lm');
-  const optionText = (key: string, value: string) => {
+  const optionText = (field: RecipeField, value: string) => {
+    const { key } = field;
+    if (flashPluginField(recipe, field) && (key === 'flash_solver' || key === 'flash_scheduler')) {
+      if (value === 'native') return pluginText[language].native;
+      const plugins = key === 'flash_solver' ? flashPlugins.solvers : flashPlugins.schedulers;
+      return plugins.find(plugin => plugin.name === value)?.display ?? value;
+    }
     if (key === 'sampler_mode') {
       if (value === 'midpoint') return 'Midpoint (Mid)';
       if (value === 'ab3') return 'AB3';
@@ -195,13 +214,15 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
         {choice ? <Select<string> label={label} inputClassName={control} value={String(value)}
           options={[
             ...(!options.includes(String(value)) ? [{ value: String(value), label: String(value), disabled: true }] : []),
-            ...options.map(next => ({ value: next, label: optionText(key, next) })),
+            ...options.map(next => ({ value: next, label: optionText(field, next) })),
           ]}
           onChange={next => set(next)} />
           : <input aria-label={label} type={type === 'text' ? 'text' : 'number'} className={control}
               aria-invalid={invalid.includes(field) || undefined} value={String(value)}
               min={field.min} max={field.max} step={field.step ?? (type === 'integer' ? 1 : 'any')}
               placeholder={String(fallback)} onChange={event => set(event.target.value)} />}
+        {key === 'flash_solver' && flashPluginField(recipe, field) && value !== 'native'
+          && <span className="block text-zinc-600 dark:text-zinc-300">{pluginText[language].replaces}</span>}
       </label>;
   };
   return <div className="mb-3 grid grid-cols-2 items-end gap-3">

@@ -384,6 +384,44 @@ describe('native Flash arrangement and LoRA mix', () => {
   });
 });
 
+test('native Flash submits and reuses active plugins without replacing the saved sampler', () => {
+  const group = 'flash_plugins';
+  const scheduler = 'md_ht_scheduler v5.1';
+  const legacy = profile('flash', 'HOT-Step', {
+    family: 'ace_music', adapter_runtime: 'flash-server', fields: [
+      { key: 'sampler_mode', type: 'select', default: 'ab3', options: ['ab3', 'euler'], label: {} },
+      { key: 'steps', type: 'integer', default: 16, label: {} },
+    ],
+  }).recipe;
+  const recipe: MusicRecipe = { ...legacy, fields: [
+    ...legacy.fields,
+    { group, key: 'flash_solver', type: 'select', default: 'native', options: ['native', 'heun', 'md_confluence_v3'], label: {} },
+    { group, key: 'flash_scheduler', type: 'select', default: 'native', options: ['native', scheduler], label: {} },
+    { group, key: 'flash_shift', type: 'number', default: 1, min: 0.01, max: 20, label: {} },
+    { group, key: 'flash_t6_snr_space', type: 'boolean', default: false, when: { flash_scheduler: scheduler }, label: {} },
+    { group, key: 'flash_s12_rk_order', type: 'select', default: 'auto', options: ['auto', '2'],
+      when: { flash_solver: 'md_confluence_v3' }, label: {} },
+  ] };
+  const base = { sampler_mode: 'euler', steps: 23 };
+  const native = { flash_solver: 'native', flash_scheduler: 'native' };
+  const selected = { ...base, flash_solver: 'heun', flash_scheduler: scheduler, flash_shift: 2, flash_t6_snr_space: true };
+  const draft = Object.freeze({ ...selected, steps: '23', flash_shift: '2', flash_s12_rk_order: '2' });
+  const reset = { ...draft, ...native };
+  expect(recipeParameters(recipe, reset)).toEqual({ ...base, ...native });
+  expect(recipeParameters(recipe, draft)).toEqual(selected);
+  expect(recipeParameters(recipe, { ...reset, flash_solver: 'md_confluence_v3' }).flash_s12_rk_order).toBe('2');
+  expect(recipeParameters(recipe, { flash_scheduler: scheduler })).toMatchObject({ flash_shift: 1, flash_t6_snr_space: false });
+  expect(invalidFields(recipe, selected, [])).toEqual([]);
+  expect(invalidFields(recipe, { flash_solver: 'HEUN', flash_shift: 21 }, []).map(field => field.key))
+    .toEqual(['flash_solver', 'flash_shift']);
+  expect(reuseRecipeInputs(recipe, recipe, draft, '120', '0').parameters).toEqual(selected);
+  expect(reuseRecipeInputs(recipe, recipe, reset, '120', '0').parameters).toEqual({ ...base, ...native });
+  expect(recipeParameters(legacy, draft)).toEqual(base);
+  expect(reuseRecipeInputs(legacy, recipe, draft, '120', '0').parameters).toEqual(base);
+  const missing = { ...recipe, fields: recipe.fields.filter(field => field.key !== 'flash_scheduler') };
+  expect(recipeParameters(missing, draft)).toEqual({ ...base, flash_solver: 'heun' });
+});
+
 test('an offline LoRA render omits streaming without overwriting the streaming preference', () => {
   const { recipe } = profile('q8', 'hotstep', {
     adapters: true, adapter_runtime: 'flash-corpus',

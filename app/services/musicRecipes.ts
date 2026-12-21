@@ -150,6 +150,10 @@ function nativeFlash(recipe: MusicRecipe) {
   return recipe.family === 'ace_music' && recipe.adapter_runtime === 'flash-server';
 }
 
+export function flashPluginField(recipe: MusicRecipe, field: RecipeField) {
+  return nativeFlash(recipe) && field.group === 'flash_plugins';
+}
+
 function hiddenPlanStrength(recipe: MusicRecipe, adapter: RecipeValue | undefined) {
   return flashSlots.has(recipe) && (typeof adapter !== 'string' || flashSlots.get(recipe)?.[adapter] !== 'lm');
 }
@@ -160,6 +164,10 @@ export function activeRecipeFields(recipe: MusicRecipe, draft: RecipeParameters)
   const adapter = recipe.adapters && controllingValue(recipe, draft, 'adapter');
   return recipe.fields.filter(field => {
     if (!field) return false;
+    if (field.key === 'flash_shift' && flashPluginField(recipe, field)) {
+      const scheduler = controllingValue(recipe, draft, 'flash_scheduler');
+      if (!scheduler || scheduler === 'native') return false;
+    }
     if (nativeFlash(recipe) && field.group === 'adapter_mix'
       && (!adapter || (field.key === 'adapter_plan' && hiddenPlanStrength(recipe, adapter)))) return false;
     if (field.key === 'hissy_strength' && hissReductionUnavailable(recipe, draft)) return false;
@@ -240,7 +248,13 @@ export function reuseRecipeInputs(target: MusicRecipe, source: MusicRecipe | und
   };
   for (const field of target.fields) {
     const key = field.key;
-    if (nativePlanKeys.has(key)) {
+    if (flashPluginField(target, field)) {
+      const sourceField = activeSource.get(key);
+      if (!matching || !sourceField || !flashPluginField(matching, sourceField)) continue;
+      // Plugin indices can change between catalogues; match the controlling name too.
+      if (sourceField.when?.flash_solver !== field.when?.flash_solver
+        || sourceField.when?.flash_scheduler !== field.when?.flash_scheduler) continue;
+    } else if (nativePlanKeys.has(key)) {
       if (!matching || !nativeFlash(matching) || !nativeFlash(target)) continue;
     } else if (key === 'duration_mode') {
       if (matching?.family !== 'ace_music' || field.type !== 'select'
