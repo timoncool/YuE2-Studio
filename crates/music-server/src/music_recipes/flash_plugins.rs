@@ -2,9 +2,9 @@ use super::*;
 
 pub(super) const GROUP: &str = "flash_plugins";
 const SOLVER: &str = "flash_solver";
-const SCHEDULER: &str = "flash_scheduler";
-const SHIFT: &str = "flash_shift";
-const NATIVE: &str = "native";
+pub(super) const SCHEDULER: &str = "flash_scheduler";
+pub(super) const SHIFT: &str = "flash_shift";
+pub(super) const NATIVE: &str = "native";
 
 #[derive(Deserialize)]
 struct Catalogue {
@@ -146,16 +146,12 @@ pub(super) fn add_controls(recipe: &mut Recipe) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn parameter(body: &mut Value, field: &Field, parameters: &mut BTreeMap<String, Value>) -> anyhow::Result<()> {
-    let value = &parameters[&field.key];
+pub(super) fn parameter(body: &mut Value, field: &Field, value: &Value) -> anyhow::Result<()> {
     match field.key.as_str() {
         SOLVER if value != NATIVE => body["infer_method"] = value.clone(),
         SCHEDULER if value != NATIVE => body["scheduler"] = value.clone(),
         SOLVER | SCHEDULER => {}
-        SHIFT if body.get("scheduler").is_some() => body["flow_shift"] = value.clone(),
-        SHIFT => {
-            parameters.remove(SHIFT);
-        }
+        SHIFT => body["flow_shift"] = value.clone(),
         key => {
             let name = field.when.values().next().and_then(Value::as_str).context("Missing Flash plugin name")?;
             let param = key.splitn(3, '_').nth(2).context("Invalid Flash plugin key")?;

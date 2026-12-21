@@ -44,6 +44,10 @@ impl Recipe {
     }
 
     fn field_enabled(&self, field: &Field, parameters: &BTreeMap<String, Value>) -> bool {
+        if self.hot_flash_native_v1 && field.key == flash_plugins::SHIFT {
+            return self.field_setting(parameters, flash_plugins::SCHEDULER)
+                .is_some_and(|scheduler| scheduler != flash_plugins::NATIVE);
+        }
         field.when.iter().all(|(key, expected)| self.field_setting(parameters, key) == Some(expected))
     }
 
@@ -300,7 +304,7 @@ impl Profile {
             }
             ensure!(field.accepts(value), "Invalid value for {}", field.key);
             if recipe.hot_flash_native_v1 && field.group.as_deref() == Some(flash_plugins::GROUP) {
-                flash_plugins::parameter(&mut body, field, &mut request.parameters)?;
+                flash_plugins::parameter(&mut body, field, value)?;
                 continue;
             }
             if field.key == "hissy_strength" {
@@ -1529,8 +1533,9 @@ mod native_adapter_tests {
                 assert!(!song.parameters.contains_key("flash_shift"));
                 if native {
                     let mut explicit = request(json!({"sampler_mode":"ab3","flash_solver":"native",
-                        "flash_scheduler":"native","flash_shift":1}));
+                        "flash_scheduler":"native"}));
                     assert_eq!(profile.payload(&mut explicit, &plan).unwrap().body, body);
+                    assert_eq!(profile.replay_payload(&mut explicit, &plan, &json!({}), None).unwrap().body, body);
                     assert_eq!(explicit.parameters, song.parameters);
                 } else {
                     assert!(!song.parameters.keys().any(|key| key.starts_with("flash_")));
@@ -1591,6 +1596,8 @@ mod native_adapter_tests {
             json!({"flash_solver":"md_confluence_v3","flash_s12_concept_lock":1}),
             json!({"flash_solver":"md_confluence_v3","flash_s12_rk_order":4}),
             json!({"flash_scheduler":"power","flash_t7_exponent":0.49}),
+            json!({"flash_shift":2}), json!({"flash_scheduler":"native","flash_shift":2}),
+            json!({"flash_shift":1}), json!({"flash_scheduler":"native","flash_shift":1}),
             json!({"flash_scheduler":"linear","flash_shift":0}), json!({"flash_scheduler":"linear","flash_shift":20.1}),
             json!({"infer_method":"heun"}), json!({"scheduler":"power"}), json!({"flow_shift":1}),
             json!({"plugin_params":{"power:exponent":2}}),
