@@ -9,7 +9,6 @@ import tarfile
 import unicodedata
 import zipfile
 import zlib
-from copy import copy
 from pathlib import Path
 
 
@@ -22,10 +21,10 @@ ZIP_NON_FILE = (DOS_VOLUME_LABEL | stat.FILE_ATTRIBUTE_DIRECTORY
 
 def _check_name(name, seen):
     if (not isinstance(name, str) or not name or name.endswith((".", " "))
-            or re.search(r'[\x00-\x1f<>:"/\\|?*]', name)
+            or re.search(r'[\x00-\x1f\ud800-\udfff<>:"/\\|?*]', name)
             or WINDOWS_DEVICE.fullmatch(name.partition(".")[0].rstrip(" "))):
         raise ValueError(f"unsafe file name: {name!r}")
-    key = unicodedata.normalize("NFC", name.casefold())
+    key = unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
     if key in seen:
         raise ValueError(f"duplicate file name: {name!r}")
     seen.add(key)
@@ -42,6 +41,31 @@ def _digest(stream, expected, name):
     return digest.hexdigest()
 
 
+def _deflated_digest(source, entry):
+    # ZipExtFile can report EOF on a truncated DEFLATE block even with a valid
+    # length and CRC. Check the stream terminator as well as the payload.
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+    remaining = entry.compress_size
+    digest = hashlib.sha256()
+    crc = size = 0
+    while remaining:
+        block = source.read(min(remaining, CHUNK))
+        if not block:
+            raise ValueError("short ZIP stream")
+        remaining -= len(block)
+        while block:
+            data = decoder.decompress(block, CHUNK)
+            size += len(data)
+            if size > entry.file_size or decoder.unused_data:
+                raise ValueError("unexpected data in ZIP stream")
+            digest.update(data)
+            crc = zlib.crc32(data, crc)
+            block = decoder.unconsumed_tail
+    if not decoder.eof or not size or size != entry.file_size or crc != entry.CRC:
+        raise ValueError(f"invalid deflated file: {entry.orig_filename!r}")
+    return digest.hexdigest()
+
+
 def _zip_contents(source):
     contents = {}
     seen = set()
@@ -52,11 +76,16 @@ def _zip_contents(source):
             mode = stat.S_IFMT(entry.external_attr >> 16)
             if mode not in (0, stat.S_IFREG) or entry.external_attr & ZIP_NON_FILE:
                 raise ValueError(f"not a regular ZIP file: {name!r}")
-            # ZipExtFile otherwise cuts off at file_size, even if the stream expands further.
-            probe = copy(entry)
-            probe.file_size += 1
-            with archive.open(probe) as member:
-                contents[name] = _digest(member, entry.file_size, name)
+            if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or entry.flag_bits & 1:
+                raise ValueError(f"unsupported ZIP entry: {name!r}")
+            # open validates the local header and positions source at the payload.
+            with archive.open(entry) as member:
+                if entry.compress_type == zipfile.ZIP_DEFLATED:
+                    contents[name] = _deflated_digest(source, entry)
+                elif entry.file_size == entry.compress_size:
+                    contents[name] = _digest(member, entry.file_size, name)
+                else:
+                    raise ValueError("invalid stored ZIP size")
     return contents
 
 
@@ -84,6 +113,8 @@ def _tar_contents(source):
                     continue
                 if entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.issparse():
                     raise ValueError(f"not a regular tar file: {entry.name!r}")
+                if entry.pax_headers.get("path", entry.name) != entry.name:
+                    raise ValueError("invalid PAX file name")
                 name = entry.name.removeprefix("./")
                 _check_name(name, seen)
                 with archive.extractfile(entry) as member:
@@ -133,6 +164,25 @@ def inventory(path: Path, marker: str, required: list[str]) -> dict:
     missing = {marker, *required} - contents.keys()
     if missing:
         raise ValueError(f"missing files: {sorted(missing)}")
-    pick = required + sorted(contents.keys() - required)
+    extra = sorted(contents.keys() - required)
+    if read_contents is _tar_contents:
+        # extract_named_local takes the first exact OR version-prefix match.
+        # Keep required fixed, but order new SONAMEs most specific first.
+        def order(name):
+            base = re.sub(r"(?:\.[0-9]+)+$", "", name)
+            if base.endswith(".so") or ".so." in base:
+                return base, -len(name), name
+            return name, 0, name
+
+        extra.sort(key=order)
+        earlier = set()
+        for name in required + extra:
+            prefix = name
+            while re.search(r"\.[0-9]+$", prefix):
+                prefix = prefix.rsplit(".", 1)[0]
+                if prefix in earlier and (prefix.endswith(".so") or ".so." in prefix):
+                    raise ValueError(f"{prefix} would hide {name} during installation")
+            earlier.add(name)
+    pick = required + extra
     return {"sha256": digest, "bytes": before.st_size, "pick": pick,
             "contents": {name: contents[name] for name in pick}}

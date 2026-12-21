@@ -195,6 +195,43 @@ class RecipeInventoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory(path, "server", [])
 
+    def test_only_installer_zip_methods(self):
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(method=method):
+                path = self.make_zip([("server", b"binary")], method)
+                with self.assertRaises(ValueError):
+                    inventory(path, "server", [])
+
+    def test_deflate_requires_complete_stream_not_just_crc(self):
+        path = self.make_zip([("server", b"binary")])
+        data = bytearray(path.read_bytes())
+        offset = 30 + len("server")
+        self.assertEqual(data[offset] & 1, 1)
+        data[offset] &= 0xfe
+        path.write_bytes(data)
+        with self.assertRaises(ValueError):
+            inventory(path, "server", [])
+
+    def test_tar_names_must_be_flat_utf8_before_pax_cleanup(self):
+        entry = tarfile.TarInfo("server")
+        entry.pax_headers = {"path": "server/"}
+        for name in (entry, "extra\udcff"):
+            with self.subTest(name=name):
+                path = self.make_tar([(name, b"binary")])
+                with self.assertRaises(ValueError):
+                    inventory(path, "server" if name is entry else name, [])
+        path = self.make_tar([("server", b"binary"), ("α\u0345\u0301", b"a"), ("α\u0301\u0345", b"b")])
+        with self.assertRaises(ValueError):
+            inventory(path, "server", [])
+
+    def test_tar_versioned_libraries_match_exactly_before_soname_fallback(self):
+        names = ["libggml.so.0.29.0", "libggml.so.0", "libggml.so"]
+        path = self.make_tar([("server", b"binary")] + [(name, b"data") for name in reversed(names)])
+        self.assertEqual(inventory(path, "server", ["server"])["pick"], ["server", *names])
+        with self.assertRaises(ValueError):
+            inventory(path, "server", ["server", "libggml.so.0"])
+        self.assertEqual(inventory(path, "server", names)["pick"], [*names, "server"])
+
     def test_unsupported_format_and_bad_archives(self):
         raw = self.make_zip([("server", b"ok")]).read_bytes()
         for name, data in (("server.rar", raw), ("server.tar.gz", raw),
