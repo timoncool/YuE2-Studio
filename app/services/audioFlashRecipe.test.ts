@@ -5,15 +5,15 @@ import { invalidFields, recipeParameters, type MusicRecipe } from './musicRecipe
 const { sets }: { sets: Record<string, { id: string; recipe: MusicRecipe }[]> } =
   JSON.parse(readFileSync('../distribution/components-src/ace-music.json', 'utf8'));
 const audio = sets['audio.cpp'];
-const locales = ['en', 'ru', 'zh', 'ja', 'ko', 'pt', 'hu', 'de'];
+const locales = ['en', 'ru', 'zh', 'ja', 'ko', 'pt', 'hu', 'de', 'sl'];
 const streamDefaults = {
   stream_chunk_policy: 'fixed', stream_frames_per_event: 768,
   perf_mode: 'off', packed_projections: false,
 };
-const defaults = { ...streamDefaults, stage_release: false };
+const defaults = { ...streamDefaults, stage_release: false, pipeline_overlap: 'auto' };
 
 it('restricts the new Flash settings to the three audio.cpp profiles', () => {
-  expect(audio).toHaveLength(3);
+  expect(audio.map(profile => profile.id).sort()).toEqual(['ace_music_f16', 'ace_music_q4_0', 'ace_music_q8_0']);
   for (const [engine, profiles] of Object.entries(sets)) {
     if (engine === 'audio.cpp') continue;
     for (const { recipe } of profiles) {
@@ -30,7 +30,9 @@ describe.each(audio)('$id', ({ recipe }) => {
 
   it('declares localized request and session options with neutral defaults', () => {
     const fields = Object.fromEntries(recipe.fields.map(field => [field.key, field]));
-    expect(fields).not.toHaveProperty('pipeline_overlap');
+    expect(fields.pipeline_overlap).toMatchObject({
+      type: 'select', options: ['auto', 'on', 'off'], when: { stream: false },
+    });
     expect(fields.mem_saver.type).toBe('boolean');
     expect(fields.stream_chunk_policy).toMatchObject({ type: 'select', options: ['fixed', 'grow'] });
     expect(fields.stream_frames_per_event).toMatchObject({ type: 'integer', min: 32, max: 768, step: 1 });
@@ -60,22 +62,41 @@ describe.each(audio)('$id', ({ recipe }) => {
       perf_mode: 'off', packed_projections: false,
     });
     expect(initial).not.toHaveProperty('stage_release');
+    expect(initial).not.toHaveProperty('pipeline_overlap');
     const offline = recipeParameters(recipe, { ...initial, stream: false, stage_release: true });
-    expect(offline).toMatchObject({ stage_release: true, perf_mode: 'off' });
+    expect(offline).toMatchObject({ stage_release: true, perf_mode: 'off', pipeline_overlap: 'auto' });
     expect(offline).not.toHaveProperty('stream_chunk_policy');
     expect(offline).not.toHaveProperty('stream_frames_per_event');
     const live = recipeParameters(recipe, {
       ...offline, stream: true, stream_chunk_policy: 'grow', perf_mode: 'cuda_perf', packed_projections: true,
     });
     expect(live).not.toHaveProperty('stage_release');
+    expect(live).not.toHaveProperty('pipeline_overlap');
     expect(live).toMatchObject({ stream_chunk_policy: 'grow', perf_mode: 'cuda_perf', packed_projections: true });
     for (const params of [initial, offline, live]) expect(invalidFields(recipe, params, [])).toEqual([]);
     const invalid = invalidFields(recipe, {
       stream_chunk_policy: 'auto', perf_mode: true, packed_projections: 'off', stage_release: 'true',
+      pipeline_overlap: 'always',
     }, []);
     expect(invalid.map(field => field.key).sort()).toEqual([
-      'packed_projections', 'perf_mode', 'stage_release', 'stream_chunk_policy',
+      'packed_projections', 'perf_mode', 'pipeline_overlap', 'stage_release', 'stream_chunk_policy',
     ]);
+  });
+
+  it.each(['auto', 'on', 'off'])('preserves offline overlap %s and rejects only incompatible release', choice => {
+    for (const perf_mode of ['off', 'cuda_perf']) {
+      for (const stage_release of [false, true]) {
+        const saved = { stream: false, perf_mode, stage_release, pipeline_overlap: choice };
+        const offline = recipeParameters(recipe, saved);
+        expect(offline).toMatchObject(saved);
+        expect(invalidFields(recipe, offline, []).map(field => field.key))
+          .toEqual(stage_release && choice === 'on' ? ['pipeline_overlap'] : []);
+        const live = recipeParameters(recipe, { ...saved, stream: true });
+        expect(live).not.toHaveProperty('pipeline_overlap');
+        expect(invalidFields(recipe, live, [])).toEqual([]);
+        expect(recipeParameters(recipe, { ...saved, ...presets[4].parameters }).pipeline_overlap).toBe('auto');
+      }
+    }
   });
 
   it.each([31, 32, 768, 769])('checks the stream window at %i frames', frames => {
@@ -91,10 +112,11 @@ describe.each(audio)('$id', ({ recipe }) => {
         ...streamDefaults, stream: true, stream_chunk_policy: index === 3 ? 'grow' : 'fixed',
       });
       expect(parameters).not.toHaveProperty('stage_release');
+      expect(parameters).not.toHaveProperty('pipeline_overlap');
     }
     const offline = presets[4].parameters;
     expect(offline).toMatchObject({
-      stream: false, stage_release: true, perf_mode: 'off', packed_projections: false,
+      stream: false, stage_release: true, pipeline_overlap: 'auto', perf_mode: 'off', packed_projections: false,
     });
     expect(offline).not.toHaveProperty('stream_chunk_policy');
     expect(offline).not.toHaveProperty('stream_frames_per_event');

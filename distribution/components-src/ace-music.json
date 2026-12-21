@@ -2118,6 +2118,43 @@
               "omit_session_value": false
             },
             {
+              "key": "pipeline_overlap",
+              "label": {
+                "en": "Run stages in parallel",
+                "ru": "Параллельные стадии",
+                "zh": "并行执行阶段",
+                "ja": "ステージの並行実行",
+                "ko": "단계 병렬 실행",
+                "pt": "Executar etapas em paralelo",
+                "hu": "Szakaszok párhuzamos futtatása",
+                "de": "Phasen parallel ausführen",
+                "sl": "Vzporedno izvajanje faz"
+              },
+              "hint": {
+                "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+                "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+                "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+                "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+                "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+                "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+                "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+                "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+                "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+              },
+              "type": "select",
+              "default": "auto",
+              "options": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": "auto"
+            },
+            {
               "key": "packed_projections",
               "label": {
                 "en": "Force packed projections",
@@ -2463,6 +2500,7 @@
                 "decoder_tile_frames": 64,
                 "perf_mode": "off",
                 "stage_release": true,
+                "pipeline_overlap": "auto",
                 "packed_projections": false
               }
             }
@@ -2946,6 +2984,43 @@
               "omit_session_value": false
             },
             {
+              "key": "pipeline_overlap",
+              "label": {
+                "en": "Run stages in parallel",
+                "ru": "Параллельные стадии",
+                "zh": "并行执行阶段",
+                "ja": "ステージの並行実行",
+                "ko": "단계 병렬 실행",
+                "pt": "Executar etapas em paralelo",
+                "hu": "Szakaszok párhuzamos futtatása",
+                "de": "Phasen parallel ausführen",
+                "sl": "Vzporedno izvajanje faz"
+              },
+              "hint": {
+                "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+                "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+                "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+                "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+                "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+                "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+                "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+                "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+                "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+              },
+              "type": "select",
+              "default": "auto",
+              "options": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": "auto"
+            },
+            {
               "key": "packed_projections",
               "label": {
                 "en": "Force packed projections",
@@ -3291,6 +3366,7 @@
                 "decoder_tile_frames": 64,
                 "perf_mode": "off",
                 "stage_release": true,
+                "pipeline_overlap": "auto",
                 "packed_projections": false
               }
             }
@@ -3774,6 +3850,43 @@
               "omit_session_value": false
             },
             {
+              "key": "pipeline_overlap",
+              "label": {
+                "en": "Run stages in parallel",
+                "ru": "Параллельные стадии",
+                "zh": "并行执行阶段",
+                "ja": "ステージの並行実行",
+                "ko": "단계 병렬 실행",
+                "pt": "Executar etapas em paralelo",
+                "hu": "Szakaszok párhuzamos futtatása",
+                "de": "Phasen parallel ausführen",
+                "sl": "Vzporedno izvajanje faz"
+              },
+              "hint": {
+                "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+                "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+                "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+                "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+                "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+                "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+                "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+                "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+                "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+              },
+              "type": "select",
+              "default": "auto",
+              "options": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "when": {
+                "stream": false
+              },
+              "session": true,
+              "omit_session_value": "auto"
+            },
+            {
               "key": "packed_projections",
               "label": {
                 "en": "Force packed projections",
@@ -4119,6 +4232,7 @@
                 "decoder_tile_frames": 64,
                 "perf_mode": "off",
                 "stage_release": true,
+                "pipeline_overlap": "auto",
                 "packed_projections": false
               }
             }

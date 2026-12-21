@@ -293,6 +293,7 @@ export function invalidFields(recipe: MusicRecipe, parameters: RecipeParameters,
     if (field.key === 'adapter_plan' && hiddenPlanStrength(recipe, parameters.adapter)) return false;
     const value = parameters[field.key];
     if (recipe.family === 'ace_music') {
+      if (field.key === 'pipeline_overlap' && value === 'on' && parameters.stage_release === true) return true;
       if (nativeFlash(recipe) && field.group === 'arrangement') {
         if (field.key === 'bpm' && typeof value === 'number' && value !== -1 && (value < 0.08 || value > 300)) return true;
         if (typeof value === 'string' && ['plan_caption', 'keyscale', 'timesignature'].includes(field.key)
