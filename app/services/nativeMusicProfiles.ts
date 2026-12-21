@@ -43,6 +43,7 @@ export interface SetDownload {
 }
 
 export interface NativeProfile {
+  flash_extra?: { id: 'hoppou_v3' | 'tokenizer'; ready: boolean; missing_bytes: number } | null;
   hissyfilter?: { ready: boolean; missing_bytes: number } | null;
   lyrics_guidance?: boolean;
   recipe?: MusicRecipe;
@@ -163,7 +164,7 @@ export function useProfileCatalog(engine: ProfileMusicEngine | undefined, refres
           ? { engine, engine_installed: body.engine_installed !== false, profiles: body.models
               .map((model: Omit<NativeProfile, 'label' | 'total_bytes'> & { name?: string; profile_id: string; quantization: string; bytes?: number; total_bytes?: number }) => ({
                 id: model.id, label: model.recipe ? [model.recipe.title, model.recipe.variant].join(' · ') : [model.name ?? model.id, model.profile_id, model.quantization].filter(Boolean).join(' · '), total_bytes: model.total_bytes ?? model.bytes ?? 0,
-                recipe: model.recipe, install_path: model.install_path, installable: model.installable, adapters: model.adapters, adapter_slots: model.adapter_slots, recommended: model.recommended,
+                recipe: model.recipe, flash_extra: model.flash_extra, install_path: model.install_path, installable: model.installable, adapters: model.adapters, adapter_slots: model.adapter_slots, recommended: model.recommended,
                 ready: model.ready, missing: model.missing, status: model.status, missing_bytes: model.missing_bytes,
                 package_url: model.package_url, model_directory: model.model_directory,
                 configured_directory: model.configured_directory,

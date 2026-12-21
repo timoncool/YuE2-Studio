@@ -103,7 +103,7 @@ type LegacyManagedModel = 'heartmula' | 'stable_audio' | 'stable-audio-3-medium'
   | 'hotstep-minimax-music3' | 'hotstep-ace-step-1.5' | 'hotstep-yue2-q4-k-m' | 'yue2' | 'ace_step' | 'soulx_singer' | 'soulx_singer_svc';
 type ModelInstallTarget =
   | { model: LegacyManagedModel; target?: never }
-  | { model: string; target: { catalogue: string; installPath: string; label: string; hissyfilter?: true } };
+  | { model: string; target: { catalogue: string; installPath: string; label: string; hissyfilter?: true; extra?: 'hoppou_v3' | 'tokenizer' } };
 
 // A save and its catalogue verification can outlive the tool pane that started them.
 const verifyingDevices = new Map<string, { stopWatching?: () => void }>();
@@ -153,7 +153,7 @@ export type AudioInstallAttempt = { model: string; url: string } & (
   { phase: 'starting' } | { phase: 'pending'; updates: number; cancelled?: true }
 );
 
-export function AudioCppModelInstall({ model, bytes, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallTarget & {
+type ModelInstallProps = ModelInstallTarget & {
   bytes: number;
   licenseUrl?: string;
   language: string;
@@ -172,7 +172,22 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
     { setPendingInstalls: Dispatch<SetStateAction<number>> } |
     { attempt: AudioInstallAttempt | null; setAttempt: Dispatch<SetStateAction<AudioInstallAttempt | null>>; refreshCatalogue: () => Promise<unknown> }
   );
-}) {
+};
+
+export function AudioCppModelInstall(props: ModelInstallProps) {
+  const { target, model } = props;
+  const extra = target?.extra;
+  if (target && extra !== undefined) {
+    const validRoute = extra === 'hoppou_v3'
+      ? target.catalogue === '/v1/music/audio-cpp/models' && target.installPath === '/v1/music/recipes/audio.cpp/install'
+      : extra === 'tokenizer' && target.catalogue === '/v1/music/recipes/acemusic-cpp/profiles' &&
+        target.installPath === '/v1/music/recipes/acemusic-cpp/install';
+    if (!validRoute || target.hissyfilter || typeof model !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(model)) return null;
+  }
+  return <ModelInstall key={extra === undefined ? undefined : `${extra}:${model}`} {...props} />;
+}
+
+function ModelInstall({ model, bytes, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallProps) {
   const [localAttempt, setLocalAttempt] = useState<AudioInstallAttempt | null>(null);
   const shared = windowRow && 'attempt' in windowRow ? windowRow : undefined;
   const attempt = shared ? shared.attempt : localAttempt;
@@ -196,18 +211,22 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
   const [install, installing] = (installLabels[language] ?? installLabels.en).map(label => label.replace('HeartMuLa', name));
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const filterOnly = target?.hissyfilter === true;
+  const extra = target?.extra;
+  const addonOnly = filterOnly || extra !== undefined;
   const validFilterRoute = url === '/v1/music/native/hotstep/profiles' &&
     /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(model) &&
     target?.installPath === `/v1/music/native/hotstep/${model}/install`;
   const installRow = useCallback((profile: CatalogueModel | undefined) => {
-    if (!filterOnly) return profile;
-    const filter = profile?.hissyfilter;
-    if (!validFilterRoute || profile?.id !== model || typeof profile.ready !== 'boolean' ||
-      (!profile.ready && profile.installing !== true) || typeof filter?.ready !== 'boolean' ||
-      !Number.isSafeInteger(filter.missing_bytes) || filter.missing_bytes < 0) return undefined;
-    // HOT-Step clears base readiness while the shared profile download runs.
-    return { ...profile, ready: profile.ready && filter.ready };
-  }, [filterOnly, model, validFilterRoute]);
+    if (!addonOnly) return profile;
+    if (profile?.id !== model || typeof profile.ready !== 'boolean' ||
+      (!profile.ready && profile.installing !== true)) return undefined;
+    if (extra && profile.installing !== undefined && typeof profile.installing !== 'boolean') return undefined;
+    if (filterOnly ? !validFilterRoute : profile.flash_extra?.id !== extra) return undefined;
+    const addon = filterOnly ? profile.hissyfilter : profile.flash_extra;
+    if (typeof addon?.ready !== 'boolean' || !Number.isSafeInteger(addon.missing_bytes) || addon.missing_bytes < 0) return undefined;
+    // The shared profile can lose base readiness while the add-on downloads.
+    return { ...profile, ready: profile.ready && addon.ready };
+  }, [addonOnly, extra, filterOnly, model, validFilterRoute]);
   const queryKey = ['catalogue', url];
   const currentAttempt = attempt?.model === model && attempt.url === url ? attempt : undefined;
   const pending = currentAttempt?.phase === 'pending' ? currentAttempt : undefined;
@@ -219,14 +238,18 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
     setPendingInstalls(count => count + 1);
     return () => setPendingInstalls(count => count - 1);
   }, [waiting, setPendingInstalls]);
+  const verifyWindowExtra = !!extra && !!windowRow && !!installRow(windowRow.model);
   const catalogue = useCatalogue(url, {
     // The sound-effects tool relies on its single-model status to notice installs started elsewhere.
     idleMs: waiting || url === '/v1/tools/sound-effects/model' ? 1_000 : idleMs,
-    enabled: !offline && !managedByWindow,
+    enabled: !offline && (!managedByWindow || verifyWindowExtra),
   });
   const statusRow = catalogue.data?.models.find(item => item.id === model);
-  const row = installRow(windowRow ? windowRow.model : statusRow);
-  const pendingReadAt = filterOnly && pending ? catalogue.dataUpdatedAt : undefined;
+  const verified = !extra || ((!managedByWindow || verifyWindowExtra) &&
+    catalogue.isFetchedAfterMount && catalogue.isSuccess);
+  const refreshingExtra = !!extra && catalogue.isFetching;
+  const row = verified ? installRow(windowRow && !extra ? windowRow.model : statusRow) : undefined;
+  const pendingReadAt = addonOnly && pending ? catalogue.dataUpdatedAt : undefined;
   const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
   useEffect(() => {
     if (!pending) return;
@@ -236,18 +259,18 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
     const download = confirmed?.download;
     // The immediate refresh can still describe the previous attempt. An identical
     // failure on the next poll can share its object with that earlier download.
-    const staleRetry = filterOnly && download === dismissedDownload && latest.dataUpdateCount === pending.updates + 1;
+    const staleRetry = addonOnly && download === dismissedDownload && latest.dataUpdateCount === pending.updates + 1;
     const terminal = !staleRetry && (download?.done || download?.error);
     const settled = confirmed
-      ? confirmed.installing || confirmed.ready || terminal || pending.cancelled || (!filterOnly && managedByWindow && !download)
-      : filterOnly;
+      ? confirmed.installing || confirmed.ready || terminal || pending.cancelled || (!addonOnly && managedByWindow && !download)
+      : addonOnly;
     if (settled) {
-      if (filterOnly && terminal && !pending.cancelled) setDismissedDownload(undefined);
+      if (addonOnly && terminal && !pending.cancelled) setDismissedDownload(undefined);
       setAttempt(current => current === pending ? null : current);
     }
-  }, [catalogue.isSuccess, dismissedDownload, filterOnly, installRow, managedByWindow, pending, pendingReadAt, setAttempt, statusRow, updates]);
+  }, [addonOnly, catalogue.isSuccess, dismissedDownload, installRow, managedByWindow, pending, pendingReadAt, setAttempt, statusRow, updates]);
   const ready = row && row.ready && !row.installing && !waiting;
-  const available = !filterOnly || !!row;
+  const available = !addonOnly || !!row;
   const busy = available && (waiting || row?.installing);
   const download = row?.download;
   const canCancel = (pending && !pending.cancelled) || (row?.installing && !download?.done);
@@ -265,17 +288,20 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
     if (isReady && (wasReady === false || (!managedByWindow && wasReady === undefined))) installed.current();
   }, [managedByWindow, model, offline, url]);
 
-  useEffect(() => { notifyReady(ready); }, [notifyReady, ready]);
+  useEffect(() => {
+    if (verified) notifyReady(ready);
+  }, [notifyReady, ready, verified]);
 
   async function start() {
-    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || busy || !available) return;
+    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || refreshingExtra || busy || !available) return;
     const starting: AudioInstallAttempt = { model, url, phase: 'starting' };
     setAttempt(starting);
     setError(null);
     setDismissedDownload(download);
     try {
       const route = target?.installPath ?? (hotstep ? `/v1/music/native/hotstep/${hotstepYue ? 'yue2' : hotstepAce ? 'ace-step-1.5' : hotstepMinimax ? 'minimax-music3' : hotstepHeart ? 'heartmula' : 'stable-audio-3'}/install` : '/v1/music/audio-cpp/models/install');
-      const result = await fetch(apiUrl(filterOnly ? `${route}?hissyfilter=true` : route), {
+      const suffix = extra ? `?extra=${extra}` : filterOnly ? '?hissyfilter=true' : '';
+      const result = await fetch(apiUrl(route + suffix), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
@@ -290,7 +316,7 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
       else await queryClient.invalidateQueries(filter);
       const state = queryClient.getQueryState<NonNullable<typeof catalogue.data>>(queryKey);
       const latest = state?.status === 'success' ? installRow(state.data?.models.find(item => item.id === model)) : undefined;
-      if (latest?.ready && !latest.installing) notifyReady(true);
+      if (!extra && latest?.ready && !latest.installing) notifyReady(true);
     } catch (cause) {
       if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('audioCppInstall', cause));
       setAttempt(current => current === starting ? null : current);
@@ -298,6 +324,7 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
   }
 
   async function cancel() {
+    if (!verified || refreshingExtra) return;
     setCancelling(true);
     try {
       const needsHotstep = target ? target.catalogue === '/v1/music/native/hotstep/profiles' : hotstep;
@@ -324,7 +351,7 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
     }
   }
 
-  const catalogueError = !offline && !managedByWindow && catalogue.error && !(catalogue.error instanceof TypeError);
+  const catalogueError = !offline && (!managedByWindow || verifyWindowExtra) && catalogue.error && !(catalogue.error instanceof TypeError);
   if (!busy && !(ready ? windowRow : canInstall && available) && !catalogueError && !installError) return null;
 
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
@@ -334,11 +361,11 @@ export function AudioCppModelInstall({ model, bytes, language, onInstalled, targ
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
     ) : canInstall && available && (
       secondary
-        ? <SecondaryButton disabled={offline || installDisabled} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
+        ? <SecondaryButton disabled={offline || installDisabled || refreshingExtra} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
           <Download size={13} aria-hidden />{bytes > 0 ? (compact ? sets.downloadSize(gb(bytes)) : sets.download(name, gb(bytes))) : install}</SecondaryButton>
-        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
+        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled || refreshingExtra} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
     )}
-    {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling}
+    {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling || refreshingExtra}
       onClick={() => void cancel()} />}
     {catalogueError && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
     {installError && <FailureNote compact failure={installError} onClose={() => {

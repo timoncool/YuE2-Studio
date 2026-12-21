@@ -123,6 +123,7 @@ export type CatalogueModel = {
   label?: string;
   name?: string;
   ready: boolean;
+  flash_extra?: { id: 'hoppou_v3' | 'tokenizer'; ready: boolean; missing_bytes: number } | null;
   hissyfilter?: { ready: boolean; missing_bytes: number } | null;
   missing_bytes?: number;
   install_path?: string | null;

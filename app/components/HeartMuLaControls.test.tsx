@@ -19,6 +19,157 @@ const filterTarget = {
 } as const;
 const baseProfile = { id: profileId, ready: true, hissyfilter: { ready: false, missing_bytes: 1_000_000_000 } };
 
+const extraTargets = [
+  { extra: 'hoppou_v3', catalogue: '/v1/music/audio-cpp/models', installPath: '/v1/music/recipes/audio.cpp/install' },
+  { extra: 'tokenizer', catalogue: '/v1/music/recipes/acemusic-cpp/profiles', installPath: '/v1/music/recipes/acemusic-cpp/install' },
+] as const;
+
+it.each(extraTargets)('tracks, cancels and verifies only $extra for the selected profile', async target => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const model = 'ace-flash';
+  const installed = vi.fn();
+  const mutations: unknown[] = [];
+  let installing = false;
+  let ready = false;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const { pathname, search } = new URL(url);
+    if (init?.method) {
+      mutations.push([init.method, pathname + search, JSON.parse(init.body as string)]);
+      if (init.method === 'DELETE') {
+        installing = false;
+        return Response.json({ cancelled: true });
+      }
+      return Response.json({ installing: true }, { status: 202 });
+    }
+    expect(pathname + search).toBe(target.catalogue);
+    return Response.json({ [target.extra === 'tokenizer' ? 'profiles' : 'models']: [{
+      id: model, ready: !installing, installing, install_path: '/base/install',
+      flash_extra: { id: target.extra, ready, missing_bytes: ready ? 0 : 100 },
+      download: installing ? { downloaded_bytes: 40, total_bytes: 100, done: false } : null,
+    }] });
+  });
+  const host = document.createElement('div');
+  let root = createRoot(host);
+  const installer = <AudioCppModelInstall secondary target={{ ...target, label: target.extra }} model={model}
+    bytes={100} language="en" onInstalled={installed} />;
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const click = async () => {
+    await act(async () => host.querySelector('button')!.click());
+    await advance(5);
+  };
+  try {
+    await act(async () => root.render(installer));
+    await advance(5);
+    await click();
+    expect(host.textContent).toContain('Installing ' + target.extra);
+    installing = true;
+    await advance(1_005);
+    expect(host.textContent).toContain('40%');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(installer));
+    await advance(5);
+    expect(host.querySelector('button')?.textContent).toBe('cancelDownload');
+    await click();
+    await click();
+    const start = ['POST', target.installPath + '?extra=' + target.extra, { model }];
+    expect(mutations).toEqual([start, ['DELETE', target.installPath, { model }], start]);
+    expect(installed).not.toHaveBeenCalled();
+    ready = true;
+    await advance(1_005);
+    expect(installed).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toBe('');
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(extraTargets.flatMap(target => [false, true].map(managed => ({ target, managed }))))(
+  'blocks cached actions until a successful refresh for $target.extra (window: $managed)', async ({ target, managed }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const installed = vi.fn();
+  const queryKey = ['catalogue', target.catalogue];
+  const models = ['idle', 'active'].map(id => ({
+    id, ready: id === 'idle', installing: id === 'active',
+    flash_extra: { id: target.extra, ready: false, missing_bytes: 100 },
+  }));
+  queryClient.setQueryData(queryKey, { models });
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>(resolve => { finish = resolve; });
+  const malformed = models.map(model => ({ ...model, ready: true, installing: 'false' }));
+  const fetcher = vi.fn().mockReturnValueOnce(delayed)
+    .mockResolvedValueOnce(Response.json({ models: malformed }))
+    .mockResolvedValueOnce(Response.json({ models: [...models].reverse() }));
+  vi.stubGlobal('fetch', fetcher);
+  const actions = () => [...host.querySelectorAll('button')].map(button => button.textContent)
+    .filter(label => label === 'cancelDownload' || label === 'Install ' + target.extra);
+  try {
+    await act(async () => root.render(<>{models.map(model =>
+      <AudioCppModelInstall key={model.id} model={model.id} target={{ ...target, label: target.extra }}
+        windowRow={managed ? { downloadedLabel: 'Ready', setPendingInstalls: vi.fn(), model } : undefined}
+        language="en" bytes={0} onInstalled={installed} />)}</>));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(actions()).toEqual([]);
+    await act(async () => { finish(Response.json({ error: 'Catalogue unavailable' }, { status: 503 })); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(actions()).toEqual([]);
+    await act(async () => { await queryClient.invalidateQueries({ queryKey }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(actions()).toEqual([]);
+    await act(async () => { await queryClient.invalidateQueries({ queryKey }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(actions()).toEqual(['Install ' + target.extra, 'cancelDownload']);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(extraTargets)('rejects incompatible routes and invalid catalogue rows for $extra', async target => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const installed = vi.fn();
+  const other = extraTargets[target.extra === 'tokenizer' ? 0 : 1];
+  const model = 'ace-flash';
+  const addon = { id: target.extra, ready: false, missing_bytes: 100 };
+  const profile = { id: model, ready: true, flash_extra: addon };
+  try {
+    for (const overrides of [{ catalogue: other.catalogue }, { installPath: other.installPath },
+      { extra: other.extra }, { hissyfilter: true as const }, { installPath: target.installPath + '?extra=other' }]) {
+      act(() => root.render(<AudioCppModelInstall model={model} target={{ ...target, ...overrides, label: target.extra }}
+        language="en" bytes={100} onInstalled={installed} />));
+      expect(host.textContent).toBe('');
+    }
+    for (const row of [{ id: model, ready: true }, { ...profile, id: 'other' }, { ...profile, flash_extra: null },
+      { ...profile, installing: 'false' },
+      { ...profile, flash_extra: { ...addon, id: other.extra } },
+      { ...profile, flash_extra: { ...addon, missing_bytes: -1 } },
+      { ...profile, flash_extra: { ...addon, ready: 'true' } },
+      { ...profile, ready: false, flash_extra: { ...addon, ready: true, missing_bytes: 0 } }]) {
+      act(() => root.render(<AudioCppModelInstall model={model} target={{ ...target, label: target.extra }}
+        language="en" bytes={100} onInstalled={installed}
+        windowRow={{ downloadedLabel: 'Ready', setPendingInstalls: vi.fn(), model: row as typeof profile }} />));
+      expect(host.textContent).toBe('');
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('waits for Hissyfilter independently of the base, restores progress and cancels only that profile', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
