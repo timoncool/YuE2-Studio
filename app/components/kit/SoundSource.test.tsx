@@ -456,7 +456,10 @@ it('shows a failed training media fetch and retries with the already saved recor
   const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
     if (url === '/setup/own-model') return Response.json({ selected: null });
     if (url === '/v1/training') {
-      return Response.json({ datasets: create.mock.calls.length ? [dataset] : [], runs: [], listen: { ready: true } });
+      return Response.json({
+        datasets: create.mock.calls.length ? [dataset] : [], runs: [], listen: { ready: true },
+        recipe_fields: [], recipe_defaults: {}, pack: [], pack_ready: true,
+      });
     }
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
