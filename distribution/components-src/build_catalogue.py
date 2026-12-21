@@ -9,6 +9,7 @@ sequence, address checks) is publish-components.ps1.
 import json
 import re
 import sys
+from copy import deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
@@ -147,6 +148,82 @@ def validate_flash_tools(files):
                         fail(f"files {file_id} ({field}) and {other_id} ({other_field}) overlap on {platform}")
 
 
+def expand_flash_king(files, sets):
+    prefix = "ace-music-flash-lm-king-"
+    present = {key for key in files if key.startswith(prefix)}
+    if not present:
+        return
+    sizes = {"Q4_K_M": 2194256608, "Q8_0": 2833527520, "BF16": 4119343648}
+    expected = {
+        prefix + f"{style}-{quant}".lower(): (style, quant)
+        for style in ("Balance", "Diverse") for quant in sizes
+    }
+    if present != expected.keys():
+        fail(f"Flash King: missing {sorted(expected.keys() - present)}, unexpected {sorted(present - expected.keys())}")
+
+    source = ("https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/"
+              "8a6eb3204b38ac4929d7508afd66509e77cbbcf0/")
+    for file_id, (style, quant) in expected.items():
+        entry = files[file_id]
+        remote_quant = "bf16" if quant == "BF16" else quant
+        filename = f"flash-lm-king-{style.lower()}-{remote_quant}.gguf"
+        if (entry["kind"] != "model" or entry.get("label") != f"ACE Music V1 Flash · King {style} · {quant}"
+                or entry["path"] != f"models/recipes/hotstep-flash/{filename}"
+                or entry["url"] != source + filename
+                or type(entry.get("bytes")) is not int or entry["bytes"] != sizes[quant]):
+            fail(f"file {file_id}: expected King LM {filename} ({sizes[quant]} bytes)")
+        destination = PureWindowsPath(entry["path"])
+        for other_id, other in files.items():
+            if other_id == file_id:
+                continue
+            if other["sha256"] == entry["sha256"] or PureWindowsPath(other["path"]) == destination:
+                fail(f"files {file_id} and {other_id} share a King LM path or digest")
+
+    def keep_control(key):
+        return key not in ("adapter", "adapter_scale", "generate_score") and not key.startswith("abc_sampling_")
+
+    profiles = {profile["id"]: profile for profile in sets.get("hotstep", [])}
+    additions = []
+    for file_id, (style, quant) in expected.items():
+        variant = f"King {style} · {quant}"
+        base_id = "hotstep-flash-" + quant.lower()
+        base = profiles.get(base_id)
+        if not base:
+            fail(f"Flash King: missing base {base_id}")
+        for role, suffix in (("lm", quant.lower()), ("dit", quant.lower()), ("decoder", "f16")):
+            if base["roles"].get(role) != f"ace-music-flash-{role}-{suffix}":
+                fail(f"set hotstep/{base_id}: incorrect {role} for Flash King")
+        profile = deepcopy(base)
+        profile["id"] = "hotstep-flash-king-" + file_id.removeprefix(prefix)
+        profile["roles"]["lm"] = file_id
+        profile["label"] = dict.fromkeys(LANGUAGES, f"ACE Music V1 Flash · HOT-Step-CPP · {variant}")
+        recipe = profile["recipe"]
+        recipe.update(variant=variant, recommended=False, abc=False, adapters=False)
+        needs = [feature for feature in recipe.get("needs", []) if feature != "hot_flash_score_v1"]
+        if "flash-no-abc-v1" not in needs:
+            needs.append("flash-no-abc-v1")
+        recipe["needs"] = needs
+        for key in ("trainer", "adapter_format", "dit_adapter_format", "adapter_runtime",
+                    "adapter_kinds", "hf_queries", "hot_flash_score_v1", "classic_server_revision",
+                    "classic_lyrics_guidance"):
+            recipe.pop(key, None)
+        recipe["groups"].pop("abc", None)
+
+        recipe["fields"] = [field for field in recipe["fields"] if keep_control(field["key"])]
+        retained = {field["key"] for field in recipe["fields"]}
+        for field in recipe["fields"]:
+            if "when" in field and field["when"].get("adapter") == "":
+                del field["when"]["adapter"]
+                if not field["when"]:
+                    del field["when"]
+            if "default_when" in field and field["default_when"]["key"] not in retained:
+                del field["default_when"]
+        for preset in recipe["presets"]:
+            preset["parameters"] = {key: value for key, value in preset["parameters"].items() if keep_control(key)}
+        additions.append(profile)
+    sets["hotstep"].extend(additions)
+
+
 def main():
     published = ROOT / "docs" / "components" / "1" / "components.json"
     if len(sys.argv) != 2:
@@ -242,6 +319,7 @@ def main():
     for table in sorted(HERE.glob("*.json")):
         for engine, engine_sets in json.loads(table.read_text(encoding="utf-8")).get("sets", {}).items():
             sets.setdefault(engine, []).extend(engine_sets)
+    expand_flash_king(files, sets)
     for engine, engine_sets in sets.items():
         if engine not in ROLES:
             fail(f"sets for {engine}: the studio has no roles for this engine")
