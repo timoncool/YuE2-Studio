@@ -458,6 +458,9 @@ impl Downloader {
             return false;
         }
         if asset.kind == AssetKind::Model {
+            if asset.id == "beat-this" && manual_beat_model(download, &self.path_of(asset)).is_some() {
+                return !crate::install_record::under_way(&self.record_of(asset));
+            }
             return true;
         }
         let record = self.record_of(asset);
@@ -1287,7 +1290,7 @@ impl Downloader {
             }).await??;
             if published {
                 let verified = DownloadAsset { verify_model_bytes: true, ..download };
-                // Publication is the commit point: presence alone will suppress every later retry.
+                // Cancellation stops at publication; a failed receipt keeps the installing mark for retry.
                 let finish_receipt = Arc::new(AtomicBool::new(false));
                 return settle_apart(verified, target, record, self.root.clone(), None, false, finish_receipt).await;
             }
@@ -1516,37 +1519,94 @@ fn manual_beat_model(download: DownloadAsset<'_>, target: &Path) -> Option<(Path
     Some((target.with_file_name("manual").join("beat_this.onnx"), bytes, sha256))
 }
 
+#[cfg(windows)]
+fn open_manual_beat(staged: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+
+    // Deny write/delete sharing on the directory until the child handle is open.
+    let mut options = fs::File::options();
+    options.read(true).share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let directory = options.open(staged.parent().unwrap())?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a plain manual directory"));
+    }
+    let file = options.open(staged)?;
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "manual model is a reparse point"));
+    }
+    Ok(file)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn open_manual_beat(staged: &Path) -> io::Result<fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "linux")]
+    use libc::{openat, O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+    #[cfg(target_os = "macos")]
+    const O_DIRECTORY: i32 = 0x100000;
+    #[cfg(target_os = "macos")]
+    const O_NOFOLLOW: i32 = 0x100;
+    #[cfg(target_os = "macos")]
+    const O_CLOEXEC: i32 = 0x1000000;
+    #[cfg(target_os = "macos")]
+    const O_NONBLOCK: i32 = 0x4;
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn openat(fd: i32, path: *const std::ffi::c_char, flags: i32, ...) -> i32;
+    }
+    let directory = fs::File::options().read(true).custom_flags(O_DIRECTORY | O_NOFOLLOW).open(staged.parent().unwrap())?;
+    // The directory descriptor pins the parent even if renamed. Nonblocking open also
+    // lets us reject a FIFO by handle without waiting for a writer.
+    let flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    let fd = unsafe { openat(directory.as_raw_fd(), c"beat_this.onnx".as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh descriptor owned by this call.
+    Ok(unsafe { fs::File::from_raw_fd(fd) })
+}
+
 fn publish_manual_beat(
     download: DownloadAsset<'_>, staged: &Path, target: &Path, bytes: u64, cancel: &AtomicBool,
 ) -> Result<bool> {
     use std::io::Read;
 
-    for path in [staged.parent().context("missing manual directory")?, staged] {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+    let record = crate::install_record::record_path(target);
+    if crate::install_record::under_way(&record) {
+        match fs::symlink_metadata(target) {
+            Ok(metadata) => {
+                anyhow::ensure!(metadata.is_file() && download.matches_file_bytes(target),
+                    "refusing to replace {}", target.display());
+                return Ok(true);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
-        };
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-            anyhow::ensure!(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0, "reparse point: {}", path.display());
         }
-        let regular = if path == staged { metadata.is_file() } else { metadata.is_dir() };
-        anyhow::ensure!(regular && !metadata.is_symlink(), "unexpected file type: {}", path.display());
     }
+    let source = match open_manual_beat(staged) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(source.metadata()?.is_file(), "manual model is not a regular file");
     match fs::symlink_metadata(target) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
         Ok(_) => bail!("refusing to replace {}", target.display()),
     }
     anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
-    let source = fs::File::open(staged)?;
     let mut copy = tempfile::NamedTempFile::new_in(target.parent().context("missing model directory")?)?;
     let limit = bytes.checked_add(1).context("invalid model size")?;
     io::copy(&mut source.take(limit), &mut copy)?;
     anyhow::ensure!(download.matches_file_bytes(copy.path()), "manual model differs from the pinned bytes");
+    anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+    crate::install_record::begin(&record)?;
     anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
     copy.persist_noclobber(target)?;
     Ok(true)
@@ -3676,6 +3736,70 @@ mod tests {
             assert!(downloader.is_selected_verified(DownloadAsset::select_verified(beat)));
             assert_eq!(fs::read(staged).unwrap(), b"abc");
         });
+    }
+
+    #[tokio::test]
+    async fn beat_receipt_failure_retries_without_replacing_the_active_file() {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned());
+        let beat = manual_beat_fixture();
+        let scope = crate::training::LISTEN_SCOPE;
+        let target = downloader.path_of(beat);
+        let record = downloader.record_of(beat);
+        let staged = target.with_file_name("manual").join("beat_this.onnx");
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(&staged, b"abc").unwrap();
+        fs::create_dir(&record).unwrap();
+        assert!(downloader.install_all(scope, &[beat]).await.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"abc");
+        assert!(crate::install_record::under_way(&record));
+        assert!(!downloader.is_installed(beat));
+        fs::remove_dir(&record).unwrap();
+
+        let published = target.with_extension("saved");
+        fs::rename(&target, &published).unwrap();
+        fs::write(&target, b"xyz").unwrap();
+        assert!(downloader.install_all(scope, &[beat]).await.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"xyz");
+        assert!(!record.exists());
+        fs::remove_file(&target).unwrap();
+        fs::rename(published, &target).unwrap();
+        fs::rename(&staged, staged.with_extension("saved")).unwrap();
+        downloader.install_all(scope, &[beat]).await.unwrap();
+        assert!(!crate::install_record::under_way(&record));
+        assert!(downloader.is_selected_verified(DownloadAsset::select_verified(beat)));
+    }
+
+    #[test]
+    fn beat_rejects_linked_manual_directory_even_with_matching_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let other = root.path().join("other");
+        let manual = root.path().join("manual");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("beat_this.onnx"), b"abc").unwrap();
+        #[cfg(windows)]
+        junction::create(&other, &manual).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, &manual).unwrap();
+        let error = open_manual_beat(&manual.join("beat_this.onnx")).unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+        #[cfg(windows)]
+        junction::delete(&manual).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn beat_rejects_fifo_without_a_writer() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let staged = root.path().join("beat_this.onnx");
+        let name = std::ffi::CString::new(staged.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let target = root.path().join("target");
+        let selected = DownloadAsset::select(manual_beat_fixture());
+        let error = publish_manual_beat(selected, &staged, &target, 3, &AtomicBool::new(false)).unwrap_err();
+        assert!(error.to_string().contains("not a regular file"));
+        assert!(!target.exists());
     }
 
     #[tokio::test]
