@@ -1590,6 +1590,7 @@ mod tests {
         }
         assert!(store.hotstep_set_files("hotstep-flash-q8_0")?.len() >= 3);
         let native = store.model_sets("acemusic-cpp")?;
+        let preset_name = if next >= 24 { "acemusic.cpp" } else { "Serveurperso" };
         for variant in ["Q8_0", "BF16", "Q6_K", "Q5_K_M"] {
             let id = format!("acemusic-flash-{}", variant.to_ascii_lowercase());
             let set = native.sets()?.iter().find(|set| set.id == id).context("missing Serveurperso set")?;
@@ -1597,7 +1598,7 @@ mod tests {
             assert_eq!(recipe["variant"], variant);
             assert_eq!(recipe["recommended"], variant == "Q8_0");
             assert_eq!(recipe["default_for_family"], variant == "Q8_0");
-            assert_eq!(recipe["presets"][0]["label"]["ru"], format!("Serveurperso · {variant}"));
+            assert_eq!(recipe["presets"][0]["label"]["ru"], format!("{preset_name} · {variant}"));
             assert_eq!(set.roles.len(), 3);
             for (role, q) in [("lm", variant), ("dit", variant), ("decoder", "F32")] {
                 let file = native.role_file(set, role)?;
@@ -1608,12 +1609,21 @@ mod tests {
         }
         assert!(matches!(store.publish(&old, &old_sig, verify(&old, &old_sig)?, directory).await?,
             Publication::Stale { accepted } if accepted == next));
+        let (cached, _) = read_snapshot(&dir.path().join(SNAPSHOT))?.context("missing or invalid candidate snapshot")?;
+        assert_eq!(cached.sequence, next);
         let restarted = CatalogueStore::new();
         restarted.load_cached(dir.path(), &dir.path().join("retired"))?;
-        assert_eq!(restarted.current().catalogue.sequence, next);
-        assert_eq!(restarted.current().source, "downloaded");
-        assert!(restarted.current().adapter_index().is_some());
-        assert!(restarted.current().community_models().is_some());
+        let active = restarted.current();
+        let embedded = built_in();
+        if next < embedded.catalogue.sequence {
+            assert!(Arc::ptr_eq(&active, &embedded));
+            assert_eq!(active.source, "built-in");
+        } else {
+            assert_eq!(active.catalogue.sequence, next);
+            assert_eq!(active.source, "downloaded");
+        }
+        assert!(active.adapter_index().is_some());
+        assert!(active.community_models().is_some());
         let (backup, _) = read_snapshot(&dir.path().join(PREVIOUS_SNAPSHOT))?.unwrap();
         assert_eq!(backup.sequence, original.catalogue.sequence);
         Ok(())
