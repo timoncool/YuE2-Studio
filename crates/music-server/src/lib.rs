@@ -142,7 +142,7 @@ mod agent_use;
 
 use song_errors::SongError;
 
-use std::{collections::{HashMap, HashSet}, env, fs, net::SocketAddr, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use std::{collections::{HashMap, HashSet}, env, fs, net::SocketAddr, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}}};
 use anyhow::Context;
 use futures_util::StreamExt;
 
@@ -248,6 +248,7 @@ struct AppState {
     assistant_runtime: Arc<assistant_runtime::AssistantRuntime>,
     lyrics_sync: Arc<lyrics_sync::LyricsSync>,
     lyrics_sync_config: Arc<RwLock<lyrics_sync::LyricsSyncConfig>>,
+    karaoke_revision: Arc<AtomicU64>,
     /// Studio Hub: anonymous statistics and the news feed; None when its state file could not be read.
     hub: Option<studio_hub_client::Hub>,
     /// Saved cover looks, filled in from whichever track a cover is for.
@@ -2031,6 +2032,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         model_activation: Arc::default(),
         community_activation: Arc::default(),
         karaoke_activation: Arc::default(),
+        karaoke_revision: Arc::default(),
         own_backbone: Arc::new(RwLock::new(persisted.as_ref().and_then(|settings| settings.own_backbone.clone()))),
         community_downloads,
         rvc_quick: Arc::default(),
@@ -7399,9 +7401,7 @@ async fn ensure_local_recogniser(state: &AppState, config: &lyrics_sync::LyricsS
 async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::LyricsSyncConfig, song_id: &str, title: &str) -> anyhow::Result<()> {
     let ready = |state: &AppState| match config.provider {
         lyrics_sync::AsrProvider::Parakeet => state.lyrics_sync.parakeet_ready(config.runtime, config.whisper_model.as_deref()),
-        lyrics_sync::AsrProvider::Whisper => {
-            state.lyrics_sync.crisper_ready(config.runtime)
-        }
+        lyrics_sync::AsrProvider::Whisper => state.lyrics_sync.whisper_ready(config.runtime, config.whisper_model.as_deref()),
         _ => true,
     };
     if ready(state) {
@@ -7409,18 +7409,17 @@ async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::L
     }
     note_activity(&state.activity, song_id, title, "karaoke", "running", Some("karaoke.downloading".into()), None).await;
     let outcome = async {
-        // CrisperWhisper runs in audio.cpp's server, which the tools share.
-        if config.provider == lyrics_sync::AsrProvider::Whisper {
-            let build = acpp::build_for_runtime(config.runtime)?;
-            if !state.acpp.installed(build) {
-                install_acpp(state, build, "karaoke").await.context("download audio.cpp for CrisperWhisper")?;
-            }
-        }
         let assets = match config.provider {
             lyrics_sync::AsrProvider::Parakeet => karaoke_set("parakeet", config.runtime, config.whisper_model.as_deref())?,
             lyrics_sync::AsrProvider::Whisper => karaoke_set("whisper", config.runtime, config.whisper_model.as_deref())?,
             _ => Vec::new(),
         };
+        if config.provider == lyrics_sync::AsrProvider::Whisper {
+            let build = acpp::build_for_runtime(config.runtime)?;
+            if !state.acpp.installed(build) {
+                install_acpp(state, build, "karaoke").await.context("download audio.cpp for karaoke")?;
+            }
+        }
         let downloader = state.lyrics_sync.downloader();
         let install = downloader.install_all("karaoke", &assets);
         tokio::pin!(install);
@@ -8927,9 +8926,9 @@ fn apply_provider_settings(
                         Some("whisper") => lyrics_sync::AsrProvider::Whisper,
                         Some("parakeet") => lyrics_sync::AsrProvider::Parakeet,
                         _ if sync.provider == lyrics_sync::AsrProvider::Parakeet && installed_parakeet.is_some() => lyrics_sync::AsrProvider::Parakeet,
-                        _ if lyrics_sync.crisper_ready(sync.runtime) => lyrics_sync::AsrProvider::Whisper,
+                        _ if lyrics_sync.whisper_ready(sync.runtime, sync.whisper_model.as_deref()) => lyrics_sync::AsrProvider::Whisper,
                         _ if installed_parakeet.is_some() => lyrics_sync::AsrProvider::Parakeet,
-                        _ if lyrics_sync.crisper_model_ready() => lyrics_sync::AsrProvider::Whisper,
+                        _ if lyrics_sync.whisper_model_ready(sync.whisper_model.as_deref()) => lyrics_sync::AsrProvider::Whisper,
                         _ => sync.provider,
                     },
                 };
@@ -11989,7 +11988,7 @@ async fn write_studio_settings<T>(
             };
             *live.own_backbone.blocking_write() = settings.own_backbone;
             *live.configuration.blocking_write() = settings.configuration;
-            *live.lyrics_sync_config.blocking_write() = settings.lyrics_sync;
+            publish_karaoke_settings(&mut live.lyrics_sync_config.blocking_write(), settings.lyrics_sync, &live.karaoke_revision);
             *live.assistant.blocking_write() = settings.assistant;
             *live.cover_auto.blocking_write() = settings.cover_auto.expect("live settings include cover auto");
             *live.cover_templates.blocking_write() = settings.cover_templates.expect("live settings include cover templates");
@@ -12781,14 +12780,14 @@ async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
         progress["with_model"] = Value::Bool(true);
         if name == "whisper" {
             let runtime = acpp::build_for_runtime(config.runtime);
-            let installed = runtime.as_ref().is_ok_and(|build| state.acpp.installed(*build));
             if let Ok(build) = runtime {
                 let runtime_files = set_progress(state.acpp.downloader(), &acpp::assets(build));
                 for key in ["bytes", "installed_bytes", "files"] {
                     progress[key] = Value::from(progress[key].as_u64().unwrap_or_default() + runtime_files[key].as_u64().unwrap_or_default());
                 }
             }
-            progress["ready"] = Value::Bool(installed && progress["ready"] == true);
+            progress["ready"] = Value::Bool(progress["ready"] == true
+                && state.lyrics_sync.whisper_ready(config.runtime, config.whisper_model.as_deref()));
             let download = separation_download_progress(status.active_download.clone(), acpp_download(&state, "karaoke").await);
             fields.insert("active_download".into(), serde_json::json!(download));
         }
@@ -12801,16 +12800,18 @@ async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
     Json(value)
 }
 
-/// What choosing this recogniser model downloads: a Parakeet's one file, CrisperWhisper's folder.
+/// Only the selectable row quotes the whole variant, never its companion files.
 fn karaoke_variant_bytes(id: &str) -> Option<u64> {
-    let files: Vec<&'static lyrics_sync::Asset> = if [lyrics_sync::PARAKEET_V3, lyrics_sync::PARAKEET_ULTRA].contains(&id) {
-        lyrics_sync::asset(id).into_iter().collect()
-    } else if id == lyrics_sync::CRISPERWHISPER_MODEL {
-        lyrics_sync::crisper_assets().into_iter().filter_map(lyrics_sync::asset).collect()
-    } else {
-        return None;
+    karaoke_variant_bytes_with(id, lyrics_sync::asset)
+}
+
+fn karaoke_variant_bytes_with(id: &str, resolve: impl Fn(&str) -> Option<&'static lyrics_sync::Asset>) -> Option<u64> {
+    let ids = match id {
+        lyrics_sync::PARAKEET_V3 | lyrics_sync::PARAKEET_ULTRA => vec![id],
+        lyrics_sync::CRISPERWHISPER_MODEL | lyrics_sync::QWEN_ASR => lyrics_sync::whisper_assets(Some(id)),
+        _ => return None,
     };
-    Some(files.iter().map(|asset| asset.bytes).sum())
+    ids.into_iter().try_fold(0u64, |total, id| total.checked_add(resolve(id)?.bytes))
 }
 
 /// Every field optional, so a panel that changes one thing changes one thing.
@@ -12822,9 +12823,17 @@ fn karaoke_variant_bytes(id: &str) -> Option<u64> {
 struct KaraokeSettingsRequest {
     enabled: Option<bool>,
     provider: Option<lyrics_sync::AsrProvider>,
+    #[serde(default, deserialize_with = "KaraokeSettingsRequest::whisper_choice")]
     whisper_model: Option<Option<String>>,
     openrouter_model: Option<Option<String>>,
     runtime: Option<lyrics_sync::OnnxFlavour>,
+}
+
+impl KaraokeSettingsRequest {
+    // Omission leaves the choice alone; explicit null selects the default again.
+    fn whisper_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Option<String>>, D::Error> {
+        Option::<String>::deserialize(input).map(Some)
+    }
 }
 
 async fn update_karaoke_settings(
@@ -12852,22 +12861,34 @@ async fn karaoke_remove(
     Json(request): Json<AssistantAssetRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
     let config = state.lyrics_sync_config.read().await.clone();
-    let set = karaoke_set(&request.asset_id, config.runtime, config.whisper_model.as_deref())
-        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-    if !set.is_empty() {
-        for asset in set {
-            let _ = state.lyrics_sync.downloader().remove(asset);
-        }
-        return Ok(Json(state.lyrics_sync.status(&config).await));
-    }
-    let asset = lyrics_sync::asset(&request.asset_id)
-        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("unknown karaoke asset: {}", request.asset_id)))?;
-    state
-        .lyrics_sync
-        .downloader()
-        .remove(asset)
-        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+    remove_karaoke_assets(state.lyrics_sync.downloader(), &request, &config, lyrics_sync::asset)?;
     Ok(Json(state.lyrics_sync.status(&config).await))
+}
+
+fn remove_karaoke_assets(
+    downloader: &downloads::Downloader,
+    request: &AssistantAssetRequest,
+    config: &lyrics_sync::LyricsSyncConfig,
+    resolve: impl Fn(&str) -> Option<&'static lyrics_sync::Asset>,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let mut set = karaoke_request_set(request, config, &resolve)
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+    if set.is_empty() {
+        let asset = resolve(&request.asset_id)
+            .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("unknown karaoke asset: {}", request.asset_id)))?;
+        set.push(asset);
+    }
+    // A runtime DLL can stay loaded while its model weights are free to remove.
+    let mut errors = Vec::new();
+    for asset in set {
+        if let Err(error) = downloader.remove(asset) {
+            errors.push(format!("{}: {error:#}", asset.id));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(api_error(StatusCode::CONFLICT, errors.join("; ")));
+    }
+    Ok(())
 }
 
 fn removal_engine(id: Option<&str>) -> anyhow::Result<separation::Engine> {
@@ -12890,32 +12911,119 @@ async fn remove_separation_model(State(state): State<AppState>, request: Option<
     Ok(Json(serde_json::json!({ "freed_bytes": freed })))
 }
 
-/// Installs a recogniser, not a file.
-///
-/// Parakeet is six downloads and Whisper is two, and which two depends on the
-/// card. Asking a person to work that out from a list of file names - and to
-/// notice that one of them is a runtime - is not a setup screen, it is a quiz.
-/// The whole set is named here, in the order it is used.
+fn karaoke_request_set(
+    request: &AssistantAssetRequest,
+    config: &lyrics_sync::LyricsSyncConfig,
+    resolve: impl Fn(&str) -> Option<&'static lyrics_sync::Asset>,
+) -> anyhow::Result<Vec<&'static lyrics_sync::Asset>> {
+    let name = request.asset_id.as_str();
+    // A provider-only PUT leaves the previous provider's variant in the shared field.
+    let model = match (name, request.model_id.as_deref(), config.whisper_model.as_deref()) {
+        ("whisper", None, Some(lyrics_sync::PARAKEET_V3 | lyrics_sync::PARAKEET_ULTRA | lyrics_sync::PARAKEET_FP32))
+        | ("parakeet", None, Some(lyrics_sync::CRISPERWHISPER_MODEL | lyrics_sync::QWEN_ASR)) => None,
+        (_, explicit, saved) => explicit.or(saved),
+    };
+    match (name, model) {
+        (lyrics_sync::QWEN_ASR | lyrics_sync::QWEN_ALIGNER, _) => anyhow::bail!("choose the Qwen pair through whisper"),
+        ("whisper", None | Some(lyrics_sync::CRISPERWHISPER_MODEL | lyrics_sync::QWEN_ASR)) => {}
+        ("parakeet", None | Some(lyrics_sync::PARAKEET_V3 | lyrics_sync::PARAKEET_ULTRA | lyrics_sync::PARAKEET_FP32)) => {}
+        ("whisper" | "parakeet", Some(id)) => anyhow::bail!("invalid {name} model: {id}"),
+        (_, Some(id)) if request.model_id.is_some() => {
+            let matches_file = match id {
+                lyrics_sync::CRISPERWHISPER_MODEL => lyrics_sync::crisper_assets().contains(&name),
+                lyrics_sync::PARAKEET_V3 | lyrics_sync::PARAKEET_ULTRA | lyrics_sync::PARAKEET_FP32 => {
+                    id == name || lyrics_sync::parakeet_assets(config.runtime, Some(id))?.contains(&name)
+                }
+                _ => false,
+            };
+            anyhow::ensure!(matches_file, "invalid model {id} for karaoke asset: {name}");
+        }
+        _ => {}
+    }
+    karaoke_set_with(name, config.runtime, model, resolve)
+}
+
 fn karaoke_set(name: &str, device: lyrics_sync::OnnxFlavour, whisper_model: Option<&str>) -> anyhow::Result<Vec<&'static lyrics_sync::Asset>> {
+    karaoke_set_with(name, device, whisper_model, lyrics_sync::asset)
+}
+
+fn karaoke_set_with(
+    name: &str,
+    device: lyrics_sync::OnnxFlavour,
+    whisper_model: Option<&str>,
+    resolve: impl Fn(&str) -> Option<&'static lyrics_sync::Asset>,
+) -> anyhow::Result<Vec<&'static lyrics_sync::Asset>> {
     let wanted = match name {
         "parakeet" => Vec::from(lyrics_sync::parakeet_assets(device, whisper_model)?),
-        // CrisperWhisper is a folder of files, useless one file short, so they go together; its server is the tools'
-        "whisper" => lyrics_sync::crisper_assets(),
+        "whisper" => lyrics_sync::whisper_assets(whisper_model),
         _ => Vec::new(),
     };
-    wanted.into_iter().map(|id| lyrics_sync::asset(id).with_context(|| format!("unknown karaoke asset: {id}"))).collect()
+    wanted.into_iter().map(|id| resolve(id).with_context(|| format!("unknown karaoke asset: {id}"))).collect()
+}
+
+// Publish the revision with the config under its write lock. Unrelated settings saves
+// republish every field and must not invalidate an in-flight karaoke installation.
+fn publish_karaoke_settings(
+    current: &mut lyrics_sync::LyricsSyncConfig,
+    next: lyrics_sync::LyricsSyncConfig,
+    revision: &AtomicU64,
+) {
+    if current.provider != next.provider || current.whisper_model != next.whisper_model
+        || current.runtime != next.runtime || current.enabled != next.enabled
+        || current.openrouter_model != next.openrouter_model
+    {
+        revision.fetch_add(1, Ordering::Relaxed);
+    }
+    *current = next;
+}
+
+fn activate_karaoke_install(
+    current: &mut lyrics_sync::LyricsSyncConfig,
+    revision: &AtomicU64,
+    started_at: u64,
+    provider: lyrics_sync::AsrProvider,
+    model: Option<String>,
+) -> bool {
+    if revision.load(Ordering::Relaxed) != started_at {
+        return false;
+    }
+    if current.provider == lyrics_sync::AsrProvider::None {
+        current.provider = provider;
+    }
+    if current.provider == provider && model.is_some() {
+        current.whisper_model = model;
+    }
+    current.enabled = true;
+    true
+}
+
+async fn save_ready_karaoke_selection(
+    sync: &lyrics_sync::LyricsSync,
+    request_id: downloads::RequestId,
+    runtime: lyrics_sync::OnnxFlavour,
+    set: &[&lyrics_sync::Asset],
+    save: impl std::future::Future<Output = SettingsResult<()>>,
+) -> bool {
+    let downloader = sync.downloader();
+    if set.iter().any(|asset| asset.id == lyrics_sync::QWEN_ASR)
+        && !sync.whisper_ready(runtime, Some(lyrics_sync::QWEN_ASR))
+    {
+        downloader.fail_attempt("karaoke", request_id, "Qwen3-ASR and its forced aligner are not ready for karaoke".into());
+        return false;
+    }
+    save_download_selection(downloader, "karaoke", request_id, save).await
 }
 
 async fn karaoke_install(
     State(state): State<AppState>,
     Json(request): Json<AssistantAssetRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
-    let config = state.lyrics_sync_config.read().await.clone();
-    let set = karaoke_set(
-        &request.asset_id,
-        config.runtime,
-        request.model_id.as_deref().or(config.whisper_model.as_deref()),
-    ).map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+    let (config, started_at) = {
+        let config = state.lyrics_sync_config.read().await;
+        (config.clone(), state.karaoke_revision.load(Ordering::Relaxed))
+    };
+    let set = karaoke_request_set(&request, &config, lyrics_sync::asset)
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     if !set.is_empty() {
         // In the background, so the panel keeps answering while half a
         // gigabyte arrives; the whole set is one button, not eight.
@@ -12929,7 +13037,7 @@ async fn karaoke_install(
         if recogniser.is_some() {
             ensure_settings_file_not_corrupt(&state)?;
         }
-        // CrisperWhisper runs in audio.cpp's server, which the tools share and download into their own folder
+        // Both Whisper variants use the tools' shared audio.cpp server.
         let server = if recogniser == Some(lyrics_sync::AsrProvider::Whisper) {
             Some(acpp::build_for_runtime(config.runtime).map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?)
         } else {
@@ -12948,7 +13056,7 @@ async fn karaoke_install(
                         // A shared CUDA library can fail after the audio.cpp archive was installed successfully.
                         downloader.fail_attempt("karaoke", request_id, format!("{error:#}"));
                     }
-                    eprintln!("audio.cpp's server for CrisperWhisper could not be installed: {error:#}");
+                    eprintln!("audio.cpp's server for karaoke could not be installed: {error:#}");
                     return;
                 }
             }
@@ -12958,14 +13066,15 @@ async fn karaoke_install(
                 // appears once it is on disk, without a second trip to Settings.
                 Ok(_) => {
                     if let Some(provider) = recogniser {
-                        save_download_selection(downloader, "karaoke", request_id, persist_studio_settings(&installed_state, |settings| {
-                            let config = &mut settings.lyrics_sync;
-                            if config.provider == lyrics_sync::AsrProvider::None {
-                                config.provider = provider;
-                            }
-                            config.enabled = true;
-                            Ok(())
-                        })).await;
+                        let save = async {
+                            write_studio_settings(&installed_state, None, |settings| {
+                                let activate = activate_karaoke_install(
+                                    &mut settings.lyrics_sync, &installed_state.karaoke_revision, started_at, provider, request.model_id,
+                                );
+                                Ok(((), activate))
+                            }).await.map(|_| ())
+                        };
+                        save_ready_karaoke_selection(&sync, request_id, config.runtime, &set, save).await;
                     }
                 }
             }
@@ -13004,8 +13113,8 @@ async fn recognise_track(
         }
         lyrics_sync::AsrProvider::Whisper => {
             let sync = state.lyrics_sync.clone();
-            let runtime = config.runtime;
-            tokio::task::spawn_blocking(move || sync.crisper_words(runtime, &path, language.as_deref()))
+            let (runtime, variant) = (config.runtime, config.whisper_model.clone());
+            tokio::task::spawn_blocking(move || sync.whisper_words(runtime, variant.as_deref(), &path, language.as_deref()))
                 .await
                 .map_err(|error| anyhow::anyhow!("the recogniser stopped: {error}"))?
         }
@@ -15988,7 +16097,6 @@ fn update_data_root(state: &AppState) -> &std::path::Path {
     state.settings_path.parent().expect("the settings file lies in the data folder")
 }
 
-/// Karaoke hears with Whisper, CrisperWhisper since this release.
 fn karaoke_on_whisper(karaoke: &lyrics_sync::LyricsSyncConfig) -> bool {
     karaoke.enabled && karaoke.provider == lyrics_sync::AsrProvider::Whisper
 }
@@ -16102,9 +16210,8 @@ fn update_plan_now(
             take(Part::Karaoke, runtime, state.lyrics_sync.downloader());
         }
     }
-    // Faster-Whisper of former releases: CrisperWhisper takes its place when karaoke hears with Whisper
     if leftovers.iter().any(|leftover| leftover.what == "faster-whisper" && !leftover.paths.is_empty()) && karaoke_on_whisper(karaoke) {
-        for asset in lyrics_sync::crisper_assets().into_iter().filter_map(lyrics_sync::asset) {
+        for asset in lyrics_sync::whisper_assets(karaoke.whisper_model.as_deref()).into_iter().filter_map(lyrics_sync::asset) {
             take(Part::Karaoke, asset, state.lyrics_sync.downloader());
         }
     }
@@ -16266,7 +16373,7 @@ async fn run_update(state: &AppState, rows: &[update_screen::Row], hint: &mut Op
     let demucs_ready = htdemucs_installed(state, separation);
     let midi_ready = !midi::SIZES.iter().any(|size| state.midi.model_installed(size)) || tool_device::build("midi", midi).is_ok_and(|build| state.acpp.installed(build));
     let tempo_ready = !state.training.listen_ready() || state.lyrics_sync.onnxruntime_library().is_some();
-    let whisper_ready = !karaoke_on_whisper(&karaoke) || state.lyrics_sync.crisper_ready(karaoke.runtime);
+    let whisper_ready = !karaoke_on_whisper(&karaoke) || state.lyrics_sync.whisper_ready(karaoke.runtime, karaoke.whisper_model.as_deref());
     tokio::task::spawn_blocking(move || {
         let mut gone = vec!["parakeet-onnx"];
         if whisper_ready {
@@ -16296,18 +16403,20 @@ async fn setup_update_seen(State(state): State<AppState>) -> Result<Json<Value>,
 async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesResponse> {
     let primary_installed = state.music_server.health().await;
     let parakeet_installed = state.lyrics_sync.parakeet_any_ready();
-    let whisper_installed = state.lyrics_sync.crisper_model_ready();
+    let whisper_model = state.lyrics_sync_config.read().await.whisper_model.clone();
+    let whisper_installed = state.lyrics_sync.whisper_model_ready(whisper_model.as_deref());
     let assistant = state.assistant.read().await.clone();
     let assistant_installed = assistant.available();
     let cli_agents = tokio::task::spawn_blocking(providers::cli_agent::detect).await.unwrap_or_default();
     let catalog = state.openrouter_catalog.read().await.catalog.clone().or_else(load_cached_catalog);
     Json(CapabilitiesResponse {
-        engines: capability_engines_with(primary_installed, parakeet_installed, whisper_installed, assistant_installed, &cli_agents, catalog.as_ref()),
+        engines: capability_engines_with(primary_installed, parakeet_installed, whisper_installed, whisper_model.as_deref(),
+            assistant_installed, &cli_agents, catalog.as_ref()),
     })
 }
 
 fn capability_engines(primary_installed: bool) -> Vec<EngineDescriptor> {
-    capability_engines_with(primary_installed, false, false, false, &[], None)
+    capability_engines_with(primary_installed, false, false, None, false, &[], None)
 }
 
 /// The engines the studio can offer, including the local ones it only has when
@@ -16318,6 +16427,7 @@ fn capability_engines_with(
     primary_installed: bool,
     parakeet_installed: bool,
     whisper_installed: bool,
+    whisper_model: Option<&str>,
     assistant_installed: bool,
     cli_agents: &[providers::cli_agent::Detected],
     catalog: Option<&providers::openrouter::CapabilityCatalog>,
@@ -16342,7 +16452,11 @@ fn capability_engines_with(
         // choice, it was a shrug.
         EngineDescriptor {
             id: "whisper".into(),
-            display_name: "CrisperWhisper 2.0 Turbo (local)".into(),
+            display_name: if whisper_model == Some(lyrics_sync::QWEN_ASR) {
+                "Qwen3-ASR 0.6B Q8_0 + ForcedAligner (local)".into()
+            } else {
+                "CrisperWhisper 2.0 Turbo (local)".into()
+            },
             capabilities: vec![Capability::SpeechToText],
             execution_mode: ExecutionMode::Local,
             installed: whisper_installed,
@@ -16824,7 +16938,7 @@ async fn time_recovered_paid_lyrics(
 ) -> anyhow::Result<()> {
     let ready = match config.provider {
         lyrics_sync::AsrProvider::Parakeet => state.lyrics_sync.parakeet_ready(config.runtime, config.whisper_model.as_deref()),
-        lyrics_sync::AsrProvider::Whisper => state.lyrics_sync.crisper_ready(config.runtime),
+        lyrics_sync::AsrProvider::Whisper => state.lyrics_sync.whisper_ready(config.runtime, config.whisper_model.as_deref()),
         _ => false,
     };
     if !ready { return Ok(()); }
@@ -25829,12 +25943,21 @@ mod tests {
     }
 
     #[test]
+    fn karaoke_qwen_capabilities_keep_the_whisper_slot() {
+        let engines = capability_engines_with(false, false, true, Some(lyrics_sync::QWEN_ASR), false, &[], None);
+        let recognisers: Vec<_> = engines.iter().filter(|engine| engine.capabilities.contains(&Capability::SpeechToText)).collect();
+        assert_eq!(recognisers.iter().map(|engine| engine.id.as_str()).collect::<Vec<_>>(), ["whisper", "parakeet", "openrouter"]);
+        assert!(recognisers[0].display_name.contains("Qwen3-ASR"));
+        assert!(recognisers[0].installed);
+    }
+
+    #[test]
     fn cloud_music_is_advertised_only_with_a_music_model_in_the_catalog() {
         let has_music = |engines: &[EngineDescriptor]| engines.iter().find(|engine| engine.id == "openrouter")
             .unwrap().capabilities.contains(&Capability::MusicGeneration);
         assert!(!has_music(&capability_engines(false)));
         let catalog = providers::openrouter::CapabilityCatalog::parse(r#"{"data":[{"id":"test/song","name":"Song generator","description":"Music generation","architecture":{"input_modalities":["text"],"output_modalities":["audio"]}}]}"#).unwrap();
-        let after_refresh = CapabilitiesResponse { engines: capability_engines_with(false, false, false, false, &[], Some(&catalog)) };
+        let after_refresh = CapabilitiesResponse { engines: capability_engines_with(false, false, false, None, false, &[], Some(&catalog)) };
         assert!(has_music(&after_refresh.engines));
         // The music engine, two recognisers, the local assistant and
         // OpenRouter: everything listed is something the studio can actually do.
@@ -25861,7 +25984,7 @@ mod tests {
                 features: Vec::new(),
             },
         ];
-        let engines = capability_engines_with(false, false, false, false, &detected, None);
+        let engines = capability_engines_with(false, false, false, None, false, &detected, None);
         assert_eq!(engines.len(), 7);
         let claude = engines.iter().find(|engine| engine.id == "cli-claude").expect("the detected CLI is listed");
         assert_eq!(claude.display_name, "Claude Code (agent CLI)");
@@ -25891,6 +26014,249 @@ mod tests {
         assert!(karaoke_variant_bytes(lyrics_sync::PARAKEET_FP32).is_none(), "fp32 is no choice of its own any more");
         assert!(karaoke_variant_bytes("transcribe-engine").is_none());
         assert!(karaoke_variant_bytes("onnxruntime").is_none());
+    }
+
+    fn karaoke_fixture_asset(id: &str) -> Option<&'static downloads::Asset> {
+        const ASR: downloads::Asset = downloads::Asset {
+            id: lyrics_sync::QWEN_ASR,
+            label: "ASR",
+            kind: downloads::AssetKind::Model,
+            url: "https://example.invalid/asr.gguf",
+            relative_path: "models/qwen3-karaoke/qwen3-asr-0.6b-q8_0.gguf",
+            bytes: 11,
+            unzip_into: None,
+            marker: "",
+            pick: &[],
+            vram_gb: None,
+            note: "",
+        };
+        const ALIGNER: downloads::Asset = downloads::Asset {
+            id: lyrics_sync::QWEN_ALIGNER,
+            label: "Aligner",
+            url: "https://example.invalid/aligner.gguf",
+            relative_path: "models/qwen3-karaoke/qwen3-forced-aligner-0.6b-q8_0.gguf",
+            bytes: 17,
+            ..ASR
+        };
+        match id {
+            lyrics_sync::QWEN_ASR => Some(&ASR),
+            lyrics_sync::QWEN_ALIGNER => Some(&ALIGNER),
+            _ => lyrics_sync::asset(id),
+        }
+    }
+
+    #[test]
+    fn karaoke_qwen_saved_choice_and_explicit_model_resolve_the_same_pair_once() {
+        use lyrics_sync::{CRISPERWHISPER_MODEL, QWEN_ALIGNER, QWEN_ASR};
+        let put: KaraokeSettingsRequest = serde_json::from_value(serde_json::json!({
+            "provider": "whisper", "whisper_model": QWEN_ASR
+        })).unwrap();
+        let config = lyrics_sync::LyricsSyncConfig {
+            provider: put.provider.unwrap(), whisper_model: put.whisper_model.unwrap(), ..Default::default()
+        }.migrated();
+        let saved: AssistantAssetRequest = serde_json::from_value(serde_json::json!({"asset_id": "whisper"})).unwrap();
+        let explicit: AssistantAssetRequest = serde_json::from_value(serde_json::json!({
+            "asset_id": "whisper", "model_id": QWEN_ASR
+        })).unwrap();
+        let legacy = lyrics_sync::LyricsSyncConfig::default();
+        let crisper = AssistantAssetRequest { asset_id: "whisper".into(), model_id: Some(CRISPERWHISPER_MODEL.into()) };
+        for (request, settings) in [(&saved, &legacy), (&crisper, &config)] {
+            let set = karaoke_request_set(request, settings, karaoke_fixture_asset).unwrap();
+            assert_eq!(set.iter().map(|asset| asset.id).collect::<Vec<_>>(), lyrics_sync::crisper_assets());
+        }
+        let root = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(root.path().to_owned());
+        for set in [
+            karaoke_set_with("whisper", config.runtime, config.whisper_model.as_deref(), karaoke_fixture_asset).unwrap(),
+            karaoke_request_set(&saved, &config, karaoke_fixture_asset).unwrap(),
+            karaoke_request_set(&explicit, &legacy, karaoke_fixture_asset).unwrap(),
+        ] {
+            assert_eq!(set.iter().map(|asset| asset.id).collect::<Vec<_>>(), [QWEN_ASR, QWEN_ALIGNER]);
+            let progress = set_progress(&downloader, &set);
+            assert_eq!(progress["files"], 2);
+            assert_eq!(progress["bytes"], 28);
+        }
+        assert_eq!(karaoke_variant_bytes_with(QWEN_ASR, karaoke_fixture_asset), Some(28));
+        assert_eq!(karaoke_variant_bytes_with(QWEN_ALIGNER, karaoke_fixture_asset), None);
+    }
+
+    #[test]
+    fn karaoke_qwen_invalid_or_incomplete_pair_never_removes_crisper_or_parakeet() {
+        use lyrics_sync::{CRISPERWHISPER_MODEL, PARAKEET_V3, QWEN_ALIGNER, QWEN_ASR};
+        let root = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(root.path().to_owned());
+        let path = |id| downloader.path_of(karaoke_fixture_asset(id).unwrap());
+        for id in [CRISPERWHISPER_MODEL, PARAKEET_V3, QWEN_ASR, QWEN_ALIGNER] {
+            std::fs::create_dir_all(path(id).parent().unwrap()).unwrap();
+            std::fs::write(path(id), id).unwrap();
+        }
+        let config = lyrics_sync::LyricsSyncConfig::default();
+        let pair = AssistantAssetRequest { asset_id: "whisper".into(), model_id: Some(QWEN_ASR.into()) };
+        let saved = lyrics_sync::LyricsSyncConfig {
+            provider: lyrics_sync::AsrProvider::Whisper, whisper_model: Some(QWEN_ASR.into()), ..Default::default()
+        };
+        let implicit = AssistantAssetRequest { asset_id: "whisper".into(), model_id: None };
+        for missing in [&[QWEN_ASR, QWEN_ALIGNER][..], &[QWEN_ASR], &[QWEN_ALIGNER]] {
+            let incomplete = |id: &str| karaoke_fixture_asset(id).filter(|asset| !missing.contains(&asset.id));
+            assert!(karaoke_request_set(&pair, &config, incomplete).is_err());
+            assert!(karaoke_request_set(&implicit, &saved, incomplete).is_err());
+            assert_eq!(karaoke_variant_bytes_with(QWEN_ASR, incomplete), None);
+            assert_eq!(remove_karaoke_assets(&downloader, &pair, &config, incomplete).unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        for (asset, model) in [
+            ("whisper", Some("bad-id")), ("whisper", Some(QWEN_ALIGNER)), ("parakeet", Some(QWEN_ASR)),
+            ("parakeet", Some(QWEN_ALIGNER)), (QWEN_ALIGNER, None), (QWEN_ASR, None), (PARAKEET_V3, Some(QWEN_ASR)),
+        ] {
+            let request = AssistantAssetRequest { asset_id: asset.into(), model_id: model.map(String::from) };
+            assert_eq!(remove_karaoke_assets(&downloader, &request, &config, karaoke_fixture_asset).unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        assert!(path(QWEN_ASR).is_file() && path(QWEN_ALIGNER).is_file());
+        assert!(remove_karaoke_assets(&downloader, &pair, &config, karaoke_fixture_asset).is_ok());
+        assert!(!path(QWEN_ASR).exists() && !path(QWEN_ALIGNER).exists());
+        for id in [CRISPERWHISPER_MODEL, PARAKEET_V3] {
+            assert_eq!(std::fs::read_to_string(path(id)).unwrap(), id);
+        }
+        let single = AssistantAssetRequest { asset_id: PARAKEET_V3.into(), model_id: None };
+        assert!(remove_karaoke_assets(&downloader, &single, &saved, karaoke_fixture_asset).is_ok());
+        assert!(!path(PARAKEET_V3).exists());
+    }
+
+    #[test]
+    fn karaoke_individual_files_accept_their_model_but_never_a_qwen_or_invalid_id() {
+        use lyrics_sync::{CRISPERWHISPER_MODEL, PARAKEET_V3, QWEN_ALIGNER, QWEN_ASR};
+        let root = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(root.path().to_owned());
+        let config = lyrics_sync::LyricsSyncConfig {
+            runtime: lyrics_sync::OnnxFlavour::Cpu, whisper_model: Some(QWEN_ASR.into()), ..Default::default()
+        };
+        let companion = lyrics_sync::crisper_assets().into_iter().find(|id| *id != CRISPERWHISPER_MODEL).unwrap();
+        for (asset, model) in [(PARAKEET_V3, PARAKEET_V3), (companion, CRISPERWHISPER_MODEL)] {
+            let path = downloader.path_of(karaoke_fixture_asset(asset).unwrap());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"file").unwrap();
+            let mut request = AssistantAssetRequest { asset_id: asset.into(), model_id: None };
+            for invalid in ["unknown", QWEN_ASR, QWEN_ALIGNER] {
+                request.model_id = Some(invalid.into());
+                assert!(karaoke_request_set(&request, &config, karaoke_fixture_asset).is_err());
+                assert_eq!(remove_karaoke_assets(&downloader, &request, &config, karaoke_fixture_asset).unwrap_err().0, StatusCode::BAD_REQUEST);
+                assert!(path.exists());
+            }
+            request.model_id = Some(model.into());
+            assert!(karaoke_request_set(&request, &config, karaoke_fixture_asset).unwrap().is_empty());
+            assert!(remove_karaoke_assets(&downloader, &request, &config, karaoke_fixture_asset).is_ok());
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn karaoke_provider_only_switch_ignores_the_other_providers_saved_variant() {
+        use lyrics_sync::{AsrProvider, OnnxFlavour, PARAKEET_ULTRA, QWEN_ASR};
+        let mut settings = settings_for_save_test();
+        settings.lyrics_sync.runtime = OnnxFlavour::Cpu;
+        for (previous, saved, name) in [
+            (AsrProvider::Parakeet, PARAKEET_ULTRA, "whisper"),
+            (AsrProvider::Whisper, QWEN_ASR, "parakeet"),
+        ] {
+            settings.lyrics_sync.provider = previous;
+            settings.lyrics_sync.whisper_model = Some(saved.into());
+            let put = serde_json::from_value(serde_json::json!({"provider": name})).unwrap();
+            let config = apply_karaoke_settings(&mut settings, put);
+            assert_eq!(config.whisper_model.as_deref(), Some(saved));
+            let request = AssistantAssetRequest { asset_id: name.into(), model_id: None };
+            let implicit = karaoke_request_set(&request, &config, karaoke_fixture_asset).unwrap();
+            let default = karaoke_set(name, config.runtime, None).unwrap();
+            assert!(!implicit.is_empty());
+            assert!(implicit.iter().map(|asset| asset.id).eq(default.iter().map(|asset| asset.id)));
+            let explicit = AssistantAssetRequest { model_id: Some(saved.into()), ..request };
+            assert!(karaoke_request_set(&explicit, &config, karaoke_fixture_asset).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn karaoke_qwen_unusable_pair_fails_the_completed_attempt_before_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let sync = lyrics_sync::LyricsSync::new(root.path());
+        let downloader = sync.downloader();
+        let runtime = lyrics_sync::OnnxFlavour::Cpu;
+        let set = karaoke_set_with("whisper", runtime, Some(lyrics_sync::QWEN_ASR), karaoke_fixture_asset).unwrap();
+        let asr = downloader.path_of(set[0]);
+        std::fs::create_dir_all(asr.parent().unwrap()).unwrap();
+        std::fs::write(&asr, b"one file").unwrap();
+        std::fs::hard_link(&asr, downloader.path_of(set[1])).unwrap();
+        assert!(set.iter().all(|asset| downloader.is_installed(asset)));
+        let request_id = downloader.reserve_attempt();
+        downloader.install_all_for_attempt("karaoke", request_id, &set, None).await.unwrap();
+        let completed = downloader.active_for("karaoke").await.unwrap();
+        assert!(completed.done && completed.error.is_none());
+        assert!(!save_ready_karaoke_selection(&sync, request_id, runtime, &set, async {
+            panic!("an unusable pair must not activate karaoke")
+        }).await);
+        let failed = downloader.active_for("karaoke").await.unwrap();
+        assert!(failed.done && failed.error.unwrap().contains("Qwen3-ASR"));
+    }
+
+    #[test]
+    fn karaoke_parakeet_removes_weights_even_when_the_runtime_cannot_be_removed() {
+        const RUNTIME: downloads::Asset = downloads::Asset {
+            id: "transcribe-engine", label: "Runtime", kind: downloads::AssetKind::Runtime,
+            url: "https://example.invalid/runtime.dll", relative_path: "runtime.dll",
+            bytes: 1, unzip_into: None, marker: "", pick: &[], vram_gb: None, note: "",
+        };
+        let root = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(root.path().to_owned());
+        // A directory at a file path makes remove_file fail on every platform.
+        std::fs::create_dir(downloader.path_of(&RUNTIME)).unwrap();
+        let model = lyrics_sync::asset(lyrics_sync::PARAKEET_V3).unwrap();
+        let path = downloader.path_of(model);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"weights").unwrap();
+        let config = lyrics_sync::LyricsSyncConfig { runtime: lyrics_sync::OnnxFlavour::Cpu, ..Default::default() };
+        let request = AssistantAssetRequest { asset_id: "parakeet".into(), model_id: Some(model.id.into()) };
+        let resolve = |id: &str| if id == model.id { Some(model) } else { Some(&RUNTIME) };
+        let (status, Json(error)) = remove_karaoke_assets(&downloader, &request, &config, resolve).unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(error.error.contains(RUNTIME.id));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn karaoke_qwen_activation_respects_a_later_choice() {
+        use lyrics_sync::{AsrProvider::Whisper, QWEN_ASR};
+        let revision = AtomicU64::new(0);
+        let mut current = lyrics_sync::LyricsSyncConfig { provider: Whisper, enabled: false, ..Default::default() };
+        let started_at = revision.load(Ordering::Relaxed);
+        let unchanged = current.clone();
+        publish_karaoke_settings(&mut current, unchanged, &revision);
+        assert!(activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
+        assert_eq!(current.whisper_model.as_deref(), Some(QWEN_ASR));
+        assert!(current.enabled);
+
+        let started_at = revision.load(Ordering::Relaxed);
+        let disabled = lyrics_sync::LyricsSyncConfig { enabled: false, ..current.clone() };
+        publish_karaoke_settings(&mut current, disabled, &revision);
+        assert!(!activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
+        assert!(!current.enabled);
+    }
+
+    #[test]
+    fn karaoke_qwen_install_cannot_override_a_change_back_to_the_original_default() {
+        use lyrics_sync::{AsrProvider::Whisper, CRISPERWHISPER_MODEL, QWEN_ASR};
+        let mut settings = settings_for_save_test();
+        settings.lyrics_sync = lyrics_sync::LyricsSyncConfig {
+            provider: Whisper, enabled: false, whisper_model: None, ..Default::default()
+        };
+        let revision = AtomicU64::new(0);
+        let mut current = settings.lyrics_sync.clone();
+        let started_at = revision.load(Ordering::Relaxed);
+        for model in [Some(CRISPERWHISPER_MODEL), None] {
+            let put = serde_json::from_value(serde_json::json!({"whisper_model": model})).unwrap();
+            let next = apply_karaoke_settings(&mut settings, put);
+            publish_karaoke_settings(&mut current, next, &revision);
+            assert_eq!(current.whisper_model.as_deref(), model);
+        }
+        assert!(!activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
+        assert_eq!(current.whisper_model, None);
+        assert!(!current.enabled);
     }
 
     #[test]
