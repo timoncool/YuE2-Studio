@@ -273,6 +273,40 @@ describe('separator on the models page', () => {
     expect(writes('runtime/install')).toEqual([{ asset_id: 'roformer' }]);
   });
 
+  it.each([false, true])('rechecks a conflicting legacy engine before acting (downloading: %s)', async downloading => {
+    vi.useFakeTimers();
+    const external = { ...settings, engine: 'roformer', stems: ['vocals'] };
+    await showSeparator({
+      engines: undefined, settings: { engine: 'htdemucs', runtime: 'cpu' },
+      active_download: downloading ? { done: false, downloaded_bytes: 1, total_bytes: 10 } : null,
+    }, external);
+    expect(choice('HT-Demucs')?.getAttribute('aria-pressed')).toBe('true');
+    const unavailable = vi.fn(async () => response({ error: 'runtime unavailable' }, 503));
+    readStatus = unavailable;
+    await pick('separationRuntimeGpu');
+    expect(unavailable).toHaveBeenCalled();
+    expect(button('download')).toBeNull();
+    expect(button('remove')).toBeNull();
+    expect(choice('separationRuntimeGpu')).toBeUndefined();
+    if (downloading) expect(button('cancelDownload')?.disabled).toBe(false);
+    await pick('Mel-Band RoFormer');
+    expect(writes('settings')).toEqual([]);
+    expect(writes('remove')).toEqual([]);
+
+    readStatus = undefined;
+    status.settings = { engine: external.engine, runtime: external.runtime };
+    status.active_download = null;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(choice('Mel-Band RoFormer')?.getAttribute('aria-pressed')).toBe('true');
+    expect(writes('settings')).toEqual([]);
+    await act(async () => button('remove')!.click());
+    expect(writes('remove')).toEqual([{ asset_id: 'roformer' }]);
+    await pick('separationRuntimeGpu');
+    expect(writes('settings')).toEqual([{ ...external, runtime: 'cuda' }]);
+    await start();
+    expect(writes('runtime/install')).toEqual([{ asset_id: 'roformer' }]);
+  });
+
   it('restores M, preserves the stem subset on a device change and resets it for S and SW', async () => {
     await showSeparator();
     expect(choice('DeFormer M')?.getAttribute('aria-pressed')).toBe('true');

@@ -308,7 +308,12 @@ export const OptionalGroup: React.FC<{
           const response = await fetch(settingsUrl, { headers: SELF_READ });
           if (!response.ok) throw new Error(await errorMessage(response));
           const full: OptionalStatus['settings'] = await response.json();
-          if (!full || !Array.isArray(full.stems) || full.engine !== saved.engine) {
+          if (full && full.engine !== saved.engine) {
+            // Another window changed the engine. Its runtime set must be read before any action.
+            setSeparatorConfirmed(false);
+            return;
+          }
+          if (!full || !Array.isArray(full.stems)) {
             throw new Error('Invalid separation settings');
           }
           saved = full;
