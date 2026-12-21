@@ -5057,6 +5057,9 @@ fn add_training_resume(training: &training::Training, run: &training::Run, value
     } else {
         training.resume_point(&run.id).map(|(step, _)| step)
     };
+    if training.low_vram_retry_ready(run) {
+        value["low_vram_retry_ready"] = true.into();
+    }
     match point {
         Ok(step) => value["resume_step"] = serde_json::json!(step),
         Err(reason) => value["resume_refused"] = serde_json::json!(reason),
@@ -6070,6 +6073,56 @@ fn trainer_ready(state: &AppState) -> Result<(), String> {
 
 const TRAINING_NEEDS_CUDA: &str = "training runs on an NVIDIA card with CUDA only, and this machine has none";
 
+#[test]
+fn low_vram_api_accepts_steps_or_explicit_retry() {
+    let parse = serde_json::from_str::<ContinueTraining>;
+    assert!(matches!(parse(r#"{"steps":250}"#), Ok(ContinueTraining::Steps(250))));
+    assert!(matches!(parse(r#"{"retry_low_vram":true}"#), Ok(ContinueTraining::RetryLowVram)));
+}
+
+#[test]
+fn low_vram_api_rejects_missing_ambiguous_and_invalid_actions() {
+    for body in [
+        r#"{}"#,
+        r#"{"steps":250,"retry_low_vram":true}"#,
+        r#"{"retry_low_vram":true,"steps":250}"#,
+        r#"{"steps":250,"retry_low_vram":false}"#,
+        r#"{"steps":250,"retry_low_vram":null}"#,
+        r#"{"retry_low_vram":true,"steps":null}"#,
+        r#"{"steps":250,"retry_low_vram":"true"}"#,
+        r#"{"steps":null}"#,
+        r#"{"steps":"250"}"#,
+        r#"{"retry_low_vram":null}"#,
+        r#"{"retry_low_vram":false}"#,
+        r#"{"retry_low_vram":1}"#,
+        r#"{"retry_low_vram":"true"}"#,
+        r#""retry_low_vram""#,
+    ] {
+        assert!(serde_json::from_str::<ContinueTraining>(body).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn low_vram_api_refuses_flash_and_unprepared_runs_without_blocking_steps() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let training = training::Training::new(temp.path(), PRIMARY_MUSIC_ENGINE_ID);
+    let flash = flash_resume_api_run(training::flash::Target::Dit);
+    let mut yue = flash.clone();
+    yue.engine = PRIMARY_MUSIC_ENGINE_ID.into();
+    yue.flash_settings = None;
+    yue.status = training::RunStatus::Cancelled;
+    for run in [&flash, &yue] {
+        let (status, _) = ContinueTraining::RetryLowVram.check(&training, run).unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(ContinueTraining::Steps(250).check(&training, run).is_ok());
+        let mut value = serde_json::json!({});
+        add_training_resume(&training, run, &mut value);
+        assert!(value.get("low_vram_retry_ready").is_none());
+        assert!(value.get("resume_refused").is_some());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn flash_resume_api_run(target: training::flash::Target) -> training::Run {
     serde_json::from_value(serde_json::json!({
@@ -6304,9 +6357,29 @@ fn card_busy_training(what: &str) -> (StatusCode, Json<ApiError>) {
 }
 
 #[derive(Deserialize)]
-struct ContinueTraining {
+#[serde(rename_all = "snake_case")]
+enum ContinueTraining {
     /// The steps the run is to reach in all.
-    steps: u32,
+    Steps(u32),
+    #[serde(deserialize_with = "require_low_vram_retry")]
+    RetryLowVram,
+}
+
+fn require_low_vram_retry<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(())
+    } else {
+        Err(serde::de::Error::custom("retry_low_vram must be true"))
+    }
+}
+
+impl ContinueTraining {
+    fn check(&self, training: &training::Training, run: &training::Run) -> Result<(), (StatusCode, Json<ApiError>)> {
+        if matches!(self, Self::RetryLowVram) && !training.low_vram_retry_ready(run) {
+            return Err(api_error(StatusCode::CONFLICT, "Low VRAM retry is not available for this run".into()));
+        }
+        Ok(())
+    }
 }
 
 async fn continue_flash_if_recording(
@@ -6321,15 +6394,16 @@ async fn continue_flash_if_recording(
     }))
 }
 
-/// Trains a finished or stopped run further from its latest checkpoint.
+/// Continues from a checkpoint or retries a failed run with less video memory.
 async fn continue_training(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<ContinueTraining>) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
     let _exclusive = state.engine_use.try_write().map_err(|_| api_error(StatusCode::CONFLICT, "the engine is in use; continue training once it is idle".into()))?;
     card_free_for_training(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
     let saved = state.training.run(&id).map_err(training_error)?;
-    if let Some(result) = continue_flash_if_recording(
-        &saved, state.training.continue_flash(&state, &id, input.steps),
-    ).await {
-        return result;
+    input.check(&state.training, &saved)?;
+    if let ContinueTraining::Steps(steps) = input {
+        if let Some(result) = continue_flash_if_recording(&saved, state.training.continue_flash(&state, &id, steps)).await {
+            return result;
+        }
     }
     // Community GGUF / FTW runs never used a 3B decoder. Resuming one must
     // not depend on which generation set is selected or installed today.
@@ -6339,12 +6413,13 @@ async fn continue_training(State(state): State<AppState>, Path(id): Path<String>
     } else {
         set_engine_models(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?.companion
     };
-    state
-        .training
-        .continue_run(Some(engine_bundle_root()), companion, &id, input.steps, card_hooks(&state).await)
-        .await
-        .map(Json)
-        .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))
+    let libraries = Some(engine_bundle_root());
+    let card = card_hooks(&state).await;
+    let result = match input {
+        ContinueTraining::Steps(steps) => state.training.continue_run(libraries, companion, &id, steps, card).await,
+        ContinueTraining::RetryLowVram => state.training.retry_low_vram(libraries, companion, &id, card).await,
+    };
+    result.map(Json).map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))
 }
 
 async fn cancel_training(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
