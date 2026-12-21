@@ -197,7 +197,6 @@ fn contains_path(text: &str) -> bool {
     }) {
         return true;
     }
-    // A slash inside a meter, note duration or chord is not a path root.
     text.match_indices(['/', '\\']).any(|(index, separator)| {
         let before = &text[..index];
         let after = &text[index + 1..];
@@ -211,8 +210,35 @@ fn contains_path(text: &str) -> bool {
         if before.ends_with(['.', '~']) {
             return true;
         }
-        if separator == "\\" && !after.contains('\\') {
-            return false;
+        if separator == "\\" {
+            return name.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        }
+        let component = name.split(|c: char| c.is_whitespace() || matches!(c, '/' | '\\' | '"' | '|'))
+            .next().unwrap();
+        let pitch = |c: char| matches!(c, 'A'..='G' | 'a'..='g');
+        // A slash chord has a pitched root and bass, regardless of the
+        // quality symbol immediately before the slash (C+/E, B°/D).
+        let bass = component.strip_suffix(['#', 'b', '♯', '♭']).unwrap_or(component);
+        if bass.len() == 1 && bass.starts_with(pitch) {
+            let chord = before.rsplit(['"', ' ', '|', '/']).next().unwrap();
+            if chord.starts_with(pitch) {
+                return false;
+            }
+        }
+        // Detect relative filenames, but not a note length followed by
+        // the next staccato note (C/2.D/2).
+        if let Some((stem, suffix)) = component.rsplit_once('.') {
+            let staccato = stem.bytes().all(|b| b.is_ascii_digit())
+                && suffix.starts_with(pitch) && suffix[1..].bytes().all(|b| b.is_ascii_digit());
+            if !staccato && suffix.starts_with(char::is_alphanumeric) {
+                return true;
+            }
+        }
+        if name[component.len()..].starts_with('/')
+            && component.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            && component.chars().any(|c| c.is_alphabetic() && !pitch(c) && !matches!(c, 'x' | 'X' | 'z' | 'Z'))
+        {
+            return true;
         }
         let prefix = before.trim_end_matches([',', '\'']);
         prefix.chars().next_back().is_none_or(|c| {
@@ -403,7 +429,9 @@ mod tests {
     #[test]
     fn rejects_paths_in_plan_metadata_and_score_comments_but_not_notation() {
         for path in [r"C:\Users\artist\demo.wav", "D:/samples/file", r"\\host\share\clip",
-            "/home/user/demo", "file:///tmp/test", "../private/model", "~/Music/demo"] {
+            "/home/user/demo", "file:///tmp/test", "../private/model", "~/Music/demo",
+            r"adapters\voice.safetensors", r"adapters\voice", "models/recipes/private.gguf",
+            "samples/take.wav", "cache/声音.flac", "models/recipes/private", "weights/123.gguf"] {
             let mut details = json!({"flash_plan":{"music_codes":[1],"sections":[{"note":format!("from {path}")}]}});
             assert!(composition(details.clone()).is_err(), "{path}");
             details["flash_plan"]["sections"] = json!([]);
@@ -417,6 +445,18 @@ mod tests {
         let result = composition(json!({"flash_plan":{"music_codes":[1],"meter":"3/4"},"abc":abc})).unwrap();
         assert_eq!(result["abc"], abc);
         assert_eq!(result["plan"]["meter"], "3/4");
+    }
+
+    #[test]
+    fn slash_chords_with_quality_symbols_preserve_the_completed_composition() {
+        let abc = "K:C\n\"C+/E\"CDEF|\"B°/D\"DEFG|\"Cø/G\"GABc|\"A+/C#\"C/2.D/2 EF|";
+        let result = composition(json!({
+            "flash_plan":{"music_codes":[0,32767],"chords":["C+/E","B°/D","Cø/G"]},
+            "abc":abc
+        })).unwrap();
+        assert_eq!(result["abc"], abc);
+        assert_eq!(result["plan"]["chords"], json!(["C+/E","B°/D","Cø/G"]));
+        assert_eq!(result["semantic_codes"], "0,32767");
     }
 
     #[test]
