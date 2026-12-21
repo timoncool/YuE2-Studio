@@ -100,7 +100,8 @@ import { UnitField } from './kit/UnitField';
 import { FIELD_CONTROL, FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { generationCount, generationSeedText, pinnedGenerationSeed, reuseGenerationSettings, savedSongDuration, validGenerationSeedInput, type ReuseSeedMode } from '../services/generationInputs';
-import { ArtistReferencePanel } from './ArtistReferencePanel';
+import { ArtistReferencePanel, canContinueSong } from './ArtistReferencePanel';
+import { recordingRange } from '../i18n/referenceRange';
 import type { YueArtistReference } from '../types';
 import { reuseSeedStrings } from '../i18n/songMenu';
 import { studioAdditions } from '../i18n/studioAdditions';
@@ -174,7 +175,8 @@ type EngineDefaults = Partial<Record<string, unknown>> & {
 
 type ProfileFiles = { backbone: string; vae: string; vae_decoder?: string | null; transcriber?: string | null };
 
-type SetupStatus = SetupChoice & {
+export type SetupStatus = SetupChoice & {
+  audio_tokenizer?: { ready: boolean; missing_bytes: number } | null;
   preset_defaults?: EngineDefaults;
   companion_supported?: boolean;
   music_pair_instance_id?: string;
@@ -193,6 +195,7 @@ type SetupStatus = SetupChoice & {
 };
 
 type ModelDownload = {
+  component_ids?: string[];
   id: string;
   status: 'downloading' | 'completed' | 'cancelled' | 'failed';
   downloaded_bytes: number;
@@ -1115,6 +1118,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const seedProblem = invalidLmSeed || invalidSoundSeed
     ? createButtonStrings[language].checkFields(`${tt(invalidLmSeed ? 'lmSeedYue' : 'noiseSeed')} (−1, 0–${Number.MAX_SAFE_INTEGER})`) : null;
   const [artistReference, setArtistReference] = useState<YueArtistReference | null>(null);
+  function referenceProblem() {
+    if (!artistReference) return null;
+    const messages = recordingRange[language];
+    if (!artistLibrary.data || artistLibrary.isError)
+      return { text: messages.libraryUnavailable };
+    const source = artistLibrary.data.find(song => song.id === artistReference.song_id);
+    if (!source)
+      return { text: formCardStrings[language].missingSong, action: { label: t('remove'), run: () => setArtistReference(null) } };
+    const referenceSetup = setupQuery.isError ? undefined : setupQuery.data;
+    if (canContinueSong(source, referenceSetup)) return null;
+    const needsTokenizer = source.ditModel === 'imported-audio' && !referenceSetup?.audio_tokenizer?.ready;
+    return { text: needsTokenizer ? messages.notReady : messages.sourceUnavailable };
+  }
   const artistLibrary = useLibrarySongs(Boolean(yue && artistReference));
   const [compositionTitle, setCompositionTitle] = useState('');
   const compositionLocked = !recipe?.abc && Boolean(semanticTokens.trim());
@@ -3270,8 +3286,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (yue && generationPaused) return { kind: 'wait', text: t('generationPaused') };
     if (seedProblem) return { kind: 'system', text: seedProblem };
     if (yue && artistReference) {
-      if (artistLibrary.data && !artistLibrary.data.some(song => song.id === artistReference.song_id && song.nativeReplayAvailable && song.ditModel === 'yue2-cpp'))
-        return { kind: 'system', text: formCardStrings[language].missingSong, action: { label: t('remove'), run: () => setArtistReference(null) } };
+      const problem = referenceProblem();
+      if (problem) return { kind: 'system', ...problem };
       if (mode === 'cover' || abc.trim() || semanticTokens.trim() || backingSongId || instrumental || vocalsOnly || rvcAfter || forever)
         return { kind: 'system', text: extra.artistPrompt };
       if (generationCount(lmBatch, maxBatch) !== 1 || generationCount(synthBatch, 9) !== 1)
@@ -5201,7 +5217,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
-        {yue && <ArtistReferencePanel value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
+        {yue && <ArtistReferencePanel setup={setupQuery.data} setupError={setupQuery.isError} setupUpdatedAt={setupQuery.dataUpdatedAt}
+          problem={referenceProblem()?.text} value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
         {yue && <div className="mb-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Switch checked={randomizeSeed} onChange={setRandomizeSeed} label={t('randomizeSeed')} />

@@ -2,11 +2,13 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ArtistReferencePanel } from './ArtistReferencePanel';
+import { setupStatusChanged } from '../services/studioQueries';
 
 const library = vi.hoisted(() => ({ loaded: false, error: null as Error | null, songs: [] as {
-  id: string; title: string; ditModel: string; nativeReplayAvailable: boolean; audioUrl: string;
+  id: string; title: string; ditModel: string; nativeReplayAvailable: boolean; audioUrl: string; fromPerson?: boolean; isGenerating?: boolean;
 }[] }));
 vi.mock('./LibrarySongPicker', () => ({ useFinishedSongs: () => library }));
+vi.mock('../services/studioQueries', () => ({ setupStatusChanged: vi.fn() }));
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 vi.mock('../services/apiBase', () => ({ apiUrl: (path: string) => 'http://127.0.0.1:8791' + path }));
 
@@ -94,6 +96,111 @@ it('loads only requested library media, stops on close or source changes and sav
     act(() => root.unmount());
     host.remove();
     localStorage.removeItem(key);
+    library.songs = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it('prepares imports explicitly, controls only its current tokenizer job and waits for readiness', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const recording = { id: 'rec', title: 'Voice', ditModel: 'imported-audio', fromPerson: true,
+    nativeReplayAvailable: false, audioUrl: 'https://external.invalid/voice' };
+  library.songs = [recording, { ...recording, id: 'other', fromPerson: false },
+    { ...recording, id: 'draft', isGenerating: true }, { ...recording, id: 'empty', audioUrl: '' },
+    { ...recording, id: 'song', title: 'Song', ditModel: 'yue2-cpp', nativeReplayAvailable: true }];
+  const job = { id: 'mine', component_ids: ['tokenizer-q8'], status: 'downloading' as const,
+    total_bytes: 2000, downloaded_bytes: 500, error: null };
+  const request = vi.fn(async (url: string, _options: RequestInit) =>
+    url === '/setup/download' ? Response.json(job, { status: 202 }) : Response.json({}));
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  type Setup = NonNullable<React.ComponentProps<typeof ArtistReferencePanel>['setup']>;
+  const missing = { ready: false, missing_bytes: 2000000 };
+  let updatedAt = 1;
+  const render = (active?: Setup['active'], audio_tokenizer: Setup['audio_tokenizer'] = missing) =>
+    act(() => root.render(<ArtistReferencePanel value={null} onChange={vi.fn()} controlClassName=""
+      setup={{ active, audio_tokenizer }} setupUpdatedAt={updatedAt} />));
+  const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(name));
+  const prepare = () => button('Prepare recordings');
+  const clickTwice = async (button: HTMLButtonElement) => act(async () => { button.click(); button.click(); });
+  const titles = () => {
+    act(() => host.querySelector<HTMLInputElement>('[role=combobox]')!.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role=option]')];
+    act(() => options[0].click());
+    return options.map(option => option.title);
+  };
+  try {
+    render(null, null);
+    act(() => host.querySelector('summary')!.click());
+    expect(prepare()).toBeUndefined();
+    expect(titles()).toEqual(['Song']);
+    render(job);
+    expect(prepare()?.disabled).toBe(true);
+    expect(button('cancel')).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+    render(null);
+    expect(prepare()?.textContent).toContain('2 MB');
+    request.mockResolvedValueOnce(new Response('refused', { status: 409 }));
+    await clickTwice(prepare()!);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('409');
+    await clickTwice(prepare()!);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith('/setup/download', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ audio_tokenizer: true }),
+    }));
+    expect(setupStatusChanged).toHaveBeenCalled();
+    expect(prepare()?.disabled).toBe(true);
+    expect(button('cancel')).toBeUndefined();
+    render(job);
+    expect(host.querySelector('progress')?.value).toBe(25);
+    render(job, { ready: true, missing_bytes: 0 });
+    expect(button('cancel')).toBeUndefined();
+    render(null, null);
+    expect(prepare()).toBeUndefined();
+    const songs = library.songs;
+    library.songs = [];
+    render(job);
+    expect(button('cancel')).toBeUndefined();
+    library.songs = songs;
+    render({ ...job, downloaded_bytes: 1000 });
+    expect(host.querySelector('progress')?.value).toBe(50);
+    await clickTwice(button('cancel')!);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenLastCalledWith('/setup/cancel', expect.objectContaining({ method: 'POST', body: '{}' }));
+    render({ ...job, status: 'cancelled' });
+    await clickTwice(prepare()!);
+    render({ ...job, component_ids: ['backbone'] });
+    expect(button('cancel')).toBeUndefined();
+    render({ ...job, id: 'another', status: 'completed' });
+    const next = { ...job, id: 'next', component_ids: ['tokenizer-f32'] };
+    request.mockResolvedValueOnce(Response.json(next, { status: 202 }));
+    await clickTwice(prepare()!);
+    render(next);
+    expect(button('cancel')).toBeDefined();
+    render({ ...next, id: 'foreign' });
+    expect(button('cancel')).toBeUndefined();
+    expect(host.querySelector('progress')).toBeNull();
+    render({ ...next, status: 'completed' });
+    expect(titles()).toEqual(['Song']);
+    render(null);
+    await clickTwice(prepare()!);
+    render(null);
+    expect(prepare()?.disabled).toBe(true);
+    updatedAt++;
+    render(null);
+    expect(prepare()?.disabled).toBe(false);
+    await clickTwice(prepare()!);
+    render(job);
+    expect(button('cancel')?.disabled).toBe(false);
+    render(null, { ready: true, missing_bytes: 0 });
+    expect(titles()).toEqual(['Voice', 'Song']);
+    expect(prepare()).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     library.songs = [];
     vi.unstubAllGlobals();
   }

@@ -36,6 +36,9 @@ let configured = false;
 let assistantAvailable = false;
 let librarySongs: Song[] = [];
 let setupExtras: Record<string, unknown> = {};
+let setupReadFailed = false;
+let libraryUnavailable = false;
+let libraryReadFailed = false;
 let useRealScoreSoundSource = false;
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
@@ -45,13 +48,14 @@ vi.mock('../context/I18nContext', async original => ({
 }));
 vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
-  useLibrarySongs: vi.fn(() => ({ data: librarySongs })),
+  useLibrarySongs: vi.fn(() => ({ data: libraryUnavailable ? undefined : librarySongs,
+    isError: libraryReadFailed, error: libraryReadFailed ? new Error('offline') : null })),
   SELF_READ: {},
   libraryChanged: vi.fn(),
   useActivity: () => ({ data: [] }),
   useAssistantStatus: () => ({ data: { available: assistantAvailable } }),
   setupStatusChanged: vi.fn(),
-  useSetupStatus: () => ({ isError: false, data: { ready, engine_ready: ready && !enginePaused, engine_paused: enginePaused, ...setupExtras } }),
+  useSetupStatus: () => ({ isError: setupReadFailed, data: { ready, engine_ready: ready && !enginePaused, engine_paused: enginePaused, ...setupExtras } }),
   useOpenRouterSettings: () => ({ data: { configured } }),
 }));
 vi.mock('../services/mcpBridge', () => ({
@@ -189,6 +193,9 @@ beforeEach(() => {
   assistantAvailable = false;
   librarySongs = [];
   setupExtras = {};
+  setupReadFailed = false;
+  libraryUnavailable = false;
+  libraryReadFailed = false;
   useRealScoreSoundSource = false;
   localStorage.clear();
   // the logic below works in cards a person would have opened; folding itself has its own test
@@ -3127,6 +3134,95 @@ it('sends a local excerpt as a continuation without leaking its saved name or id
   click(save);
   click(buttonNamed('create')!);
   expect(sent.at(-1)?.artist_reference).toEqual({ song_id: 'clip-source', start_seconds: 2, length_seconds: 10 });
+});
+
+it('withholds tokenizer controls when a failed setup refresh retains an old job', async () => {
+  librarySongs = [{ id: 'voice', title: 'My recording', ditModel: 'imported-audio', fromPerson: true,
+    audioUrl: '/voice.wav' } as Song];
+  const job = { id: 'mine', status: 'downloading', component_ids: ['tokenizer-q8'],
+    downloaded_bytes: 10, total_bytes: 100, error: null };
+  const request = vi.fn(async (url: string) => url === '/setup/download'
+    ? Response.json(job, { status: 202 }) : Response.json({}));
+  vi.stubGlobal('fetch', request);
+  setupExtras = { audio_tokenizer: { ready: false, missing_bytes: 100 } };
+  const render = async () => {
+    act(() => root.render(panel({})));
+    await flush();
+  };
+  await render();
+  const section = [...host.querySelectorAll('details')].find(el => el.textContent?.includes('Prepare recordings'))!;
+  click(section.querySelector('summary')!);
+  const control = (label: string) => [...section.querySelectorAll('button')].find(b => b.textContent?.includes(label));
+  click(control('Prepare recordings')!);
+  await flush();
+  setupExtras.active = job;
+  await render();
+  expect(control('cancel')?.disabled).toBe(false);
+  setupReadFailed = true;
+  await render();
+  expect(control('cancel')).toBeUndefined();
+  expect(control('Prepare recordings')).toBeUndefined();
+  expect(request.mock.calls.some(([url]) => url === '/setup/cancel')).toBe(false);
+  setupReadFailed = false;
+  await render();
+  expect(control('cancel')?.disabled).toBe(false);
+});
+
+it('keeps an imported excerpt selected but blocks creation while its tokenizer or source is unavailable', async () => {
+  const recording = { id: 'voice', title: 'My recording', ditModel: 'imported-audio', fromPerson: true,
+    durationSeconds: 14, audioUrl: 'https://external.invalid/file.wav' } as Song;
+  librarySongs = [recording];
+  const render = async (ready: boolean) => {
+    setupExtras = { audio_tokenizer: { ready, missing_bytes: ready ? 0 : 2000 } };
+    act(() => root.render(panel({})));
+    await flush();
+  };
+  await render(true);
+  type(field('textarea[aria-label="styleCardTitle"]')!, 'indie');
+  type(field('textarea[aria-label="lyrics"]')!, 'Swallow the sun');
+  const section = [...host.querySelectorAll('details')].find(el => el.textContent?.includes('Continue an excerpt in YuE2'))!;
+  click(section.querySelector('summary')!);
+  type(section.querySelector('input[maxlength="100"]')!, 'Private name');
+  pickSong('YuE2 song or imported recording', 'My recording');
+  type(section.querySelector('input[max="360"]')!, '4');
+  libraryReadFailed = true;
+  await render(true);
+  expect(section.querySelector('[role=combobox]')).toBeNull();
+  expect([...section.querySelectorAll('button')].some(button => button.textContent === 'save')).toBe(false);
+  expect(section.textContent).toContain('The library is unavailable.');
+  libraryReadFailed = false;
+  await render(true);
+  click([...section.querySelectorAll('button')].find(button => button.textContent === 'save')!);
+  libraryReadFailed = true;
+  await render(true);
+  expect(section.querySelector('summary')?.textContent).toContain('Private name');
+  expect(section.textContent).toContain('The library is unavailable.');
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  libraryReadFailed = false;
+  await render(false);
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  expect(host.textContent).not.toContain('No longer in the library');
+  expect(host.textContent).toContain('This model set is not ready to continue recordings.');
+  libraryUnavailable = true;
+  await render(true);
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  expect(host.textContent).toContain('The library is unavailable.');
+  expect(host.textContent).not.toContain('No longer in the library');
+  libraryUnavailable = false;
+  librarySongs = [];
+  await render(true);
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  expect(host.textContent).toContain('No longer in the library');
+  librarySongs = [recording];
+  await render(true);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)?.artist_reference).toEqual({ song_id: 'voice', start_seconds: 4, length_seconds: 10 });
+  expect(JSON.stringify(sent.at(-1))).not.toMatch(/Private name|external\.invalid/);
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('external.invalid'))).toBe(false);
 });
 
 it('prepares an editable cross-model cover from saved ABC without transcribing the recording', async () => {
