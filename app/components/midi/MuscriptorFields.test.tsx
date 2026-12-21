@@ -22,6 +22,19 @@ it('omits defaults and preserves explicit zero, false and signed values', () => 
     .toStrictEqual({ guidance_scale: -1.25, temperature: 0.5 });
 });
 
+it('matches the decoder float range, server counters and signed seed', () => {
+  for (const key of ['max_tokens', 'batch_size', 'num_beams']) {
+    expect(muscriptorOptions({ [key]: '2147483648', prelude_forcing: false })).toBeNull();
+  }
+  for (const key of ['temperature', 'guidance_scale']) {
+    expect(muscriptorOptions({ [key]: '1e40' })).toBeNull();
+    expect(muscriptorOptions({ [key]: '1e-60' })).toBeNull();
+  }
+  for (const seed of [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) {
+    expect(muscriptorOptions({ seed: String(seed) })).toEqual({ seed });
+  }
+});
+
 it('rejects malformed numbers, unsafe integers and incompatible settings', () => {
   for (const key of ['max_tokens', 'batch_size', 'num_beams', 'seed']) {
     for (const raw of ['1.5', '9007199254740992', '1.00000000000000001', 'NaN']) {

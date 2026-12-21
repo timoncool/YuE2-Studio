@@ -16,7 +16,7 @@ const numbers = {
 type NumericKey = keyof typeof numbers;
 const numericKeys = Object.keys(numbers) as NumericKey[];
 const formats = {
-  positive: '1, 2, 3, … ≤ 9007199254740991',
+  positive: '1, 2, 3, … ≤ 2147483647',
   integer: '−9007199254740991 … −1, 0, 1 … 9007199254740991',
   temperature: '0, 0.5, 1, … (≥ 0)',
   decimal: '−∞ < x < +∞ (−1.5, 0, 1.5)',
@@ -42,7 +42,8 @@ function validate(value: MuscriptorDraft) {
     const parsed = Number(raw);
     if (!syntax.test(raw) || !Number.isFinite(parsed) ||
         (integer && !Number.isSafeInteger(parsed)) ||
-        (format === 'positive' && parsed < 1) ||
+        (format === 'positive' && (parsed < 1 || parsed > 2147483647)) ||
+        (!integer && (!Number.isFinite(Math.fround(parsed)) || (parsed !== 0 && Math.fround(parsed) === 0))) ||
         (format === 'temperature' && parsed < 0)) {
       invalid.push(key);
     } else if (parsed !== initial) {

@@ -35,7 +35,13 @@ pub struct MuscriptorOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance_scale: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub seed: Option<i32>,
+    pub seed: Option<i64>,
+}
+
+// The decoder parses these values as float, not a JSON double.
+fn fits_decoder(value: f64) -> bool {
+    let decoded = value as f32;
+    decoded.is_finite() && (value == 0.0 || decoded != 0.0)
 }
 
 impl MuscriptorOptions {
@@ -65,10 +71,10 @@ impl MuscriptorOptions {
         if options.max_tokens.unwrap_or(2000) <= 0 || batch_size <= 0 || num_beams <= 0 {
             return Err("MuScriptor max_tokens, batch_size and num_beams must be positive".into());
         }
-        if !temperature.is_finite() || temperature < 0.0 {
+        if !fits_decoder(temperature) || temperature < 0.0 {
             return Err("MuScriptor temperature must be finite and non-negative".into());
         }
-        if !guidance_scale.is_finite() {
+        if !fits_decoder(guidance_scale) {
             return Err("MuScriptor guidance_scale must be finite".into());
         }
         if batch_size > 1 && options.prelude_forcing.unwrap_or(true) {
@@ -155,6 +161,19 @@ mod tests {
         assert_eq!(MuscriptorOptions::request(audio, explicit.as_ref()), json!({"audio": "song.wav", "options": {
             "instruments": "", "prelude_forcing": true, "do_sample": false, "seed": -7
         }}));
+    }
+
+    #[test]
+    fn preserves_large_signed_seeds_and_rejects_out_of_range_decoder_floats() {
+        for seed in [-9_007_199_254_740_991_i64, 9_007_199_254_740_991] {
+            let options = options_for("small", json!({"seed": seed})).unwrap();
+            let request = MuscriptorOptions::request(Path::new("song.wav"), options.as_ref());
+            assert_eq!(request["options"]["seed"], seed);
+        }
+        for value in [1e40, 1e-60] {
+            assert!(options_for("small", json!({"temperature": value})).is_err());
+            assert!(options_for("small", json!({"guidance_scale": value})).is_err());
+        }
     }
 
     #[test]
