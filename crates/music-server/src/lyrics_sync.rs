@@ -8,7 +8,8 @@
 //!
 //! Three backends, all of them explicit choices:
 //!
-//!   * **Whisper** - CrisperWhisper 2.0 Turbo in the shared audio.cpp server.
+//!   * **Whisper** - CrisperWhisper 2.0 Turbo or Qwen3 ASR with its forced
+//!     aligner in the shared audio.cpp server.
 //!   * **Parakeet** - the NVIDIA TDT model on transcribe.cpp (CUDA, Vulkan or
 //!     the processor), the same one Dub Studio and Speech Studio use.
 //!   * **OpenRouter** - a cloud model, billed to the user's own key, asked for
@@ -75,7 +76,7 @@ impl LyricsSyncConfig {
     pub fn migrated(mut self) -> Self {
         match self.whisper_model.as_deref() {
             Some(PARAKEET_FP32) => self.whisper_model = Some(PARAKEET_V3.to_string()),
-            Some(PARAKEET_V3) | Some(PARAKEET_ULTRA) | None => {}
+            Some(PARAKEET_V3) | Some(PARAKEET_ULTRA) | Some(QWEN_ASR) | None => {}
             Some(_) => self.whisper_model = None,
         }
         self
@@ -86,7 +87,7 @@ impl LyricsSyncConfig {
 /// code, not a sentence, so it is put in the reader's language.
 pub const NO_WORDS: &str = "karaoke.no-words";
 
-/// A cloud recogniser answered with no timed segments: the model returns no timings, or heard nothing. Not
+/// A recogniser answered without the requested timings. Not
 /// `NO_WORDS`, which marks a song instrumental in dataset preparation.
 pub const NO_TIMINGS: &str = "karaoke.no-timings";
 
@@ -95,6 +96,11 @@ pub const NO_TIMINGS: &str = "karaoke.no-timings";
 pub const CRISPERWHISPER: &str = "crisperwhisper";
 pub const CRISPERWHISPER_MODEL: &str = "crisperwhisper-turbo";
 const CRISPERWHISPER_DIR: &str = "models/crisperwhisper2-turbo";
+
+pub const QWEN_ASR: &str = "qwen3-asr-06b-q8";
+pub const QWEN_ALIGNER: &str = "qwen3-align-06b-q8";
+const QWEN_ASR_PATH: &str = "models/qwen3-karaoke/qwen3-asr-0.6b-q8_0.gguf";
+const QWEN_ALIGNER_PATH: &str = "models/qwen3-karaoke/qwen3-forced-aligner-0.6b-q8_0.gguf";
 
 /// Phrases Whisper writes over music and silence instead of saying it heard
 /// no words: the verbatim hallucinations of the "Bag of Hallucinations"
@@ -162,6 +168,48 @@ fn heard_words(transcript: &acpp_server::Transcript) -> Vec<(f64, String)> {
         .collect()
 }
 
+fn whisper_transcript_words(model: &str, transcript: &acpp_server::Transcript) -> Result<Vec<(f64, String)>> {
+    if model == QWEN_ASR && transcript.words.is_empty()
+        && (!transcript.text.trim().is_empty() || transcript.segments.iter().any(|span| !span.text.trim().is_empty()))
+    {
+        bail!(NO_TIMINGS);
+    }
+    let words = heard_words(transcript);
+    if words.is_empty() {
+        bail!(NO_WORDS);
+    }
+    Ok(words)
+}
+
+fn whisper_request(model: Option<&str>, wav: PathBuf, language: Option<&str>) -> Result<acpp_server::TranscribeRequest> {
+    let hint = language.map(str::trim).filter(|code| !code.is_empty() && *code != "auto");
+    let (model, language) = if model == Some(QWEN_ASR) {
+        let language = hint.and_then(|code| match code.to_ascii_lowercase().as_str() {
+            "ko" | "ko-kr" | "korean" => Some("Korean"),
+            "en" => Some("English"),
+            "ru" => Some("Russian"),
+            "zh" => Some("Chinese"),
+            "ja" => Some("Japanese"),
+            _ => None,
+        });
+        (QWEN_ASR, language.map(str::to_owned))
+    } else {
+        let language = match hint {
+            Some(code) => Some(acpp_server::language::whisper_code(code).map_err(|error| anyhow!("{error}"))?.to_string()),
+            None => None,
+        };
+        (CRISPERWHISPER, language)
+    };
+    Ok(acpp_server::TranscribeRequest {
+        model: model.into(),
+        wav,
+        language,
+        prompt: None,
+        options: serde_json::Map::new(),
+        within: None,
+    })
+}
+
 /// CrisperWhisper 2.0 turbo as Speech Studio and Dub Studio fetch it: the Hugging Face repository at its revision,
 /// in a folder of that name, so one program's copy serves the others; audio.cpp's server runs it (`acpp`). The files
 /// are catalogue entries (`distribution/components-src/recognition.json`), as are the Parakeet models and the ONNX
@@ -187,12 +235,26 @@ pub fn crisper_assets() -> Vec<&'static str> {
     CRISPER.to_vec()
 }
 
+pub fn whisper_assets(model: Option<&str>) -> Vec<&'static str> {
+    if model == Some(QWEN_ASR) { vec![QWEN_ASR, QWEN_ALIGNER] } else { crisper_assets() }
+}
+
+// Older signed catalogues may not carry the pair. Neither file is useful alone.
+fn qwen_pair() -> Option<[&'static Asset; 2]> {
+    let asr = crate::components::asset(QWEN_ASR).ok()?;
+    let aligner = crate::components::asset(QWEN_ALIGNER).ok()?;
+    (Path::new(asr.relative_path) == Path::new(QWEN_ASR_PATH)
+        && Path::new(aligner.relative_path) == Path::new(QWEN_ALIGNER_PATH))
+        .then_some([asr, aligner])
+}
+
 /// Everything karaoke and the dataset lyrics download.
 pub fn assets() -> Vec<&'static Asset> {
     CRISPER
         .iter()
         .chain(&[PARAKEET_V3, PARAKEET_ULTRA, "onnxruntime"])
         .map(|id| crate::components::required(id))
+        .chain(qwen_pair().into_iter().flatten())
         .chain(TRANSCRIBE)
         .collect()
 }
@@ -545,7 +607,7 @@ pub struct LyricsSync {
     /// Where the music engine's CUDA libraries are, which transcribe.cpp's CUDA builds import: its cuBLAS folder, and
     /// its own folder with CUDA 12's runtime.
     cuda_libraries: std::sync::OnceLock<Vec<PathBuf>>,
-    /// audio.cpp's server of the studio, which CrisperWhisper runs in beside the tools' models.
+    /// audio.cpp's server shared by the local recognisers and the tools' models.
     acpp: std::sync::OnceLock<std::sync::Arc<crate::acpp::Acpp>>,
 }
 
@@ -591,7 +653,7 @@ impl LyricsSync {
         &self.downloader
     }
 
-    /// audio.cpp's server of the studio, which CrisperWhisper runs in; set once at start.
+    /// audio.cpp's server of the studio; set once at start.
     pub fn set_acpp(&self, acpp: std::sync::Arc<crate::acpp::Acpp>) {
         self.acpp.set(acpp).ok();
     }
@@ -602,28 +664,69 @@ impl LyricsSync {
 
     /// Every file of CrisperWhisper is on disk.
     pub fn crisper_model_ready(&self) -> bool {
-        crisper_assets().iter().all(|id| asset(id).is_some_and(|asset| self.downloader.is_installed(asset)))
+        self.whisper_model_ready(None)
+    }
+
+    pub fn whisper_model_ready(&self, model: Option<&str>) -> bool {
+        self.pinned(&whisper_assets(model))
     }
 
     /// CrisperWhisper runs here: every file of the model, and the audio.cpp server of the build `runtime` runs on.
     pub fn crisper_ready(&self, runtime: OnnxFlavour) -> bool {
-        self.crisper_model_ready() && self.acpp.get().is_some_and(|acpp| crate::acpp::build_for_runtime(runtime).is_ok_and(|build| acpp.installed(build)))
+        self.whisper_ready(runtime, None)
     }
 
-    /// `work` on the server of `runtime`'s build carrying CrisperWhisper. An error, before the server is looked up,
-    /// when a part of CrisperWhisper is not downloaded.
-    fn with_crisper<T>(&self, runtime: OnnxFlavour, work: impl FnOnce(&acpp_server::Server) -> Result<T>) -> Result<T> {
-        let build = crate::acpp::build_for_runtime(runtime)?;
-        if !self.crisper_model_ready() {
-            bail!("CrisperWhisper is not completely downloaded into {}: download it in Settings - Models", self.downloader.root().join(CRISPERWHISPER_DIR).display());
+    pub fn whisper_ready(&self, runtime: OnnxFlavour, model: Option<&str>) -> bool {
+        self.whisper_model_ready(model) && self.acpp.get().is_some_and(|acpp| crate::acpp::build_for_runtime(runtime).is_ok_and(|build| acpp.installed(build)))
+    }
+
+    fn with_whisper<T>(
+        &self,
+        runtime: OnnxFlavour,
+        model: Option<&str>,
+        cancel: &AtomicBool,
+        work: impl FnOnce(&acpp_server::Server) -> Result<T>,
+    ) -> Result<T> {
+        let qwen = model == Some(QWEN_ASR);
+        if qwen {
+            ensure!(self.whisper_model_ready(model), "Qwen3 ASR requires both {QWEN_ASR} and {QWEN_ALIGNER}: download them in Settings - Models");
         }
-        ensure!(self.acpp()?.installed(build), "CrisperWhisper: audio.cpp {build:?} runtime or its libraries are missing. Check Models and engines.");
-        self.acpp()?.with_server(build, self.crisper_entry(), &|| false, work)
+        let build = crate::acpp::build_for_runtime(runtime)?;
+        let (name, entry) = if qwen {
+            ("Qwen3 ASR", self.qwen_entry()?)
+        } else {
+            ensure!(self.crisper_model_ready(), "CrisperWhisper is not completely downloaded into {}: download it in Settings - Models", self.downloader.root().join(CRISPERWHISPER_DIR).display());
+            ("CrisperWhisper", self.crisper_entry())
+        };
+        let acpp = self.acpp()?;
+        ensure!(acpp.installed(build), "{name}: audio.cpp {build:?} runtime or its libraries are missing. Check Models and engines.");
+        acpp.with_server(build, entry, &|| cancel.load(Ordering::Relaxed), work)
     }
 
     /// CrisperWhisper as audio.cpp's server carries it.
     fn crisper_entry(&self) -> acpp_server::ModelEntry {
         acpp_server::ModelEntry::crisperwhisper(CRISPERWHISPER, &self.downloader.root().join(CRISPERWHISPER_DIR))
+    }
+
+    fn qwen_entry(&self) -> Result<acpp_server::ModelEntry> {
+        let root = std::path::absolute(self.downloader.root())?;
+        let aligner = root.join(QWEN_ALIGNER_PATH);
+        let mut session_options = serde_json::Map::new();
+        session_options.insert("qwen3_asr.forced_aligner_path".into(), aligner.to_str().context("invalid Qwen3 aligner path")?.into());
+        let mut default_request_options = serde_json::Map::new();
+        default_request_options.insert("return_timestamps".into(), true.into());
+        Ok(acpp_server::ModelEntry {
+            id: QWEN_ASR.into(),
+            family: "qwen3_asr".into(),
+            path: root.join(QWEN_ASR_PATH),
+            task: "asr".into(),
+            mode: acpp_server::Mode::Offline,
+            load_options: serde_json::Map::new(),
+            session_options,
+            default_request_options,
+            busy_timeout_ms: None,
+            output_rate: None,
+        })
     }
 
     /// Registers CrisperWhisper with audio.cpp's server at start, beside the stems' and MIDI's models.
@@ -636,38 +739,23 @@ impl LyricsSync {
     /// The words CrisperWhisper hears in one track, each with the second it starts, on `runtime`'s build of the
     /// audio.cpp server; the server leaves the card afterwards when nothing else runs on it.
     pub fn crisper_words(&self, runtime: OnnxFlavour, audio: &Path, language: Option<&str>) -> Result<Vec<(f64, String)>> {
-        self.with_crisper(runtime, |server| self.crisper_transcribe(server, audio, language))
+        self.whisper_words(runtime, None, audio, language)
     }
 
-    /// One track through the running server: decoded to the 16 kHz mono WAV the server reads, told its language when
-    /// it is known ("auto" or none lets the model hear it), and what a hallucinated segment holds left out.
-    fn crisper_transcribe(&self, server: &acpp_server::Server, audio: &Path, language: Option<&str>) -> Result<Vec<(f64, String)>> {
+    pub fn whisper_words(&self, runtime: OnnxFlavour, model: Option<&str>, audio: &Path, language: Option<&str>) -> Result<Vec<(f64, String)>> {
+        self.with_whisper(runtime, model, &AtomicBool::new(false), |server| self.whisper_transcribe(server, model, audio, language))
+    }
+
+    fn whisper_transcribe(&self, server: &acpp_server::Server, model: Option<&str>, audio: &Path, language: Option<&str>) -> Result<Vec<(f64, String)>> {
         let work = self.downloader.root().join("work");
         fs::create_dir_all(&work).with_context(|| format!("create {}", work.display()))?;
-        let told = match language.map(str::trim).filter(|code| !code.is_empty() && *code != "auto") {
-            Some(code) => Some(acpp_server::language::whisper_code(code).map_err(|error| anyhow!("{error}"))?.to_string()),
-            None => None,
-        };
-        let wav = work.join(format!("sync-{}.wav", uuid::Uuid::now_v7()));
-        if let Err(error) = crate::audio_pcm::write_wav16k_mono(audio, &wav) {
-            fs::remove_file(&wav).ok();
-            return Err(error.context(format!("decode {} for recognition", audio.display())));
-        }
-        let request = acpp_server::TranscribeRequest {
-            model: CRISPERWHISPER.to_string(),
-            wav: wav.clone(),
-            language: told,
-            prompt: None,
-            options: serde_json::Map::new(),
-            within: None,
-        };
-        let transcript = server.transcribe_details(&request);
-        fs::remove_file(&wav).ok();
-        let words = heard_words(&transcript.map_err(|error| anyhow!("CrisperWhisper: {error}"))?);
-        if words.is_empty() {
-            bail!(NO_WORDS);
-        }
-        Ok(words)
+        let temp = tempfile::Builder::new().prefix("sync-").tempdir_in(&work)?;
+        let request = whisper_request(model, temp.path().join("samples.wav"), language)?;
+        crate::audio_pcm::write_wav16k_mono(audio, &request.wav)
+            .with_context(|| format!("decode {} for recognition", audio.display()))?;
+        let name = if model == Some(QWEN_ASR) { "Qwen3 ASR" } else { "CrisperWhisper" };
+        let transcript = server.transcribe_details(&request).map_err(|error| anyhow!("{name}: {error}"))?;
+        whisper_transcript_words(&request.model, &transcript)
     }
 
     pub fn installed_models(&self) -> Vec<&'static Asset> {
@@ -764,7 +852,7 @@ impl LyricsSync {
         let whisper_binary = self.acpp.get().and_then(|acpp| crate::acpp::build_for_runtime(config.runtime).ok().map(|build| acpp.exe(build))).filter(|exe| exe.is_file());
         let ready = match config.provider {
             AsrProvider::None => false,
-            AsrProvider::Whisper => self.crisper_ready(config.runtime),
+            AsrProvider::Whisper => self.whisper_ready(config.runtime, config.whisper_model.as_deref()),
             AsrProvider::Parakeet => self.parakeet_ready(config.runtime, config.whisper_model.as_deref()),
             AsrProvider::OpenRouter => config.openrouter_model.as_deref().is_some_and(|model| !model.trim().is_empty()),
         };
@@ -943,18 +1031,24 @@ impl LyricsSync {
                 Recognised::OnDevice
             }
             AsrProvider::Whisper => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Recognised::OnDevice;
+                }
                 // the server ends after the run, so the card is the music engine's between recognitions
-                let run = self.with_crisper(config.runtime, |server| {
+                let model = config.whisper_model.as_deref();
+                let run = self.with_whisper(config.runtime, model, cancel, |server| {
                     for (index, path) in audio.iter().enumerate() {
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
-                        heard(index, self.crisper_transcribe(server, path, language));
+                        heard(index, self.whisper_transcribe(server, model, path, language));
                     }
                     Ok(())
                 });
                 if let Err(error) = run {
-                    failed(heard, error);
+                    if !cancel.load(Ordering::Relaxed) {
+                        failed(heard, error);
+                    }
                 }
                 Recognised::OnDevice
             }
@@ -1717,6 +1811,119 @@ mod tests {
         let lines = group_words(&words);
         assert_eq!(lines[0].1, "Hear the echoes of the streets,", "{lines:?}");
         assert_eq!(lines[1].1, "whispers of a thousand beats tonight again", "{lines:?}");
+    }
+
+    #[test]
+    fn qwen_migration_keeps_the_pair_and_legacy_whisper_stays_crisper() {
+        let config: LyricsSyncConfig = serde_json::from_value(serde_json::json!({
+            "enabled": true, "provider": "whisper", "whisper_model": "qwen3-asr-06b-q8"
+        })).unwrap();
+        let config = config.migrated();
+        assert_eq!(config.provider, AsrProvider::Whisper);
+        assert_eq!(config.whisper_model.as_deref(), Some(QWEN_ASR));
+        assert_eq!(whisper_assets(config.whisper_model.as_deref()), ["qwen3-asr-06b-q8", "qwen3-align-06b-q8"]);
+        for model in [None, Some(CRISPERWHISPER_MODEL), Some(PARAKEET_V3), Some(QWEN_ALIGNER)] {
+            assert_eq!(whisper_assets(model), crisper_assets());
+            assert_eq!(whisper_request(model, PathBuf::new(), None).unwrap().model, CRISPERWHISPER);
+        }
+        let listed = assets();
+        let pair: Vec<_> = listed.iter().filter(|asset| matches!(asset.id, QWEN_ASR | QWEN_ALIGNER)).collect();
+        if crate::components::asset(QWEN_ASR).is_ok() && crate::components::asset(QWEN_ALIGNER).is_ok() {
+            assert_eq!(pair.len(), 2);
+            assert_eq!(Path::new(pair[0].relative_path), Path::new(QWEN_ASR_PATH));
+            assert_eq!(Path::new(pair[1].relative_path), Path::new(QWEN_ALIGNER_PATH));
+        } else {
+            assert!(pair.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn qwen_incomplete_pair_cannot_start_single_or_batch_recognition() {
+        let config = LyricsSyncConfig {
+            enabled: true,
+            provider: AsrProvider::Whisper,
+            whisper_model: Some(QWEN_ASR.into()),
+            runtime: OnnxFlavour::Cpu,
+            ..Default::default()
+        };
+        let model = config.whisper_model.as_deref();
+        for present in [QWEN_ASR_PATH, QWEN_ALIGNER_PATH] {
+            let root = tempfile::tempdir().unwrap();
+            let sync = LyricsSync::new(root.path());
+            let path = sync.downloader().root().join(present);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"gguf").unwrap();
+            assert!(!sync.whisper_model_ready(model));
+            assert!(!sync.whisper_ready(config.runtime, model));
+            let status = sync.status(&config).await;
+            assert_eq!(status.whisper_model.as_deref(), model);
+            assert!(!status.ready);
+            let tracks = [root.path().join("one.wav"), root.path().join("two.wav")];
+            let error = sync.whisper_words(config.runtime, model, &tracks[0], Some("ko")).unwrap_err().to_string();
+            assert!(error.contains(QWEN_ASR) && error.contains(QWEN_ALIGNER), "{error}");
+            let mut errors = Vec::new();
+            let cancel = AtomicBool::new(false);
+            sync.words_many(&config, &tracks, Some("ko"), &mut |index, result| {
+                errors.push((index, result.unwrap_err().to_string()));
+            }, &cancel);
+            assert_eq!(errors, [(0, error.clone()), (1, error)]);
+            cancel.store(true, Ordering::Relaxed);
+            sync.words_many(&config, &tracks, None, &mut |_, _| panic!("cancelled batch"), &cancel);
+        }
+    }
+
+    #[test]
+    fn qwen_offline_profile_requests_word_times_from_the_local_aligner() {
+        let root = tempfile::tempdir().unwrap();
+        let sync = LyricsSync::new(root.path());
+        let entry = sync.qwen_entry().unwrap();
+        let models = root.path().join("karaoke/models/qwen3-karaoke");
+        assert_eq!(entry.id, QWEN_ASR);
+        assert_eq!(entry.family, "qwen3_asr");
+        assert_eq!(entry.task, "asr");
+        assert!(matches!(entry.mode, acpp_server::Mode::Offline));
+        assert_eq!(entry.path, models.join("qwen3-asr-0.6b-q8_0.gguf"));
+        let aligner = Path::new(entry.session_options["qwen3_asr.forced_aligner_path"].as_str().unwrap());
+        assert!(aligner.is_absolute());
+        assert_eq!(aligner, models.join("qwen3-forced-aligner-0.6b-q8_0.gguf"));
+        assert_eq!(entry.default_request_options["return_timestamps"], true);
+        assert!(entry.load_options.is_empty());
+        assert!(entry.busy_timeout_ms.is_none() && entry.output_rate.is_none());
+    }
+
+    #[test]
+    fn qwen_requests_language_names_or_auto_detection() {
+        let request = |hint| whisper_request(Some(QWEN_ASR), "song.wav".into(), hint).unwrap();
+        for (hint, expected) in [
+            ("ko", "Korean"), ("ko-KR", "Korean"), (" Korean ", "Korean"),
+            ("en", "English"), ("ru", "Russian"), ("zh", "Chinese"), ("ja", "Japanese"),
+        ] {
+            let request = request(Some(hint));
+            assert_eq!(request.model, QWEN_ASR);
+            assert_eq!(request.language.as_deref(), Some(expected));
+        }
+        for hint in [None, Some(""), Some("auto"), Some("fr")] {
+            assert!(request(hint).language.is_none());
+        }
+    }
+
+    #[test]
+    fn qwen_never_turns_plain_text_or_segment_times_into_word_times() {
+        let mut transcript = acpp_server::Transcript {
+            text: "  ".into(), language: None, words: vec![], segments: vec![],
+        };
+        assert_eq!(whisper_transcript_words(QWEN_ASR, &transcript).unwrap_err().to_string(), NO_WORDS);
+        transcript.text = "노래".into();
+        assert_eq!(whisper_transcript_words(QWEN_ASR, &transcript).unwrap_err().to_string(), NO_TIMINGS);
+        assert_eq!(whisper_transcript_words(CRISPERWHISPER, &transcript).unwrap_err().to_string(), NO_WORDS);
+        transcript.segments.push(acpp_server::TranscriptSpan {
+            text: std::mem::take(&mut transcript.text), start: 1.0, end: 3.0, confidence: 1.0,
+        });
+        assert_eq!(whisper_transcript_words(QWEN_ASR, &transcript).unwrap_err().to_string(), NO_TIMINGS);
+        transcript.words.push(acpp_server::TranscriptWord {
+            text: "노래".into(), start: 1.75, end: 2.5, confidence: 1.0,
+        });
+        assert_eq!(whisper_transcript_words(QWEN_ASR, &transcript).unwrap(), timed(&[(1.75, "노래")]));
     }
 
     #[test]
