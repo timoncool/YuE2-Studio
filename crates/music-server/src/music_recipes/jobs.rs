@@ -216,7 +216,8 @@ impl Profile {
             .to_string();
         ensure!(
             adapter.is_empty() || (recipe.adapters && plan
-                .adapter_slots(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds)
+                .adapter_slots_with_runtime(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds,
+                    recipe.uses_flash_corpus())
                 .contains_key(&adapter)),
             "Select a local adapter compatible with this profile"
         );
@@ -685,7 +686,9 @@ async fn render(
             let file = plan.model_dir.join("adapters").join(format!("{name}.safetensors"));
             ensure!(file.is_file() && !file.is_symlink() && !plan.model_dir.join("adapters").is_symlink(),
                 "Flash adapter changed or disappeared");
-            adapter::compatible(&file, profile.recipe.dit_adapter_format.is_some(), &profile.recipe.adapter_kinds)
+            let corpus = profile.recipe.uses_flash_corpus() && adapter_runtime.is_some();
+            adapter::compatible_with_runtime(&file, profile.recipe.dit_adapter_format.is_some(),
+                &profile.recipe.adapter_kinds, corpus)
                 .context("Flash adapter changed or disappeared")?;
             if let Some(runtime) = adapter_runtime {
                 let (audio, details) = state.training.render_flash_adapter(

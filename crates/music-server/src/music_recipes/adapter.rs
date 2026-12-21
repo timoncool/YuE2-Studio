@@ -1,4 +1,4 @@
-//! Identify the native Flash LM and DiT formats before presenting an adapter. Neither
+//! Identify compatible Flash LM and DiT formats before presenting an adapter. Neither
 //! a filename nor a Hugging Face tag is evidence of tensor compatibility.
 use super::*;
 use std::io::{Read, Seek, SeekFrom};
@@ -27,11 +27,14 @@ impl Kind {
 pub(super) struct Adapter {
     dit: bool,
     kind: Kind,
+    hoppou: bool,
 }
 
 impl Adapter {
-    fn supported_by(&self, allow_dit: bool, kinds: &[String]) -> bool {
-        (!self.dit || allow_dit)
+    const HOPPOU: Self = Self { dit: false, kind: Kind::Lora, hoppou: true };
+
+    fn supported_by(&self, allow_dit: bool, kinds: &[String], corpus: bool) -> bool {
+        (!self.hoppou || corpus) && (!self.dit || allow_dit)
             && (self.kind == Kind::Lora || kinds.iter().any(|kind| kind == self.kind.name()))
     }
 
@@ -39,16 +42,40 @@ impl Adapter {
         ensure!(profiles.iter().any(|profile| {
             let recipe = &profile.recipe;
             recipe.route == "flash" && recipe.adapters
-                && self.supported_by(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds)
+                && self.supported_by(recipe.dit_adapter_format.is_some(), &recipe.adapter_kinds,
+                    recipe.uses_flash_corpus())
         }), "No Flash profile in the active catalogue supports this adapter kind and slot");
         Ok((self.kind.name(), self.dit))
     }
+
+    fn prepare(
+        self, source: PathBuf, work: &FsPath,
+        convert: impl FnOnce(&FsPath, &FsPath) -> anyhow::Result<()>,
+    ) -> anyhow::Result<(PathBuf, bool)> {
+        if !self.hoppou {
+            return Ok((source, self.dit));
+        }
+        let target = work.join("flash-lm.safetensors");
+        convert(&source, &target)?;
+        Ok((target, false))
+    }
 }
 
+#[cfg(test)]
 pub(super) fn compatible(path: &FsPath, allow_dit: bool, kinds: &[String]) -> anyhow::Result<&'static str> {
+    compatible_with_runtime(path, allow_dit, kinds, false)
+}
+
+pub(super) fn compatible_with_runtime(
+    path: &FsPath, allow_dit: bool, kinds: &[String], corpus: bool,
+) -> anyhow::Result<&'static str> {
     let adapter = inspect(path)?;
-    ensure!(adapter.supported_by(allow_dit, kinds), "Unsupported Flash adapter kind or slot for this profile");
+    ensure!(adapter.supported_by(allow_dit, kinds, corpus), "Unsupported Flash adapter kind or slot for this profile");
     Ok(if adapter.dit { "dit" } else { "lm" })
+}
+
+pub(crate) fn prepare_for_render(source: PathBuf, work: &FsPath) -> anyhow::Result<(PathBuf, bool)> {
+    inspect(&source)?.prepare(source, work, hoppou::convert)
 }
 
 pub(super) fn check(path: &FsPath) -> anyhow::Result<bool> {
@@ -56,6 +83,7 @@ pub(super) fn check(path: &FsPath) -> anyhow::Result<bool> {
 }
 
 pub(super) fn inspect(path: &FsPath) -> anyhow::Result<Adapter> {
+    ensure!(path.metadata()?.is_file(), "Expected a regular Flash adapter file");
     let mut file = std::fs::File::open(path)?;
     let mut bytes = [0; 8];
     file.read_exact(&mut bytes)?;
@@ -68,8 +96,22 @@ pub(super) fn inspect(path: &FsPath) -> anyhow::Result<Adapter> {
         .context("Truncated header")?;
     let mut header = vec![0u8; size as usize];
     file.read_exact(&mut header)?;
+    if payload == hoppou::PAYLOAD {
+        // A native adapter may have the same size. Probe only the scale key so
+        // untrusted Hoppou descriptors never become arbitrary JSON trees.
+        #[derive(serde::Deserialize)]
+        struct NativeMarker {
+            #[serde(rename = "lora.scale")]
+            scale: Option<serde::de::IgnoredAny>,
+        }
+        ensure!(header[0] == b'{', "Invalid Flash header start");
+        if serde_json::from_slice::<NativeMarker>(&header)?.scale.is_none() {
+            hoppou::inspect(path)?;
+            return Ok(Adapter::HOPPOU);
+        }
+    }
     let tensors: BTreeMap<String, Value> = serde_json::from_slice(&header)?;
-    let adapter = classify(&tensors, payload)?;
+    let adapter = classify_native(&tensors, payload)?;
     for (name, tensor) in &tensors {
         if name != "lora.scale" && !name.ends_with(".lokr_scale") {
             continue;
@@ -120,6 +162,14 @@ fn site_kind(site: &BTreeMap<&str, Vec<u64>>) -> anyhow::Result<Kind> {
 }
 
 pub(super) fn classify(tensors: &BTreeMap<String, Value>, payload: u64) -> anyhow::Result<Adapter> {
+    if !tensors.contains_key("lora.scale") {
+        hoppou::validate(tensors, payload)?;
+        return Ok(Adapter::HOPPOU);
+    }
+    classify_native(tensors, payload)
+}
+
+fn classify_native(tensors: &BTreeMap<String, Value>, payload: u64) -> anyhow::Result<Adapter> {
     let dit = tensors.keys().any(|key| key.starts_with("backbone.layer."));
     ensure!(
         tensors.get("lora.scale").is_some_and(|s| s["shape"] == json!([1])),
@@ -179,7 +229,7 @@ pub(super) fn classify(tensors: &BTreeMap<String, Value>, payload: u64) -> anyho
             && ranges.windows(2).all(|pair| pair[0].1 == pair[1].0),
         "Invalid adapter ranges"
     );
-    Ok(Adapter { dit, kind })
+    Ok(Adapter { dit, kind, hoppou: false })
 }
 
 #[test]

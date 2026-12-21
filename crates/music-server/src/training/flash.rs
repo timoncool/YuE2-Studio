@@ -1133,18 +1133,19 @@ impl Training {
         ensure!(crate::trainer_cuda_build() == Some(runtime.build), "Flash LoRA CUDA build changed");
         let work = tempfile::Builder::new().prefix("flash-render-").tempdir_in(&self.root)?;
         let training = self.clone();
-        let (work, exe) = tokio::task::spawn_blocking(move || {
+        let source = file.to_owned();
+        let (work, exe, file, dit) = tokio::task::spawn_blocking(move || {
             if runtime.signed() {
                 pack::Catalogue::for_adapter()?.verify_adapter_generation(
                     training.downloader(), &runtime.trainer, &runtime.identity,
                 )?;
             }
             let exe = runtime.executable(&training, work.path())?;
-            Ok::<_, anyhow::Error>((work, exe))
+            let (file, dit) = music_recipes::adapter::prepare_for_render(source, work.path())?;
+            Ok::<_, anyhow::Error>((work, exe, file, dit))
         }).await??;
         let dir = work.path();
-        let dit = music_recipes::flash_adapter_is_dit(file)?;
-        let prompt = adapter_prompt(&body, file, dit)?;
+        let prompt = adapter_prompt(&body, &file, dit)?;
         fs::write(dir.join("prompts.jsonl"), format!("{prompt}\n"))?;
         let mut command = tokio::process::Command::new(&exe);
         for role in ["lm", "dit", "decoder"] {

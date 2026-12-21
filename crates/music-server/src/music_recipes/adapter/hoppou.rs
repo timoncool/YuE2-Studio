@@ -11,7 +11,7 @@ use std::path::Path;
 
 const RANK: u64 = 64;
 const ROW_BYTES: usize = RANK as usize * 4;
-const PAYLOAD: u64 = 250_085_376;
+pub(super) const PAYLOAD: u64 = 250_085_376;
 
 const MLP: &[(&str, &str, u64, u64)] = &[
     ("mlp/gate_proj", "ffn_gate", 2048, 6144),
@@ -366,8 +366,7 @@ fn open_source(path: &Path) -> anyhow::Result<File> {
     Ok(file)
 }
 
-/// The caller owns the private temporary directory containing `target`.
-pub(crate) fn convert(source: &Path, target: &Path) -> anyhow::Result<()> {
+fn read_source(source: &Path) -> anyhow::Result<(File, Range<u64>, Vec<Site>)> {
     let mut file = open_source(source)?;
     let mut bytes = [0; 8];
     file.read_exact(&mut bytes)?;
@@ -377,10 +376,25 @@ pub(crate) fn convert(source: &Path, target: &Path) -> anyhow::Result<()> {
     ensure!(payload.end == payload.start + PAYLOAD, "Invalid Hoppou file length");
     let mut header = vec![0; size as usize];
     file.read_exact(&mut header)?;
-    let mut decoder = serde_json::Deserializer::from_slice(&header);
+    let sites = parse_header(&header)?;
+    Ok((file, payload, sites))
+}
+
+fn parse_header(header: &[u8]) -> anyhow::Result<Vec<Site>> {
+    ensure!(header.first() == Some(&b'{'), "Invalid Hoppou header start");
+    let mut decoder = serde_json::Deserializer::from_slice(header);
     let tensors = HeaderMap::Root.deserialize(&mut decoder)?;
     decoder.end()?;
-    let sites = layout(&tensors, PAYLOAD)?;
+    layout(&tensors, PAYLOAD)
+}
+
+pub(super) fn inspect(source: &Path) -> anyhow::Result<()> {
+    read_source(source).map(drop)
+}
+
+/// The caller owns the private temporary directory containing `target`.
+pub(crate) fn convert(source: &Path, target: &Path) -> anyhow::Result<()> {
+    let (mut file, payload, sites) = read_source(source)?;
     create_native(&mut file, payload, target, &sites)
 }
 
@@ -390,7 +404,9 @@ fn create_native(file: &mut File, payload: Range<u64>, target: &Path, sites: &[S
     let result = (|| -> anyhow::Result<()> {
         write_native(file, payload.start, &mut BufWriter::new(output), sites)?;
         ensure!(file.metadata()?.len() == payload.end, "Hoppou file length changed");
-        ensure!(!super::check(target)?, "Expected a native Flash LM adapter");
+        let adapter = super::inspect(target)?;
+        ensure!(!adapter.hoppou && !adapter.dit && adapter.kind == super::Kind::Lora,
+            "Expected a native Flash LM LoRA adapter");
         Ok(())
     })();
     if let Err(error) = result {
@@ -452,7 +468,8 @@ mod tests {
         let tensors = HeaderMap::Root.deserialize(&mut decoder).unwrap();
         decoder.end().unwrap();
         validate(&tensors, PAYLOAD).unwrap();
-        assert!(native::validate(&tensors, PAYLOAD).is_err());
+        assert!(!native::validate(&tensors, PAYLOAD).unwrap());
+        assert!(native::classify_native(&tensors, PAYLOAD).is_err());
         let sites = layout(&tensors, PAYLOAD).unwrap();
         assert_eq!(sites.len(), 132);
         assert_eq!(sites.iter().filter(|s| s.gate.is_some()).count(), 18);
@@ -476,6 +493,71 @@ mod tests {
             let site = sites.iter().find(|s| s.base == format!("blk.{block}.{slot}")).unwrap();
             let b = format!("{layer}/{module}/B");
             assert_eq!(tensors[&b]["data_offsets"][0], site.main.b);
+        }
+    }
+
+    #[test]
+    fn hub_requires_flash_corpus_for_hoppou_even_without_dit() {
+        use crate::music_recipes::{Profile, Recipe, components, hotstep_cover};
+
+        let engine = hotstep_cover::ENGINE;
+        let table = serde_json::from_str(include_str!("../../../../../distribution/components-src/ace-music.json")).unwrap();
+        let snapshot = components::ModelSets::fixture(engine, table);
+        let set = snapshot.sets().unwrap()[0].clone();
+        let mut recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
+        recipe.dit_adapter_format = None;
+        recipe.adapter_kinds.clear();
+        let mut profiles = [Profile { engine, set, recipe, snapshot }];
+        let adapter = native::classify(&source_header(), PAYLOAD).unwrap();
+        assert!(adapter.hoppou);
+        assert_eq!(adapter.for_hub(&profiles).unwrap(), ("lora", false));
+        for dit in [false, true] {
+            assert!(adapter.supported_by(dit, &[], true));
+            assert!(!adapter.supported_by(dit, &[], false));
+        }
+        profiles[0].recipe.adapter_runtime = None;
+        assert!(adapter.for_hub(&profiles).is_err());
+        profiles[0].recipe.adapter_runtime = Some("other".into());
+        assert!(adapter.for_hub(&profiles).is_err());
+    }
+
+    #[test]
+    fn strict_source_header_rejects_ambiguous_bytes_and_mixed_layouts() {
+        let mut tensors = source_header();
+        let header = serde_json::to_string(&tensors).unwrap();
+        parse_header(header.as_bytes()).unwrap();
+        let dtype = r#""dtype":"F32""#;
+        for bad in [
+            format!(" {header}"),
+            format!("{header}{{}}"),
+            header.replacen(dtype, &format!("{dtype},{dtype}"), 1),
+        ] {
+            assert!(parse_header(bad.as_bytes()).is_err());
+        }
+        let a = tensors.remove("0/mlp/gate_proj/A").unwrap();
+        tensors.insert("blk.0.ffn_gate.lora_a".into(), a);
+        assert!(native::classify(&tensors, PAYLOAD).is_err());
+        assert!(parse_header(&serde_json::to_vec(&tensors).unwrap()).is_err());
+        tensors.insert("lora.scale".into(), json!({"shape":[1],"dtype":"F32","data_offsets":[0,4]}));
+        assert!(native::classify(&tensors, PAYLOAD).is_err());
+    }
+
+    #[test]
+    fn native_render_keeps_the_original_path_and_slot() {
+        let dir = fixture_dir(&temp_dir());
+        let source = dir.path().join("hoppou.safetensors");
+        let work = fixture_dir(dir.path());
+        for (site, dit) in [("blk.0.attn_q", false), ("backbone.layer.0.attn.q", true)] {
+            let (tensors, size) = native::fixtures::header(&[(site, native::fixtures::LORA)]);
+            let header = serde_json::to_vec(&tensors).unwrap();
+            let mut data = (header.len() as u64).to_le_bytes().to_vec();
+            data.extend(header);
+            data.resize(data.len() + size as usize, 0);
+            fs::write(&source, &data).unwrap();
+            assert_eq!(native::compatible(&source, true, &[]).unwrap(), if dit { "dit" } else { "lm" });
+            assert_eq!(native::prepare_for_render(source.clone(), work.path()).unwrap(), (source.clone(), dit));
+            assert_eq!(fs::read(&source).unwrap(), data);
+            assert!(fs::read_dir(work.path()).unwrap().next().is_none());
         }
     }
 
@@ -521,6 +603,7 @@ mod tests {
             let mut bad = tensors.clone();
             bad.get_mut(key).unwrap()[field] = value;
             assert!(validate(&bad, PAYLOAD).is_err(), "{key} {field}");
+            assert!(native::classify(&bad, PAYLOAD).is_err(), "{key} {field}");
         }
         let mut bad = tensors.clone();
         let descriptor = bad.remove(name).unwrap();
@@ -550,7 +633,7 @@ mod tests {
     fn serialized_fusion_preserves_both_projections_and_dense_bytes() {
         let dir = fixture_dir(&temp_dir());
         let source = dir.path().join("input");
-        let target = dir.path().join("output");
+        let work = fixture_dir(dir.path());
         let a: Vec<f32> = (0..128).map(|i| (i % 7) as f32 - 2.0).collect();
         let z: Vec<f32> = (0..128).map(|i| (i % 5) as f32 - 1.0).collect();
         let b: Vec<f32> = (0..128).map(|i| (i % 3) as f32 - 1.0).collect();
@@ -578,14 +661,21 @@ mod tests {
             },
         ];
         fs::write(&source, &bytes).unwrap();
-        let mut file = open_source(&source).unwrap();
         let payload = 8..bytes.len() as u64;
-        create_native(&mut file, payload.clone(), &target, &sites).unwrap();
+        let adapter = native::classify(&source_header(), PAYLOAD).unwrap();
+        let (target, dit) = adapter.prepare(source.clone(), work.path(), |input, output| {
+            create_native(&mut open_source(input)?, payload.clone(), output, &sites)
+        }).unwrap();
+        assert!(!dit);
+        assert_eq!(target.parent(), Some(work.path()));
         assert!(!native::check(&target).unwrap());
         assert_eq!(fs::read(&source).unwrap(), bytes);
         let output = fs::read(&target).unwrap();
+        let mut file = open_source(&source).unwrap();
         assert!(create_native(&mut file, payload, &target, &sites).is_err());
         assert_eq!(fs::read(&target).unwrap(), output);
+        drop(work);
+        assert!(!target.exists());
         let start = 8 + u64::from_le_bytes(output[..8].try_into().unwrap()) as usize;
         assert_eq!(start % 8, 0);
         let tensors: BTreeMap<String, Value> = serde_json::from_slice(&output[8..start]).unwrap();

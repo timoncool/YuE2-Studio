@@ -189,6 +189,10 @@ fn duration_option(key: &str) -> bool {
 }
 
 impl Recipe {
+    fn uses_flash_corpus(&self) -> bool {
+        self.adapter_runtime.as_deref() == Some("flash-corpus")
+    }
+
     fn has_duration_mode(&self) -> bool {
         self.fields.iter().any(|field| field.key == "duration_mode")
     }
@@ -610,7 +614,14 @@ fn hissyfilter_missing_bytes(dl: &Downloader, files: &[&'static Asset]) -> u64 {
 }
 
 impl Plan {
+    #[cfg(test)]
     fn adapter_slots(&self, allow_dit: bool, kinds: &[String]) -> BTreeMap<String, &'static str> {
+        self.adapter_slots_with_runtime(allow_dit, kinds, false)
+    }
+
+    fn adapter_slots_with_runtime(
+        &self, allow_dit: bool, kinds: &[String], corpus: bool,
+    ) -> BTreeMap<String, &'static str> {
         let dir = self.model_dir.join("adapters");
         if dir.is_symlink() {
             return BTreeMap::new();
@@ -624,7 +635,7 @@ impl Plan {
                 let name = f.file_name();
                 let id = name.to_str()?.strip_suffix(".safetensors")?;
                 if !identifier(id) { return None; }
-                let slot = adapter::compatible(&f.path(), allow_dit, kinds).ok()?;
+                let slot = adapter::compatible_with_runtime(&f.path(), allow_dit, kinds, corpus).ok()?;
                 Some((id.to_owned(), slot))
             })
             .collect()
@@ -970,6 +981,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         let shared_bytes = shared.iter().map(|asset| asset.bytes).sum::<u64>();
         let allow_dit = p.recipe.dit_adapter_format.is_some();
         let adapter_kinds = p.recipe.adapter_kinds.clone();
+        let corpus = p.recipe.uses_flash_corpus();
         let adapters = p.recipe.adapters && (p.recipe.adapter_runtime.is_none()
             || jobs::corpus_available(state, &plan));
         let filter = p.hissyfilter_assets(dl, &plan).ok();
@@ -989,7 +1001,11 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
                     bytes += asset.bytes;
                 }
             }
-            let names = if adapters { plan.adapter_slots(allow_dit, &adapter_kinds) } else { BTreeMap::new() };
+            let names = if adapters {
+                plan.adapter_slots_with_runtime(allow_dit, &adapter_kinds, corpus)
+            } else {
+                BTreeMap::new()
+            };
             let filter_bytes = filter.map(|files| hissyfilter_missing_bytes(&check, &files));
             (plan, missing, bytes, names, runtime_installed, weights_installed, filter_bytes)
         })
