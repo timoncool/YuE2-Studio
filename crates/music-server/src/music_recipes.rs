@@ -14,6 +14,7 @@ use std::{
 
 pub(crate) mod adapter;
 mod acemusic;
+mod flash_plugins;
 mod jobs;
 mod stream;
 #[cfg(test)]
@@ -336,6 +337,7 @@ impl Recipe {
                 "Declare native Flash controls only in hot_flash_native_v1");
             recipe.add_flash_native_controls(extension)?;
             recipe.hot_flash_native_v1 = true;
+            flash_plugins::add_controls(&mut recipe)?;
         }
         recipe.validate(engine, set)?;
         Ok(recipe)
@@ -402,6 +404,12 @@ impl Recipe {
                 "ABC controls are incompatible with flash-no-abc-v1");
         }
         if hot_flash {
+            if self.hot_flash_native_v1 {
+                let reserved = |key: &str| matches!(key, "infer_method" | "scheduler" | "flow_shift" | "plugin_params");
+                ensure!(!set.roles.keys().any(|key| reserved(key))
+                    && !self.fields.iter().any(|field| reserved(&field.key) || field.wire.as_deref().is_some_and(reserved)),
+                    "Flash plugin parameters are reserved for the Studio renderer");
+            }
             ensure!(self.abc == self.hot_flash_score_v1 && !set.roles.contains_key("score")
                 && !self.fields.iter().any(|field| field.key == "score" || field.wire.as_deref() == Some("score")),
                 "HOT-Step Flash score is reserved for the Studio request");

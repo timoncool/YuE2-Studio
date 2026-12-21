@@ -299,6 +299,10 @@ impl Profile {
                 *value = json!(if old { "on" } else { "off" });
             }
             ensure!(field.accepts(value), "Invalid value for {}", field.key);
+            if recipe.hot_flash_native_v1 && field.group.as_deref() == Some(flash_plugins::GROUP) {
+                flash_plugins::parameter(&mut body, field, &mut request.parameters)?;
+                continue;
+            }
             if field.key == "hissy_strength" {
                 hissy_strength = value.as_f64().context("Invalid Hissyfilter strength")?;
                 ensure!(!offline_adapter || hissy_strength == 0.0,
@@ -703,7 +707,7 @@ pub(crate) async fn submit(
 }
 
 impl Profile {
-    fn prepare_hoppou_v3(&self, dl: &Downloader, plan: &mut Plan, payload: &mut Payload) -> anyhow::Result<()> {
+    pub(super) fn prepare_hoppou_v3(&self, dl: &Downloader, plan: &mut Plan, payload: &mut Payload) -> anyhow::Result<()> {
         if payload.hoppou_v3_scale == 0.0 {
             return Ok(());
         }
@@ -1094,8 +1098,11 @@ async fn hotstep(
     stop: &AtomicBool,
 ) -> anyhow::Result<(Vec<u8>, Value, Option<&'static str>)> {
     let route = &recipe.route;
-    let (child, http, url, props) = hotstep_runtime::start(exe, models, &format!("/{route}/props"), stop)
-        .await.context(RecipeFailure::Runtime)?;
+    let (child, http, url, props) = if route == "flash" && recipe.hot_flash_native_v1 {
+        hotstep_runtime::start_flash_with_plugins(exe, models, &body, stop).await
+    } else {
+        hotstep_runtime::start(exe, models, &format!("/{route}/props"), stop).await
+    }.context(RecipeFailure::Runtime)?;
     validate_hotstep_props(recipe, &body, &props)?;
     let accepted =
         hotstep_runtime::json_response(http.post(format!("{url}/{route}/synth")).json(&body).send().await?).await?;
@@ -1445,6 +1452,175 @@ mod native_adapter_tests {
         data.extend(1.0f32.to_le_bytes().repeat(size as usize / 4));
         std::fs::write(&path, data).unwrap();
         path
+    }
+
+    #[test]
+    fn flash_plugin_fields_and_payloads_match_the_embedded_catalogue() {
+        let profile = flash_profile(false, true);
+        let (_, plan, _root) = render_fixture();
+        let catalogue: Value = serde_json::from_str(include_str!("../../../../app/services/hotFlashPlugins.json")).unwrap();
+        let fields: Vec<_> = profile.recipe.fields.iter()
+            .filter(|field| field.group.as_deref() == Some("flash_plugins")).collect();
+        assert_eq!(fields.len(), 3 + 61);
+        assert!(fields.iter().all(|field| field.wire.is_none() && !field.session));
+        for (field, key) in fields.iter().zip(["flash_solver", "flash_scheduler", "flash_shift"]) {
+            assert_eq!(field.key, key);
+            for lang in ["en", "ru", "zh", "ja", "ko", "de", "pt", "hu", "sl"] {
+                assert!(!profile.recipe.groups["flash_plugins"][lang].trim().is_empty());
+                assert!(!field.label[lang].trim().is_empty() && !field.hint[lang].trim().is_empty());
+            }
+        }
+        assert_eq!(fields[2].default, 1);
+        assert_eq!((fields[2].min, fields[2].max), (Some(0.01), Some(20.0)));
+        let mut controls = fields[3..].iter();
+        for (selector, list, count, prefix, wire) in [
+            (fields[0], "solvers", 21, "s", "infer_method"),
+            (fields[1], "schedulers", 9, "t", "scheduler"),
+        ] {
+            let plugins = catalogue[list].as_array().unwrap();
+            assert_eq!(plugins.len(), count);
+            assert_eq!(selector.default, "native");
+            assert_eq!(selector.options.len(), count + 1);
+            assert_eq!(selector.options[0], "native");
+            for (index, plugin) in plugins.iter().enumerate() {
+                let name = plugin["name"].as_str().unwrap();
+                assert_eq!(selector.options[index + 1], name);
+                let mut song = request(json!({}));
+                song.parameters.insert(selector.key.clone(), json!(name));
+                let body = profile.payload(&mut song, &plan).unwrap().body;
+                assert_eq!(body[wire], name);
+                assert_eq!(body.get("flow_shift"), (list == "schedulers").then(|| json!(1)).as_ref());
+                assert!(!body.as_object().unwrap().keys().any(|key| key.starts_with("flash_")));
+                let mut expected = json!({});
+                for param in plugin["params"].as_array().unwrap() {
+                    let field = controls.next().unwrap();
+                    let key = param["key"].as_str().unwrap();
+                    assert_eq!(field.key, format!("flash_{prefix}{index}_{key}"));
+                    assert_eq!(field.when, BTreeMap::from([(selector.key.clone(), json!(name))]));
+                    assert_eq!(field.label["en"], param["label"].as_str().unwrap());
+                    assert_eq!(field.hint["en"], param["hint"].as_str().unwrap());
+                    assert_eq!(field.default, param["default"]);
+                    assert_eq!(song.parameters[&field.key], field.default);
+                    expected[format!("{name}:{key}")] = field.default.clone();
+                }
+                if expected == json!({}) {
+                    assert!(body.get("plugin_params").is_none());
+                } else {
+                    assert_eq!(body["plugin_params"], expected);
+                }
+            }
+        }
+        assert!(controls.next().is_none());
+    }
+
+    #[test]
+    fn flash_plugins_leave_native_and_legacy_requests_unchanged() {
+        let (_, plan, _root) = render_fixture();
+        for king in [false, true] {
+            for native in [false, true] {
+                let profile = flash_profile(king, native);
+                assert_eq!(profile.recipe.groups.contains_key("flash_plugins"), native);
+                let mut song = request(json!({"sampler_mode":"ab3"}));
+                let body = profile.payload(&mut song, &plan).unwrap().body;
+                assert_eq!(body["sampler"], "ab3");
+                assert_eq!(body["steps"], 15);
+                assert!(!body.as_object().unwrap().keys().any(|key| key.starts_with("flash_")
+                    || matches!(key.as_str(), "infer_method" | "scheduler" | "flow_shift" | "plugin_params")));
+                assert!(!song.parameters.contains_key("flash_shift"));
+                if native {
+                    let mut explicit = request(json!({"sampler_mode":"ab3","flash_solver":"native",
+                        "flash_scheduler":"native","flash_shift":1}));
+                    assert_eq!(profile.payload(&mut explicit, &plan).unwrap().body, body);
+                    assert_eq!(explicit.parameters, song.parameters);
+                } else {
+                    assert!(!song.parameters.keys().any(|key| key.starts_with("flash_")));
+                    assert!(profile.payload(&mut request(json!({"flash_solver":"heun"})), &plan).is_err());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flash_plugins_replay_exact_values_with_adapter_offline_and_streaming() {
+        let profile = flash_profile(false, true);
+        let (_, plan, _root) = render_fixture();
+        write_adapter(&plan, "blk.0.attn_q", fixtures::LORA);
+        for stream in [false, true] {
+            let mut song = request(json!({
+                "stream":stream,"sampler_mode":"ab3","steps":21,"adapter":"choice","adapter_scale":0.6,
+                "flash_solver":"md_confluence_v3","flash_scheduler":"md_ht_scheduler v5.1","flash_shift":1.23456,
+                "flash_s12_seed":7,"flash_s12_rk_order":"4","flash_s12_concept_lock":false,
+                "flash_s12_verbose":true,"flash_t6_verbose":false,"flash_t6_shift":2.34567
+            }));
+            song.duration_seconds = Some(120.0);
+            let body = profile.payload(&mut song, &plan).unwrap().body;
+            assert_eq!(body["infer_method"], "md_confluence_v3");
+            assert_eq!(body["scheduler"], "md_ht_scheduler v5.1");
+            assert_eq!(body["flow_shift"], 1.23456);
+            assert_eq!(body["plugin_params"]["md_confluence_v3:seed"], 7);
+            assert_eq!(body["plugin_params"]["md_confluence_v3:rk_order"], "4");
+            assert_eq!(body["plugin_params"]["md_confluence_v3:concept_lock"], false);
+            assert_eq!(body["plugin_params"]["md_confluence_v3:verbose"], true);
+            assert_eq!(body["plugin_params"]["md_ht_scheduler v5.1:verbose"], false);
+            assert_eq!(body["plugin_params"]["md_ht_scheduler v5.1:shift"], 2.34567);
+            assert_eq!(body["sampler"], "ab3");
+            assert_eq!(body["steps"], 21);
+            assert_eq!(body["duration"], 120.0);
+            assert_eq!(body["seed"], 42);
+            assert_eq!(body["stream"], stream);
+            assert_eq!(body["adapter"], "choice");
+            assert_eq!(body["adapter_scale"], 0.6);
+            let saved = stored_request(&song, None);
+            let mut replay = serde_json::from_value(saved.clone()).unwrap();
+            let repeated = flash_profile(true, true).replay_payload(&mut replay, &plan, &saved, None).unwrap();
+            assert_eq!(repeated.body, body);
+            assert_eq!(replay.parameters, song.parameters);
+            assert!(king().replay_payload(&mut replay, &plan, &saved, None).is_err());
+        }
+    }
+
+    #[test]
+    fn flash_plugins_reject_unknown_inactive_and_invalid_options_before_render() {
+        let profile = flash_profile(true, true);
+        let (_, plan, _root) = render_fixture();
+        for invalid in [
+            json!({"flash_solver":"Heun"}), json!({"flash_scheduler":"heun"}),
+            json!({"flash_scheduler":"md_ht_scheduler  v5.1"}), json!({"flash_solver":"../heun.lua"}),
+            json!({"flash_solver":"stork2","flash_s18_substeps":12}), json!({"flash_t7_exponent":2}),
+            json!({"flash_solver":"stork4","flash_s18_substeps":51}),
+            json!({"flash_solver":"md_confluence_v3","flash_s12_concept_lock":1}),
+            json!({"flash_solver":"md_confluence_v3","flash_s12_rk_order":4}),
+            json!({"flash_scheduler":"power","flash_t7_exponent":0.49}),
+            json!({"flash_scheduler":"linear","flash_shift":0}), json!({"flash_scheduler":"linear","flash_shift":20.1}),
+            json!({"infer_method":"heun"}), json!({"scheduler":"power"}), json!({"flow_shift":1}),
+            json!({"plugin_params":{"power:exponent":2}}),
+        ] {
+            let mut song = request(invalid.clone());
+            assert!(profile.payload(&mut song.clone(), &plan).is_err(), "{invalid}");
+            assert!(profile.replay_payload(&mut song, &plan, &json!({}), None).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn flash_plugins_reserve_generated_and_runtime_fields() {
+        let profile = flash_profile(false, true);
+        let raw = profile.set.recipe.as_ref().unwrap();
+        for name in ["infer_method", "scheduler", "flow_shift", "plugin_params", "flash_solver",
+            "flash_scheduler", "flash_shift", "flash_s10_beat_stability", "flash_t7_exponent"] {
+            let mut set = profile.set.clone();
+            set.roles.insert(name.into(), "other".into());
+            assert!(Recipe::decode(profile.engine, &set, raw).is_err(), "{name}");
+            for (key, wire) in [(name, "other"), ("other", name)] {
+                let mut invalid = raw.clone();
+                invalid["fields"].as_array_mut().unwrap().push(json!({
+                    "key":key,"wire":wire,"type":"text","default":"","label":{"en":"extra"}
+                }));
+                assert!(Recipe::decode(profile.engine, &profile.set, &invalid).is_err(), "{key} -> {wire}");
+            }
+        }
+        let mut invalid = raw.clone();
+        invalid["groups"]["flash_plugins"] = json!({"en":"Duplicate"});
+        assert!(Recipe::decode(profile.engine, &profile.set, &invalid).is_err());
     }
 
     #[test]
