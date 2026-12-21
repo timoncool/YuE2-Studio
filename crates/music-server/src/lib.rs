@@ -3911,6 +3911,34 @@ async fn cancel_assistant_download(State(state): State<AppState>) -> Json<Value>
     Json(serde_json::json!({ "cancelled": true }))
 }
 
+async fn lock_separator_install<F: std::future::Future<Output = anyhow::Result<bool>>>(
+    installer: &ToolInstaller<separation::Engine>,
+    engine: separation::Engine,
+    ready: impl Fn() -> F,
+) -> anyhow::Result<Option<tokio::sync::MutexGuard<'_, ToolInstallState<separation::Engine>>>> {
+    if ready().await? {
+        return Ok(None);
+    }
+    loop {
+        let slot = installer.state.lock().await;
+        if ready().await? {
+            return Ok(None);
+        }
+        let Some(attempt) = slot.attempt.as_ref().filter(|attempt| !attempt.finished()) else {
+            return Ok(Some(slot));
+        };
+        let same_engine = attempt.target == engine;
+        let mut completion = attempt.completion.subscribe();
+        drop(slot);
+        if same_engine {
+            wait_for_tool_install(completion).await?;
+        } else {
+            // A different engine only owns the slot, not this request's result.
+            completion.wait_for(Option::is_some).await.context("download ended without a result")?;
+        }
+    }
+}
+
 async fn install_separation_asset(
     State(state): State<AppState>,
     Json(request): Json<InstallSeparationAssetRequest>,
@@ -3924,14 +3952,15 @@ async fn install_separation_asset(
     let config = state.separation_config.read().await.clone();
     let choice = separation_install_choice(&request.asset_id, &config)
         .or_else(|| (request.asset_id == "card").then_some((config.engine, lyrics_sync::OnnxFlavour::Cuda)));
-    if let Some((separation::Engine::Roformer, wanted)) = choice {
-        let gpu = roformer_on_card(&state, wanted);
+    let target = choice.map(|(engine, runtime)| separation::SeparationConfig { engine, runtime, ..config });
+    if let Some(target) = target.as_ref().filter(|target| target.engine == separation::Engine::Roformer) {
+        let gpu = roformer_on_card(&state, target.runtime);
         let set = roformer_set(gpu);
         if set.len() < 2 {
             return Err(api_error(StatusCode::BAD_REQUEST, "Mel-Band RoFormer has no build for this platform; HT-Demucs separates here".into()));
         }
         let installer = &state.separator.install;
-        let Some((mut slot, ())) = installer.lock_for_install(|| (!state.separator.roformer_installed(gpu)).then_some(())).await
+        let Some(mut slot) = lock_separator_install(installer, target.engine, || check_separator(&state, target)).await
             .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
         else {
             return Ok(Json(serde_json::json!({ "started": true })));
@@ -3956,17 +3985,16 @@ async fn install_separation_asset(
         });
         return Ok(Json(serde_json::json!({ "started": true })));
     }
-    if let Some((engine, wanted)) = choice {
+    if let Some(target) = target {
+        let engine = target.engine;
         let assets = [engine.asset().map_err(training_error)?];
-        let build = separation_build(wanted).map_err(training_error)?;
+        let build = separation_build(target.runtime).map_err(training_error)?;
         let installer = &state.separator.install;
-        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await
+        let Some(mut slot) = lock_separator_install(installer, engine, || check_separator(&state, &target)).await
             .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
-            .expect("unconditional installation lock");
-        let target = separation::SeparationConfig { engine, runtime: wanted, ..config };
-        if check_separator(&state, &target).await.map_err(training_error)? {
+        else {
             return Ok(Json(serde_json::json!({ "started": true })));
-        }
+        };
         let stop = installer.start(&mut slot, engine, state.separator.downloader(), &assets, None).await;
         drop(slot);
         tokio::spawn(async move {
@@ -4016,8 +4044,7 @@ async fn read_separation_settings(State(state): State<AppState>) -> Json<separat
 struct SeparationSettingsRequest {
     engine: Option<separation::Engine>,
     runtime: Option<lyrics_sync::OnnxFlavour>,
-    #[serde(default)]
-    stems: Vec<String>,
+    stems: Option<Vec<String>>,
     overlap_seconds: Option<f32>,
     num_overlap: Option<u32>,
 }
@@ -4025,12 +4052,17 @@ struct SeparationSettingsRequest {
 impl SeparationSettingsRequest {
     fn apply(self, mut config: separation::SeparationConfig) -> anyhow::Result<separation::SeparationConfig> {
         if let Some(engine) = self.engine {
+            if engine != config.engine {
+                config.stems.clear();
+            }
             config.engine = engine;
         }
         if let Some(runtime) = self.runtime {
             config.runtime = runtime;
         }
-        config.stems = self.stems;
+        if let Some(stems) = self.stems {
+            config.stems = stems;
+        }
         if let Some(seconds) = self.overlap_seconds {
             config.overlap_seconds = seconds;
         }
@@ -4048,11 +4080,11 @@ async fn write_separation_settings(
 ) -> Result<Json<separation::SeparationConfig>, (StatusCode, Json<ApiError>)> {
     // A run that writes nothing is a run nobody wanted; an empty choice means
     // everything, which is also what the studio starts with.
-    let stored = request.apply(state.separation_config.read().await.clone()).map_err(training_error)?;
-    stored.engine.asset().map_err(training_error)?;
-    persist_studio_settings(&state, |settings| {
+    let stored = persist_studio_settings(&state, |settings| {
+        let stored = request.apply(settings.separation.clone().unwrap_or_default()).map_err(training_error)?;
+        stored.engine.asset().map_err(training_error)?;
         settings.separation = Some(stored.clone());
-        Ok(())
+        Ok(stored)
     }).await?;
     Ok(Json(stored))
 }
@@ -4090,6 +4122,49 @@ fn separation_engines(
     engines
 }
 
+fn unavailable_separator(config: &separation::SeparationConfig, engines: Value, error: anyhow::Error) -> Value {
+    let (id, label, stems) = config.engine.profile();
+    serde_json::json!({
+        "settings": config, "engines": engines, "engine": config.engine, "stems": stems,
+        "model": { "id": id, "label": label, "bytes": 0, "installed": false, "note": "" },
+        "error": format!("{label}: {error:#}. Choose another separator."),
+        "ready": false, "assets": [], "runtime_installed": false, "missing_bytes": 0,
+        "card": null, "card_runtime_installed": false, "card_missing_bytes": 0,
+        "set": { "ready": false, "files": 0, "bytes": 0, "installed_bytes": 0 },
+    })
+}
+
+fn separation_server_files(
+    build: acpp_server::asset::Build, server: &downloads::Downloader, shared: &downloads::Downloader,
+) -> Vec<(&'static downloads::Asset, bool)> {
+    let cuda = shared_cuda(build).into_iter().flat_map(engine_runtime::cuda_assets);
+    let mut seen = HashSet::new();
+    cuda.map(|asset| (asset, shared))
+        .chain(acpp::assets(build).into_iter().map(|asset| (asset, server)))
+        .filter(|(asset, _)| seen.insert(asset.id))
+        .map(|(asset, downloader)| (asset, downloader.is_installed(asset)))
+        .collect()
+}
+
+fn separation_set(
+    files: impl Iterator<Item = (&'static downloads::Asset, bool)>, ready: bool,
+) -> (Vec<Value>, Value) {
+    let mut assets = Vec::new();
+    let mut bytes = 0_u64;
+    let mut installed_bytes = 0_u64;
+    for (asset, installed) in files {
+        bytes += asset.bytes;
+        if installed {
+            installed_bytes += asset.bytes;
+        }
+        assets.push(serde_json::json!({
+            "id": asset.id, "label": asset.label, "bytes": asset.bytes, "note": asset.note, "installed": installed,
+        }));
+    }
+    let set = serde_json::json!({ "bytes": bytes, "installed_bytes": installed_bytes, "files": assets.len(), "ready": ready });
+    (assets, set)
+}
+
 fn separation_snapshot(state: &AppState, config: separation::SeparationConfig) -> Value {
     let engine = config.engine;
     let engines = separation_engines(
@@ -4100,12 +4175,7 @@ fn separation_snapshot(state: &AppState, config: separation::SeparationConfig) -
     );
     let model = match engine.asset() {
         Ok(model) => model,
-        Err(error) => return serde_json::json!({
-            "settings": config, "engines": engines, "engine": engine, "stems": engine_stems(engine),
-            "error": format!("{}: {error:#}. Choose another separator.", engine.profile().1),
-            "ready": false, "assets": [], "runtime_installed": false,
-            "set": { "ready": false, "files": 0, "bytes": 0, "installed_bytes": 0 },
-        }),
+        Err(error) => return unavailable_separator(&config, engines, error),
     };
     let (server_installed, runtime_missing_bytes, card, card_installed, card_missing_bytes) =
         if engine != separation::Engine::Roformer {
@@ -4142,34 +4212,22 @@ fn separation_snapshot(state: &AppState, config: separation::SeparationConfig) -
                 if available { missing + shared } else { 0 })
         };
     let weights = state.separator.downloader();
-    let (runtime, files, error) = if engine == separation::Engine::Roformer {
+    let (files, error) = if engine == separation::Engine::Roformer {
         let build = separation::Separator::roformer_engine(roformer_on_card(state, config.runtime));
-        (weights, build.into_iter().collect::<Vec<_>>(), build.is_none().then(|| "No Mel-Band RoFormer build for this platform".to_owned()))
+        let files = build.into_iter().map(|asset| (asset, weights.is_installed(asset))).collect();
+        (files, build.is_none().then(|| "No Mel-Band RoFormer build for this platform".to_owned()))
     } else {
         match separation_build(config.runtime) {
-            Ok(build) => (state.acpp.downloader(), acpp::assets(build), None),
-            Err(error) => (state.acpp.downloader(), Vec::new(), Some(error.to_string())),
+            Ok(build) => (separation_server_files(build, state.acpp.downloader(), state.engine_runtime.downloader()), None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
         }
     };
     let model_installed = weights.is_installed(model);
-    let mut assets = Vec::new();
-    let mut bytes = 0_u64;
-    let mut installed_bytes = 0_u64;
-    for (asset, installed) in std::iter::once((model, model_installed))
-        .chain(files.into_iter().map(|asset| (asset, runtime.is_installed(asset))))
-    {
-        bytes += asset.bytes;
-        if installed {
-            installed_bytes += asset.bytes;
-        }
-        assets.push(serde_json::json!({
-            "id": asset.id, "label": asset.label, "bytes": asset.bytes, "note": asset.note, "installed": installed,
-        }));
-    }
     let ready = model_installed && server_installed;
+    let (assets, set) = separation_set(std::iter::once((model, model_installed)).chain(files), ready);
     serde_json::json!({
         "model": assets[0], "assets": assets, "error": error,
-        "set": { "bytes": bytes, "installed_bytes": installed_bytes, "files": assets.len(), "ready": ready },
+        "set": set,
         "runtime_installed": server_installed,
         "card": card,
         "card_runtime_installed": card_installed,
@@ -5012,11 +5070,27 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
 }
 
 
+fn training_separator_file(
+    engine: separation::Engine, model: Option<&downloads::Asset>, ready: bool,
+) -> (Value, bool) {
+    let (label, bytes) = match model {
+        Some(asset) => (asset.label, asset.bytes),
+        None => (engine.profile().1, 0),
+    };
+    let installed = model.is_some() && ready;
+    (serde_json::json!({
+        "id": "vocal-separator", "label": label, "bytes": bytes, "installed": installed,
+    }), installed)
+}
+
 /// The training pack's files as the training page lists them: the trainer's
 /// own, the separate Windows CUDA dependencies, and the vocal separator a recipe's
 /// lyric timing needs. Says whether the separator is ready too.
 async fn training_pack_files(state: &AppState) -> (Vec<Value>, bool) {
-    let separator_ready = vocal_separator(state).await.is_some();
+    let config = state.separation_config.read().await.clone();
+    let (separator, separator_ready) = training_separator_file(
+        config.engine, config.engine.asset().ok(), matches!(check_separator(state, &config).await, Ok(true)),
+    );
     let mut pack = state.training.pack_status();
     if let Some(build) = trainer_cuda_build().filter(|_| cfg!(windows)) {
         if build == hardware::CudaBuild::Cuda12 {
@@ -5034,12 +5108,7 @@ async fn training_pack_files(state: &AppState) -> (Vec<Value>, bool) {
             "installed": !trainer_cublas_missing(state),
         }));
     }
-    pack.push(serde_json::json!({
-        "id": "vocal-separator",
-        "label": separation::model().label,
-        "bytes": separation::model().bytes,
-        "installed": separator_ready,
-    }));
+    pack.push(separator);
     (pack, separator_ready)
 }
 
@@ -21204,6 +21273,45 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn stem_route_set_counts_missing_shared_cuda_once() -> anyhow::Result<()> {
+        use acpp_server::asset::Build;
+        let root = tempfile::tempdir()?;
+        let server = downloads::Downloader::new(root.path().join("server"));
+        let shared = downloads::Downloader::new(root.path().join("shared"));
+        for build in [Build::Cpu, Build::Cuda12, Build::Cuda13] {
+            let cuda = match build {
+                Build::Cuda13 => engine_runtime::cuda_assets(hardware::CudaBuild::Cuda13),
+                Build::Cuda12 if cfg!(target_os = "linux") => engine_runtime::cuda_assets(hardware::CudaBuild::Cuda12),
+                _ => Vec::new(),
+            };
+            let mut expected = std::collections::HashMap::new();
+            for asset in acpp::assets(build).into_iter().chain(cuda.iter().copied()) {
+                expected.insert(asset.id, asset.bytes);
+            }
+            let files = separation_server_files(build, &server, &shared);
+            let runtime = files.into_iter().map(|(asset, installed)| {
+                let is_shared = cuda.iter().any(|item| item.id == asset.id);
+                if is_shared {
+                    assert!(!installed);
+                }
+                (asset, !is_shared)
+            });
+            let model = separation::model();
+            let (assets, set) = separation_set(std::iter::once((model, true)).chain(runtime), cuda.is_empty());
+            let total = model.bytes + expected.values().sum::<u64>();
+            let missing = cuda.iter().map(|asset| asset.bytes).sum::<u64>();
+            assert_eq!(set["files"], expected.len() + 1);
+            assert_eq!(set["bytes"], total);
+            assert_eq!(set["installed_bytes"], total - missing);
+            assert_eq!(set["ready"], cuda.is_empty());
+            for asset in cuda {
+                assert_eq!(assets.iter().filter(|item| item["id"] == asset.id && item["installed"] == false).count(), 1);
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -804,6 +804,105 @@ mod tests {
     }
 
     #[test]
+    fn stem_route_partial_settings_merge_and_recover_from_catalogue_rollback() -> Result<()> {
+        let mut saved = SeparationConfig {
+            engine: Engine::DeformerM, stems: vec!["wind".into()], ..Default::default()
+        };
+        let update = |value| serde_json::from_value::<crate::SeparationSettingsRequest>(value);
+        saved = update(json!({"overlap_seconds": 0}))?.apply(saved)?;
+        saved = update(json!({"num_overlap": 8, "engine": "deformer_m"}))?.apply(saved)?;
+        assert_eq!(saved.stems, ["wind"]);
+        assert_eq!((saved.overlap_seconds, saved.num_overlap), (0.0, 8));
+        for invalid in [json!({"overlap_seconds": 4}), json!({"num_overlap": 3})] {
+            assert!(update(invalid)?.apply(saved.clone()).is_err());
+        }
+        let all = update(json!({"stems": []}))?.apply(saved.clone())?;
+        assert_eq!(all.stems, DEFORMER_STEMS);
+
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        let legacy = stem_catalogue(&[("htdemucs-6s", "ht.gguf")]);
+        let engines = crate::separation_engines(&separator,
+            std::iter::once((Engine::Htdemucs, legacy.asset("htdemucs-6s")?)), true, true);
+        let missing = legacy.asset("deformer_m").err().unwrap();
+        let status = crate::unavailable_separator(&saved, engines, missing);
+        assert_eq!(status["model"], json!({
+            "id":"deformer_m", "label":"DeFormer M", "bytes":0, "installed":false, "note":""
+        }));
+        assert_eq!(status["settings"]["engine"], "deformer_m");
+        assert_eq!(status["assets"], json!([]));
+        assert_eq!(status["set"]["files"], 0);
+        assert_eq!(status["ready"], false);
+        assert_eq!(status["card_runtime_installed"], false);
+        assert_eq!(status["runtime_installed"], false);
+        assert!(!status["error"].as_str().unwrap().is_empty());
+        assert!(status["engines"].get("deformer_m").is_none());
+        assert!(status["engines"].get("htdemucs").is_some());
+        let changed = update(json!({"engine":"htdemucs"}))?.apply(saved)?;
+        assert_eq!(changed.engine.asset()?.id, "htdemucs-6s");
+        assert_eq!(changed.stems, STEMS);
+        assert_eq!((changed.overlap_seconds, changed.num_overlap), (0.0, 8));
+        Ok(())
+    }
+
+    #[test]
+    fn stem_route_training_pack_tracks_selected_model_and_runtime() -> Result<()> {
+        let sets = stem_catalogue(&STEM_FILES);
+        for (id, _) in STEM_FILES {
+            let engine = Engine::from_id(id).unwrap();
+            let asset = StemWeights::from_asset(id, sets.asset(id)?)?.asset();
+            for ready in [true, false] {
+                let (row, installed) = crate::training_separator_file(engine, Some(asset), ready);
+                assert_eq!(row, json!({
+                    "id":"vocal-separator", "label":asset.label, "bytes":asset.bytes, "installed":ready
+                }));
+                assert_eq!(installed, ready);
+            }
+            let (missing, installed) = crate::training_separator_file(engine, None, true);
+            assert!(!installed);
+            assert_eq!(missing["installed"], false);
+            assert_eq!(missing["label"], engine.profile().1);
+            assert_eq!(missing["bytes"], 0);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stem_route_ready_before_wait_and_foreign_failure_are_independent() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        let installer = &separator.install;
+        let sets = stem_catalogue(&STEM_FILES);
+        let medium = sets.asset("deformer_m")?;
+        for cancelled in [false, true] {
+            let mut slot = installer.state.lock().await;
+            let stop = installer.start(&mut slot, Engine::DeformerM, separator.downloader(), &[medium], None).await;
+            drop(slot);
+
+            for initially_ready in [true, false] {
+                let ready = std::cell::Cell::new(initially_ready);
+                let request = crate::lock_separator_install(installer, Engine::DeformerS, || {
+                    std::future::ready(Ok(ready.replace(true)))
+                });
+                let mut request = std::pin::pin!(request);
+                assert!(matches!(futures_util::poll!(&mut request), std::task::Poll::Ready(Ok(None))));
+            }
+            let mut small = std::pin::pin!(crate::lock_separator_install(installer, Engine::DeformerS, || async { Ok(false) }));
+            let mut same = std::pin::pin!(crate::lock_separator_install(installer, Engine::DeformerM, || async { Ok(false) }));
+            assert!(futures_util::poll!(&mut small).is_pending());
+            assert!(futures_util::poll!(&mut same).is_pending());
+            let mut slot = installer.state.lock().await;
+            stop.store(cancelled, std::sync::atomic::Ordering::Relaxed);
+            slot.attempt.as_mut().unwrap().complete(installer.pending(medium.id, medium.bytes),
+                &Err(anyhow::anyhow!("unavailable")));
+            drop(slot);
+            assert_eq!(same.await.err().unwrap().to_string(), if cancelled { "cancelled" } else { "unavailable" });
+            assert!(small.await?.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn stem_route_inventory_and_removal_isolate_each_weight() -> Result<()> {
         let root = tempfile::tempdir()?;
         let separator = Separator::new(root.path());
