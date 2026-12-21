@@ -293,25 +293,50 @@ mod tests {
     async fn burn_needs_a_verified_onnx_record_even_for_a_correctly_sized_dll() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = downloader(temp.path());
-        let asset = Profile::Cuda12.runtime().iter().find(|asset| asset.id == "ort").unwrap();
-        let (name, size) = install_record::key_file(asset.url).unwrap();
-        let root = temp.path().join("rvc/burn");
-        let dll = root.join("runtime/cuda12").join(name);
-        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
-        std::fs::File::create(&dll).unwrap().set_len(size).unwrap();
-        let record = downloader.record_of(asset);
-        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        for profile in [Profile::Cuda12, Profile::Cuda13] {
+            let asset = profile.runtime().iter().find(|asset| asset.id == "ort").unwrap();
+            let libraries = crate::pin_sha::runtime_libraries(asset.url);
+            assert_eq!(asset.pick.len(), libraries.len());
+            for (name, _) in libraries {
+                assert!(asset.pick.contains(name), "{} must extract {name}", profile.folder());
+            }
 
-        assert!(!present(&downloader, asset));
-        assert!(!record.exists(), "probing readiness must never adopt unverified bytes");
-        assert!(downloader.is_installed(asset), "the generic predicate takes over an older DLL by size");
-        assert_eq!(install_record::read(&record).unwrap().sha256, "");
-        assert!(!present(&downloader, asset), "an earlier size-only record requires repair");
+            let (key, size) = install_record::key_file(asset.url).unwrap();
+            assert_eq!(asset.pick[0], key);
+            assert_eq!(asset.pick[1], "onnxruntime_providers_shared.dll");
+            let destination = downloader.picked_into(asset);
+            std::fs::create_dir_all(&destination).unwrap();
+            let mut files = Vec::new();
+            for &name in asset.pick {
+                let path = destination.join(name);
+                let file = std::fs::File::create(&path).unwrap();
+                file.set_len(if name == key { size } else { 128 }).unwrap();
+                files.push(path);
+            }
+            let record = downloader.record_of(asset);
+            std::fs::create_dir_all(record.parent().unwrap()).unwrap();
 
-        install_record::write(&record, asset.url, sha256(asset.url).unwrap(), &[dll], &root).unwrap();
-        assert!(present(&downloader, asset));
-        assert!(!downloader.start_verified(SCOPE, vec![asset]).await.unwrap());
-        assert!(downloader.active_for(SCOPE).await.is_none(), "an already verified asset starts no download");
+            assert!(!present(&downloader, asset));
+            assert!(!downloader.is_installed(asset), "size alone cannot prove pinned DLL hashes");
+            assert!(!record.exists(), "probing readiness must never adopt unverified bytes");
+
+            let root = downloader.root();
+            install_record::write(&record, asset.url, "", &files, root).unwrap();
+            assert!(!present(&downloader, asset), "an earlier size-only record requires repair");
+
+            let pin = sha256(asset.url).unwrap();
+            install_record::write(&record, asset.url, pin, &files, root).unwrap();
+            assert!(present(&downloader, asset));
+            assert!(!downloader.start_verified(SCOPE, vec![asset]).await.unwrap());
+            assert!(downloader.active_for(SCOPE).await.is_none(), "an already verified asset starts no download");
+
+            std::fs::write(&files[1], b"short").unwrap();
+            assert!(!present(&downloader, asset), "the provider must match its recorded size");
+            std::fs::remove_file(&files[1]).unwrap();
+            assert!(!present(&downloader, asset), "the provider is missing");
+            install_record::write(&record, asset.url, pin, &files[..1], root).unwrap();
+            assert!(!present(&downloader, asset), "a single-DLL install needs repair even with the right pin");
+        }
     }
 
     #[tokio::test]
