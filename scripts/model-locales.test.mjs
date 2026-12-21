@@ -47,10 +47,16 @@ test('README Models section gives shared non-commercial terms for all ten adapte
 test('Flash instructions and comparison tables use the engine picker names', () => {
   const engines = ['acemusic.cpp', 'HOT-Step-CPP', 'audio.cpp'];
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const quickStart = readme.split('### 6.0 · ACE Music V1 Flash')[1].split('## Models')[0];
+  const lines = readme.split(/\r?\n/);
+  const heading = '### ACE Music V1 Flash';
+  const start = lines.indexOf(heading);
+  assert.notEqual(start, -1, 'README: missing exact heading ' + heading);
+  assert.equal(start, lines.lastIndexOf(heading), 'README: duplicate heading ' + heading);
+  const quickStart = lines.slice(start + 1).join('\n').split(/^ {0,3}#{1,6}(?:[ \t]|$)/m, 1)[0];
   assert.match(quickStart, /acemusic\.cpp.*ABC.*plan.*codes/i);
-  assert.match(quickStart, /HOT-Step-CPP.*native Flash LoRA/);
+  assert.match(quickStart, /HOT-Step-CPP.*\[train a Flash LoRA on your own recordings\]\(guides\/en\/creating-music\.md#hot-step-flash-lora\) or use an existing adapter/);
   assert.match(quickStart, /audio\.cpp.*vocal language.*streaming.*Low VRAM/);
+  assert.ok(quickStart.includes('[Flash guide](guides/en/creating-music.md#ace-music-v1-flash)'), 'README: missing Flash guide link in Flash instructions');
   assert.doesNotMatch(readme.split('## Screenshots')[0], /Serveurperso(?!\/YuE2-GGUF)|HOT-Step\b(?!-CPP)/);
 
   const benchmark = readme.split('### ACE Music V1 Flash · RTX 4090')[1].split('## Screenshots')[0];
