@@ -4258,17 +4258,19 @@ describe('selecting a second cover source', () => {
     const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
     beforeEach(async () => {
-      const song = { id: 'cover', title: 'Cover', lyrics: '' } as Song;
-      act(() => root.render(panel({ request: { id: 1, kind: 'transcribe', song, melodyOnly: true } })));
-      await flush();
-      type(style(), 'my style');
       requests.length = 0;
       vi.mocked(fetch).mockImplementation(async (url, options) => {
-        if (!String(url).split('?')[0].endsWith('/describe-style')) return Response.json({});
+        const path = String(url).split('?')[0];
+        if (path.endsWith('/v1/score/check')) return Response.json({ problem: null });
+        if (!path.endsWith('/describe-style')) return Response.json({});
         return new Promise<Response>((reply, fail) => {
           requests.push({ signal: options!.signal!, body: options!.body, reply, fail });
         });
       });
+      const song = { id: 'cover', title: 'Cover', lyrics: '' } as Song;
+      act(() => root.render(panel({ request: { id: 1, kind: 'transcribe', song, melodyOnly: true } })));
+      await flush();
+      type(style(), 'my style');
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     });
     afterEach(() => { vi.useRealTimers(); });
