@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, CheckSquare, ChevronDown, Move, Square, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { flashTrainingGuide } from '../i18n/flashTrainingGuide';
 import { type Guide, GuideSection, trainingGuide } from '../i18n/trainingGuide';
 
 /**
@@ -113,11 +114,22 @@ const Section: React.FC<{
 
 export const TrainingGuide: React.FC<{ onClose: () => void; guide?: Guide; id?: string }> = ({ onClose, guide: given, id }) => {
   const { language } = useI18n();
-  const guide = given ?? trainingGuide[language] ?? trainingGuide.en;
-  const checkedKey = id ? `${CHECKED_KEY}.${id}` : CHECKED_KEY;
+  const standard = trainingGuide[language] ?? trainingGuide.en;
+  const [showFlash, setShowFlash] = useState(false);
+  const flash = !given && showFlash;
+  const guide = given ?? (flash ? { ...standard, ...flashTrainingGuide[language] } : standard);
+  const baseKey = id ? `${CHECKED_KEY}.${id}` : CHECKED_KEY;
+  const checkedKey = flash ? `${baseKey}.aceFlash` : baseKey;
   const [geometry, setGeometry] = useState<Geometry>(initialGeometry);
-  const [open, setOpen] = useState<Record<number, boolean>>({ 0: true });
-  const [checked, setChecked] = useState<Record<string, boolean>>(() => load(checkedKey, {}));
+  const [openByGuide, setOpenByGuide] = useState<Record<string, Record<number, boolean>>>({});
+  const open = openByGuide[checkedKey] ?? { 0: true };
+  const setOpen = (next: Record<number, boolean>) =>
+    setOpenByGuide(current => ({ ...current, [checkedKey]: next }));
+  const [checkedByGuide, setCheckedByGuide] = useState<Record<string, Record<string, boolean>>>({});
+  const checked = React.useMemo(
+    () => checkedByGuide[checkedKey] ?? load<Record<string, boolean>>(checkedKey, {}),
+    [checkedByGuide, checkedKey],
+  );
   const drag = useRef<{ dx: number; dy: number } | null>(null);
   const resize = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
 
@@ -164,13 +176,11 @@ export const TrainingGuide: React.FC<{ onClose: () => void; guide?: Guide; id?: 
     });
   }, []);
 
-  const toggleCheck = useCallback((id: string) => {
-    setChecked(current => {
-      const next = { ...current, [id]: !current[id] };
-      save(checkedKey, next);
-      return next;
-    });
-  }, []);
+  const toggleCheck = (item: string) => {
+    const next = { ...checked, [item]: !checked[item] };
+    save(checkedKey, next);
+    setCheckedByGuide(current => ({ ...current, [checkedKey]: next }));
+  };
 
   const allOpen = guide.sections.every((_, index) => open[index]);
 
@@ -201,7 +211,22 @@ export const TrainingGuide: React.FC<{ onClose: () => void; guide?: Guide; id?: 
           <X size={15} />
         </button>
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      {!given && (
+        <div className="flex shrink-0 gap-1 border-b border-zinc-200 p-1 dark:border-white/5">
+          {[false, true].map(isFlash => (
+            <button
+              key={String(isFlash)}
+              type="button"
+              aria-pressed={flash === isFlash}
+              onClick={() => setShowFlash(isFlash)}
+              className="min-w-0 flex-1 rounded-md px-2 py-1 text-xs font-semibold text-zinc-500 hover:text-pink-500 aria-pressed:bg-pink-500/10 aria-pressed:text-pink-500"
+            >
+              {isFlash ? 'ACE Flash' : standard.title}
+            </button>
+          ))}
+        </div>
+      )}
+      <div key={checkedKey} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {guide.intro && <p className="text-[13px] leading-6 text-zinc-600 dark:text-zinc-300">{guide.intro}</p>}
         {guide.sections.map((section, index) => (
           <Section
@@ -209,7 +234,7 @@ export const TrainingGuide: React.FC<{ onClose: () => void; guide?: Guide; id?: 
             section={section}
             index={index}
             open={Boolean(open[index])}
-            onToggle={() => setOpen(current => ({ ...current, [index]: !current[index] }))}
+            onToggle={() => setOpen({ ...open, [index]: !open[index] })}
             checked={checked}
             onCheck={toggleCheck}
           />
