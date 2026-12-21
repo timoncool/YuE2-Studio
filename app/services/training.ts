@@ -110,8 +110,37 @@ export interface TrainingTrainer {
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
+export type FlashRecordingTarget = 'lm' | 'dit';
+
+export interface FlashRecordingSettings {
+  target: FlashRecordingTarget;
+  rank?: number;
+  alpha?: number;
+  lr?: number;
+  wd?: number;
+  steps?: number;
+  save_every?: number;
+  warmup?: number;
+  window?: number | null;
+  accum?: number;
+  chunk?: number;
+  depth?: number;
+  seed?: number;
+  holdout?: number;
+  stats_every?: number;
+  abc_dropout?: number;
+  score_every?: number;
+  score_window?: number;
+  lokr_dim?: number;
+  lokr_factor?: number;
+  adapter_type?: 'lora' | 'dora' | 'lokr';
+  soft?: boolean;
+  caption_filter?: string;
+}
+
 export interface TrainingRun {
   id: string;
+  flash_settings?: { profile: string; source?: 'recordings' | 'prompts'; settings: FlashRecordingSettings };
   rvc_voice_id?: string;
   /** The finished voice was trained but not installed: why. */
   install_error?: { code: string; error: string } | null;
@@ -167,7 +196,13 @@ export interface TrainingState {
   pack: PackFile[];
   pack_ready: boolean;
   flash_trainer_ready?: boolean;
-  flash_limits?: { max_seconds: number; frames_per_second: number; dit_min_frames: number };
+  flash_limits?: {
+    max_seconds: number;
+    frames_per_second: number;
+    dit_min_frames: number;
+    recordings?: Partial<Record<FlashRecordingTarget, { ready: boolean; missing_bytes: number }>>;
+  };
+  flash_recording_download?: TrainingState['download'];
   trainer_weights_ready?: boolean;
   training_shared_weights_ready?: boolean;
   training_bases?: { id: string; label: string; bytes: number; installed: boolean; note: string; requires_native_bases?: boolean }[];
@@ -285,6 +320,15 @@ export const installFlashTraining = () => call<{ started: boolean }>('/v1/traini
 export const startFlashTraining = (dataset: Dataset, profile: string, settings: Record<string, number | string>, confirmed: boolean) =>
   call<TrainingRun>('/v1/training/hotstep-flash', json('POST', {
     dataset_id: dataset.id, name: dataset.name, flash: { profile, settings }, generate_from_prompts: confirmed,
+  }));
+
+export const installFlashRecordings = (target: FlashRecordingTarget) =>
+  call<{ started: boolean }>(`/v1/training/hotstep-flash/install?recordings=${target}`, { method: 'POST' });
+export const cancelFlashRecordings = () =>
+  call<{ cancelled: boolean }>('/v1/training/pack/cancel?recordings=true', { method: 'POST' });
+export const startFlashRecordings = (dataset: Pick<Dataset, 'id' | 'name'>, profile: string, settings: FlashRecordingSettings) =>
+  call<TrainingRun>('/v1/training/hotstep-flash', json('POST', {
+    dataset_id: dataset.id, name: dataset.name, flash: { profile, source: 'recordings', settings }, generate_from_prompts: false,
   }));
 
 export interface Sa3TrainingStatus {
