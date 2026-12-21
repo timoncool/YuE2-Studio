@@ -20,6 +20,13 @@ export interface DatasetItem {
   style: string;
   lyrics: string;
   instrumental: boolean;
+  flash_meta?: {
+    language: string;
+    bpm: number | null;
+    keyscale: string;
+    timesignature: string;
+    abc: string;
+  };
   file: string;
   seconds: number;
   source: string;
@@ -245,7 +252,7 @@ export function importDataset(files: File[]): Promise<Dataset> {
 
 export const revealDataset = (id: string) => call<void>(`/v1/training/datasets/${id}/reveal`, { method: 'POST' });
 
-export const updateItem = (id: string, item: string, patch: Partial<Pick<DatasetItem, 'title' | 'artist' | 'style' | 'lyrics' | 'instrumental'>>) =>
+export const updateItem = (id: string, item: string, patch: Partial<Pick<DatasetItem, 'title' | 'artist' | 'style' | 'lyrics' | 'instrumental' | 'flash_meta'>>) =>
   call<Dataset>(`/v1/training/datasets/${id}/items/${item}`, json('PATCH', patch));
 export const deleteItem = (id: string, item: string) => call<Dataset>(`/v1/training/datasets/${id}/items/${item}`, { method: 'DELETE' });
 

@@ -31,6 +31,7 @@ import { RvcCodedNote } from './RvcCodedNote';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import { HotStepSa3Training, sa3TrainingText } from './HotStepSa3Training';
 import { FlashTraining } from './FlashTraining';
+import { FlashRecordingMeta } from './FlashRecordingMeta';
 import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import {
   Dataset,
@@ -432,8 +433,9 @@ const SongEditor: React.FC<{
   onPrepare: (request: PrepareRequest) => void;
   onDescribe: () => void;
   onChanged: (dataset: Dataset) => void;
+  onRefresh: () => void;
   onError: (message: string) => void;
-}> = ({ datasetId, item, styleKind, state, listenReady, jobBusy, describing, onPrepare, onDescribe, onChanged, onError }) => {
+}> = ({ datasetId, item, styleKind, state, listenReady, jobBusy, describing, onPrepare, onDescribe, onChanged, onRefresh, onError }) => {
   const { t } = useStrings();
   const [title, setTitle] = useState(item.title);
   const [artist, setArtist] = useState(item.artist);
@@ -497,6 +499,9 @@ const SongEditor: React.FC<{
           <textarea value={lyrics} disabled={working} onChange={event => setLyrics(event.target.value)} onBlur={() => lyrics !== item.lyrics && save({ lyrics })} rows={14} className={`${CONTROL} mt-1 font-mono text-xs`} />
         </label>
       )}
+      <FlashRecordingMeta key={`${datasetId}:${item.id}`} datasetId={datasetId} item={item}
+        label={LABEL} control={CONTROL} outline={OUTLINE} disabled={working || jobBusy || describing}
+        onChanged={onChanged} onRefresh={onRefresh} onError={onError} />
     </div>
   );
 };
@@ -731,6 +736,7 @@ const SongsStep: React.FC<{
                     onPrepare={onPrepare}
                     onDescribe={() => void describe([item.id])}
                     onChanged={onChanged}
+                    onRefresh={onRefresh}
                     onError={onError}
                   />
                 )}
