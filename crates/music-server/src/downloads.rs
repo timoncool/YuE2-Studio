@@ -2474,10 +2474,11 @@ fn soname_of(name: &str) -> Option<String> {
 /// Writes an archive entry through a partial file, keeping its permission
 /// bits where the system has them: a program unpacked without them does not run.
 fn write_entry(entry: &mut impl io::Read, target: &Path, mode: Option<u32>) -> Result<()> {
-    let partial = target.with_file_name(format!("{}.part", target.file_name().unwrap_or_default().to_string_lossy()));
-    let mut out = fs::File::create(&partial).with_context(|| format!("create {}", partial.display()))?;
+    // A sibling named "<target>.part" can itself be a requested archive entry.
+    let mut out = tempfile::NamedTempFile::new_in(target.parent().context("missing extraction directory")?)
+        .with_context(|| format!("stage {}", target.display()))?;
     io::copy(entry, &mut out).with_context(|| format!("extract {}", target.display()))?;
-    drop(out);
+    let partial = out.into_temp_path();
     #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::PermissionsExt;
@@ -2485,13 +2486,14 @@ fn write_entry(entry: &mut impl io::Read, target: &Path, mode: Option<u32>) -> R
     }
     #[cfg(not(unix))]
     let _ = mode;
-    if let Err(error) = fs::rename(&partial, target) {
+    if let Err(failed) = partial.persist(target) {
+        let error = failed.error;
         // a file of the same name a running program holds cannot be replaced, only moved aside
         if !target.is_file() {
             return Err(error).with_context(|| format!("publish {}", target.display()));
         }
         let aside = crate::install_record::set_aside(target).with_context(|| format!("publish {}: {error}", target.display()))?;
-        if let Err(error) = fs::rename(&partial, target) {
+        if let Err(error) = failed.path.persist(target) {
             // the earlier file goes back, so a failed replace leaves the program as it was
             let restored = fs::rename(&aside, target);
             return Err(error).with_context(|| match restored {
@@ -4847,6 +4849,18 @@ mod tests {
             assert!(!out.join("libggml.so.0.30.0").exists());
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn soname_fallback_preserves_an_exact_part_file() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = soname_archive(root.path(), &[("libx.so.1", "library"), ("libx.so.1.part", "exact")]);
+        let out = tempfile::tempdir().unwrap();
+        let written = extract_named_local(&archive, &["libx.so", "libx.so.1.part"], out.path()).unwrap();
+        assert_eq!(written.len(), 3);
+        for (name, bytes) in [("libx.so", "library"), ("libx.so.1", "library"), ("libx.so.1.part", "exact")] {
+            assert_eq!(fs::read_to_string(out.path().join(name)).unwrap(), bytes);
+        }
     }
 
     #[test]
