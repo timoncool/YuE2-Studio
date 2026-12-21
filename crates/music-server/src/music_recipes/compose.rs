@@ -89,12 +89,12 @@ pub(crate) async fn compose(
     let engine = body.engine(&engine).ok_or_else(invalid_request)?;
     let profile = find(engine, &body.model).filter(supports_compose)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown ACE Flash composition profile.".into()))?;
-    if engine_is_paused(&state) {
-        return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
-    }
     let Ok(_lease) = state.engine_use.clone().try_write_owned() else {
         return Err(api_error(StatusCode::CONFLICT, "The local music engine is busy.".into()));
     };
+    if engine_is_paused(&state) {
+        return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
+    }
     if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
         return Err(api_error(StatusCode::CONFLICT, "Wait for active generation or training to finish.".into()));
     }
@@ -191,7 +191,17 @@ async fn compose_only(url: &str, mut body: Value) -> anyhow::Result<Value> {
     }
 }
 
-fn contains_path(text: &str) -> bool {
+fn abc_duration(before: &str, following: &str) -> bool {
+    let note = |c: char| matches!(c, 'A'..='G' | 'a'..='g' | 'x' | 'X' | 'z' | 'Z');
+    let base = before.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '\''));
+    // The denominator and the next notes may be adjacent, including staccato
+    // dots, accidentals and octave marks, without any intervening whitespace.
+    base.ends_with(|c| note(c) || c == ']') && following.chars().all(|c| {
+        note(c) || c.is_ascii_digit() || matches!(c, '.' | '^' | '_' | '=' | ',' | '\'' | '-' | '[' | ']' | '(' | ')' | '{' | '}')
+    })
+}
+
+fn contains_path(text: &str, notation: bool) -> bool {
     if text.contains(r"\\") || text.as_bytes().windows(3).any(|part| {
         part[0].is_ascii_alphabetic() && part[1] == b':' && matches!(part[2], b'/' | b'\\')
     }) {
@@ -213,8 +223,15 @@ fn contains_path(text: &str) -> bool {
         if separator == "\\" {
             return name.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
         }
-        let component = name.split(|c: char| c.is_whitespace() || matches!(c, '/' | '\\' | '"' | '|'))
-            .next().unwrap();
+        // Spaces separate notes, not necessarily the words of a filename.
+        let filename = name.split(['/', '\\', '"', '|', '\r', '\n']).next().unwrap();
+        let component = filename.split(char::is_whitespace).next().unwrap();
+        if notation && abc_duration(before, component) {
+            return false;
+        }
+        if filename.split('.').skip(1).any(|suffix| suffix.starts_with(char::is_alphanumeric)) {
+            return true;
+        }
         let pitch = |c: char| matches!(c, 'A'..='G' | 'a'..='g');
         // A slash chord has a pitched root and bass, regardless of the
         // quality symbol immediately before the slash (C+/E, B°/D).
@@ -223,15 +240,6 @@ fn contains_path(text: &str) -> bool {
             let chord = before.rsplit(['"', ' ', '|', '/']).next().unwrap();
             if chord.starts_with(pitch) {
                 return false;
-            }
-        }
-        // Detect relative filenames, but not a note length followed by
-        // the next staccato note (C/2.D/2).
-        if let Some((stem, suffix)) = component.rsplit_once('.') {
-            let staccato = stem.bytes().all(|b| b.is_ascii_digit())
-                && suffix.starts_with(pitch) && suffix[1..].bytes().all(|b| b.is_ascii_digit());
-            if !staccato && suffix.starts_with(char::is_alphanumeric) {
-                return true;
             }
         }
         if name[component.len()..].starts_with('/')
@@ -247,11 +255,23 @@ fn contains_path(text: &str) -> bool {
     })
 }
 
+fn abc_has_path(score: &str) -> bool {
+    score.lines().any(|line| {
+        let line = line.trim_start();
+        if matches!(line.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..]) {
+            return contains_path(line, false);
+        }
+        let (music, comment) = line.split_once('%').unwrap_or((line, ""));
+        contains_path(comment, false) || music.split('"').enumerate()
+            .any(|(index, part)| contains_path(part, index % 2 == 0))
+    })
+}
+
 fn has_local_path(value: &Value) -> bool {
     match value {
-        Value::String(text) => contains_path(text),
+        Value::String(text) => contains_path(text, false),
         Value::Array(items) => items.iter().any(has_local_path),
-        Value::Object(fields) => fields.iter().any(|(key, value)| contains_path(key) || has_local_path(value)),
+        Value::Object(fields) => fields.iter().any(|(key, value)| contains_path(key, false) || has_local_path(value)),
         _ => false,
     }
 }
@@ -262,6 +282,7 @@ fn composition(mut details: Value) -> anyhow::Result<Value> {
     let mut plan = details.get_mut("flash_plan").context("Missing Flash plan")?.take();
     let codes = plan.as_object_mut().and_then(|plan| plan.remove("music_codes"))
         .context("Missing music codes")?;
+    ensure!(!has_local_path(&plan), "Invalid HOT-Step composition metadata");
     let codes = codes.as_array().filter(|codes| (1..=15000).contains(&codes.len()))
         .context("Invalid music codes")?;
     let mut csv = String::new();
@@ -275,11 +296,11 @@ fn composition(mut details: Value) -> anyhow::Result<Value> {
     let mut result = json!({"semantic_codes":csv, "plan":plan});
     if let Some(value) = details.get("abc") {
         let abc = value.as_str().filter(|s| s.len() <= 65536).context("Invalid ABC score")?;
+        ensure!(!abc_has_path(abc), "Invalid ABC score");
         if !abc.trim().is_empty() {
             result["abc"] = value.clone();
         }
     }
-    ensure!(!has_local_path(&result), "Invalid HOT-Step composition metadata");
     Ok(result)
 }
 
@@ -431,7 +452,8 @@ mod tests {
         for path in [r"C:\Users\artist\demo.wav", "D:/samples/file", r"\\host\share\clip",
             "/home/user/demo", "file:///tmp/test", "../private/model", "~/Music/demo",
             r"adapters\voice.safetensors", r"adapters\voice", "models/recipes/private.gguf",
-            "samples/take.wav", "cache/声音.flac", "models/recipes/private", "weights/123.gguf"] {
+            "samples/take.wav", "cache/声音.flac", "models/recipes/private", "weights/123.gguf",
+            "samples/My Take.wav", "studio recordings/Part One Final.flac", "audio/A Take.wav"] {
             let mut details = json!({"flash_plan":{"music_codes":[1],"sections":[{"note":format!("from {path}")}]}});
             assert!(composition(details.clone()).is_err(), "{path}");
             details["flash_plan"]["sections"] = json!([]);
@@ -445,6 +467,22 @@ mod tests {
         let result = composition(json!({"flash_plan":{"music_codes":[1],"meter":"3/4"},"abc":abc})).unwrap();
         assert_eq!(result["abc"], abc);
         assert_eq!(result["plan"]["meter"], "3/4");
+    }
+
+    #[test]
+    fn adjacent_staccato_notes_are_durations_only_in_music() {
+        for abc in [
+            "M:3/4\nL:1/4\nK:C\nC/2.D/2.EF|",
+            "K:G\n\"C+/E\"[CEG]/4.^F'G.A/2.Bc|{/d}e//.fga|",
+        ] {
+            let result = composition(json!({"flash_plan":{"music_codes":[1,2]},"abc":abc})).unwrap();
+            assert_eq!(result["abc"], abc);
+            assert_eq!(result["semantic_codes"], "1,2");
+        }
+        for abc in ["T:samples/My Take.wav\nK:C\nCDEF|", "K:C\nCDEF| % samples/My Take.wav",
+            "K:C\nCDEF| % source=C/2.EF"] {
+            assert!(composition(json!({"flash_plan":{"music_codes":[1]},"abc":abc})).is_err());
+        }
     }
 
     #[test]
