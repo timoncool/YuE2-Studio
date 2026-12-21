@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../context/I18nContext';
 import type { ToastAction } from '../components/Toast';
 import { failureStrings } from '../i18n/failures';
@@ -8,6 +8,7 @@ import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { paidCopy, songErrorText } from '../i18n/songErrors';
 import type { Song, YueJob, YueProgress, YueRequest } from '../types';
 import { followEngineProgress, stageDetail, type StageClock } from './engineProgress';
+import type { createFlashPreview } from './flashPreview';
 import { mapNativeLibrarySong } from './nativeLibrary';
 import { hubStateChanged, playlistsChanged, queryClient, readJson, saveGenerationSongNote, updateLibraryPlaylists, updateLibrarySongs, useLibrarySongs } from './studioQueries';
 
@@ -35,6 +36,8 @@ const STAGE_LABEL: Record<YueProgress['stage'], string> = {
 
 type Notify = (message: string, type: 'success' | 'error' | 'info') => void;
 type JobResponse = YueJob & { error?: string };
+type FlashPreview = ReturnType<typeof createFlashPreview>;
+type PreviewSubmission = { controller: FlashPreview; token: number; started: boolean };
 
 function notifyJobFailure(job: JobResponse, language: Parameters<typeof songErrorText>[1], fallback: string, notify: Notify) {
   const message = songErrorText(job, language, fallback);
@@ -225,6 +228,7 @@ async function removeEnded(jobId: string): Promise<void> {
 
 export function useGenerations({ enabled, notify, onFinished, onCompleted }: GenerationOptions) {
   const { t, language } = useI18n();
+  const client = useQueryClient();
   const [cards, setCards] = useState<Song[]>([]);
   const [generationPauseBusy, setGenerationPauseBusy] = useState(false);
   // Only the studio-owned YuE2 process can pause. Native sidecars, cloud jobs
@@ -246,6 +250,38 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
   // landed still lists them, and they must not come back as cards
   const stopped = useRef(new Set<string>());
   const stopOnAcceptance = useRef(new Set<string>());
+  const pendingPreviews = useRef(new Map<string, PreviewSubmission>());
+  const jobPreviews = useRef(new Map<string, PreviewSubmission>());
+  const endPreview = useCallback((jobId: string, failed: boolean) => {
+    const preview = jobPreviews.current.get(jobId);
+    if (!preview) return;
+    jobPreviews.current.delete(jobId);
+    preview.controller.finish(jobId, failed, preview.token);
+  }, []);
+  const observePreview = useCallback((job: YueJob) => {
+    const preview = jobPreviews.current.get(job.id);
+    if (!preview) return;
+    if (job.status === 'running' && !preview.started) {
+      preview.started = true;
+      preview.controller.start(preview.token, job.id);
+    } else if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+      endPreview(job.id, job.status !== 'completed' || (!job.songs?.length && !job.song));
+    }
+  }, [endPreview]);
+  const dropPreview = useCallback((cardId: string) => {
+    const preview = pendingPreviews.current.get(cardId);
+    if (!preview) return;
+    pendingPreviews.current.delete(cardId);
+    preview.controller.stop(preview.token);
+  }, []);
+  useEffect(() => {
+    const pending = pendingPreviews.current;
+    const active = jobPreviews.current;
+    return () => {
+      for (const id of pending.keys()) dropPreview(id);
+      for (const id of active.keys()) endPreview(id, true);
+    };
+  }, [dropPreview, endPreview]);
   const cardsNow = useRef(cards);
   useEffect(() => {
     cardsNow.current = cards;
@@ -278,15 +314,6 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
   // leaves the list then, and is finished from here once the job's answer is read.
   const leftEarly = useRef(new Map<string, Song>());
   const finishedJobs = useRef(new Set<string>());
-  useEffect(() => {
-    if (waiting.length === cards.length) return;
-    const staying = new Set(waiting.flatMap(entry => (entry.jobId ? [entry.jobId] : [])));
-    for (const entry of cards) {
-      // the last card of a job that still reads as running
-      if (entry.jobId && entry.isGenerating && !staying.has(entry.jobId) && !finishedJobs.current.has(entry.jobId)) leftEarly.current.set(entry.jobId, entry);
-    }
-    setCards(prev => stillWaiting(prev, madeOf, rowsOfJob));
-  }, [waiting, cards, madeOf, rowsOfJob]);
 
   // the cards take the service's time for their job: a window on another
   // computer has another clock, and the cards are ordered by this time. A job
@@ -312,7 +339,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     queryKey: activeJobsKey,
     queryFn: () => readJson<YueJob[]>('/v1/music/jobs'),
     enabled,
-    refetchInterval: query => (following > 0 || (query.state.data?.length ?? 0) > 0 ? POLL_MS : false),
+    refetchInterval: query => (following > 0 || jobPreviews.current.size > 0 || (query.state.data?.length ?? 0) > 0 ? POLL_MS : false),
     refetchIntervalInBackground: true,
   });
 
@@ -421,6 +448,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     settling.current.add(jobId);
     try {
       const job = await readJson<YueJob>(`/v1/music/jobs/${encodeURIComponent(jobId)}`);
+      observePreview(job);
       if (job.status === 'completed') {
         leftEarly.current.delete(jobId);
         finish(running, job);
@@ -440,6 +468,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
       // an ended song can bring the hub's next step, and the hub's asks wait for no song to run
       if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') hubStateChanged();
     } catch (error) {
+      endPreview(jobId, true);
       leftEarly.current.delete(jobId);
       removeCards(running);
       console.error('[ERROR] Could not read the generation result:', error);
@@ -449,7 +478,21 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     }
   });
 
+  useEffect(() => {
+    if (waiting.length === cards.length) return;
+    const staying = new Set(waiting.flatMap(entry => (entry.jobId ? [entry.jobId] : [])));
+    for (const entry of cards) {
+      const id = entry.jobId;
+      if (!id || !entry.isGenerating || staying.has(id) || finishedJobs.current.has(id)) continue;
+      leftEarly.current.set(id, entry);
+      // A late acknowledgement can lose its last card without a new list update.
+      if (jobPreviews.current.has(id) && !jobs.data?.some(job => job.id === id)) void settle(entry);
+    }
+    setCards(prev => stillWaiting(prev, madeOf, rowsOfJob));
+  }, [waiting, cards, madeOf, rowsOfJob, jobs.data]);
+
   const reconcile = useEffectEvent((listed: YueJob[]) => {
+    for (const job of listed) observePreview(job);
     const running = new Map(listed.map(job => [job.id, job]));
     // an agent's jobs, and the ones sent before this window was opened
     const shown = new Set([...cards, ...leftEarly.current.values()].flatMap(entry => (entry.jobId ? [entry.id, entry.jobId] : [entry.id])));
@@ -492,6 +535,11 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     if (jobs.data) reconcile(jobs.data);
   }, [jobs.data, jobs.dataUpdatedAt]);
 
+  useEffect(() => {
+    if (!jobs.isError) return;
+    for (const id of jobPreviews.current.keys()) endPreview(id, true);
+  }, [jobs.isError, jobs.errorUpdateCount, endPreview]);
+
   // The engine renders one job at a time in the order they came, so the
   // oldest running card is the one its progress belongs to.
   const making = waiting.some(followsLocalProgress);
@@ -528,6 +576,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
   }, [language, notify]);
 
   const cancel = useCallback(async (jobId: string) => {
+    endPreview(jobId, true);
     try {
       const job = await stopJob(jobId);
       if (job.status !== 'cancelled') {
@@ -552,7 +601,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
         return [{ ...entry, isGenerating: false, stage: 'cancelled', stageDetail: undefined, progress: undefined }];
       });
     });
-  }, [queueError]);
+  }, [queueError, endPreview]);
 
   const reportRejection = useCallback((operation: 'submit' | 'retry', status: number, job: JobResponse | null) => {
     const words = serviceErrorStrings[language];
@@ -569,7 +618,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
   }, [language, notify]);
 
-  const generate = useCallback(async (request: YueRequest) => {
+  const generate = useCallback(async (request: YueRequest, preview?: FlashPreview) => {
     const id = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
     const source = request.music_source;
     const engineId = source?.kind === 'audio_cpp' ? 'audio.cpp'
@@ -578,12 +627,30 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     const generationParams = source?.kind === 'audio_cpp' && source.model === 'vevo2' ? { music_source: source } : undefined;
     setCards(prev => [card(id, { title: request.title?.trim() || t('generating'), style: request.style, lyrics: request.lyrics, playlistId: request.playlist_id, engineId, generationParams }), ...prev]);
     try {
+      if (preview && request.parameters?.stream === true) {
+        const token = preview.arm();
+        if (token !== null) pendingPreviews.current.set(id, { controller: preview, token, started: false });
+      }
       const response = await fetch('/v1/music/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...request, client_ref: id }),
       });
       const job = (await response.json().catch(() => null)) as JobResponse | null;
+      const submission = pendingPreviews.current.get(id);
+      if (submission && job?.id) {
+        pendingPreviews.current.delete(id);
+        if (!response.ok || stopOnAcceptance.current.has(id) || stopped.current.has(job.id)) {
+          submission.controller.finish(job.id, true, submission.token);
+        } else {
+          jobPreviews.current.set(job.id, submission);
+          observePreview(job);
+          if (job.status === 'queued') {
+            const listed = client.getQueryData<YueJob[]>(activeJobsKey)?.find(entry => entry.id === job.id);
+            if (listed) observePreview(listed);
+          }
+        }
+      }
       if (!response.ok || !job || job.status === 'failed') {
         remove(id);
         generationFailed();
@@ -607,8 +674,11 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
       console.error('[ERROR] Could not start generation:', error);
       notify(request.controlfoley_video ? serviceErrorStrings[language].foleyGenerateFailed : t('generationFailed'), 'error');
     }
-    finally { stopOnAcceptance.current.delete(id); }
-  }, [follow, remove, notify, t, language, cancel, reportRejection]);
+    finally {
+      dropPreview(id);
+      stopOnAcceptance.current.delete(id);
+    }
+  }, [follow, remove, notify, t, language, cancel, reportRejection, dropPreview, endPreview, observePreview, client]);
 
   /** Freeze or thaw the owned engine process; the same generation state is retained. */
   const setPaused = useCallback(async (paused: boolean) => {
@@ -677,6 +747,8 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     }
     const target = cardsNow.current.find(entry => entry.jobId === key || entry.id === key);
     if (!target) return;
+    if (target.jobId) endPreview(target.jobId, true);
+    else dropPreview(target.id);
     if (target.jobId) stopped.current.add(target.jobId);
     removeCards(target);
     if (target.jobId && target.isGenerating) {
@@ -687,7 +759,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
       }
     }
     if (target.jobId) await removeEnded(target.jobId).catch(queueError);
-  }, [removeCards, queueError]);
+  }, [removeCards, queueError, dropPreview, endPreview]);
 
   /** A song whose score could not be written made again with its LoRA at 1.0 on Composition (the service keeps the
    * request); the failed card goes once the new song is on its way. */
@@ -716,6 +788,8 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
   const cancelAll = useCallback(async (everything = false) => {
     // "without stopping" would send the form again the moment the queue empties
     window.dispatchEvent(new CustomEvent('yue:cancel-all'));
+    for (const id of pendingPreviews.current.keys()) dropPreview(id);
+    for (const id of jobPreviews.current.keys()) endPreview(id, true);
     const making = cardsNow.current.filter(entry => entry.isGenerating);
     const mine = making.flatMap(entry => (entry.jobId ? [entry.jobId] : []));
     const marks = new Set(making.map(entry => entry.id));
@@ -734,7 +808,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     const ids = [...new Set([...mine, ...ours.map(job => job.id)])];
     await Promise.all(ids.map(cancel));
     void queryClient.invalidateQueries({ queryKey: activeJobsKey });
-  }, [cancel, queueError]);
+  }, [cancel, queueError, dropPreview, endPreview]);
 
   // The list for the create page: the cards, then the library; a song of a
   // job is drawn in the row of the card it took the place of. The first song

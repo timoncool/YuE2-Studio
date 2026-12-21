@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../context/I18nContext';
 import type { Song, YueJob, YueRequest } from '../types';
 import { useGenerations, followsLocalProgress, keepingDeleted, pendingNotes, rowsFor, rowTaken, stillWaiting } from './generations';
@@ -259,6 +259,241 @@ it.each([
     client.clear();
     vi.unstubAllGlobals();
   }
+});
+
+describe('Flash preview ownership', () => {
+  const request: YueRequest = { style: 'piano', lyrics: '', parameters: { stream: true } };
+  const job: YueJob = {
+    id: 'flash', engine_id: 'recipe-v1', submitted_at: 1, status: 'running', phase: 'running',
+    message: '', style: '', lyrics: '', duration_seconds: 12,
+    generation_settings: { recipe: {}, parameters: request.parameters },
+  };
+  const completed: YueJob = {
+    ...job, status: 'completed', song: { id: 'made', audio_url: '', song: {
+      id: 'made', title: 'Made', caption: '', lyrics: '', engine_id: 'recipe-v1',
+      created_at: '2026-01-01T00:00:00Z', metadata: { job_id: job.id },
+    } },
+  };
+  const controller = () => ({
+    arm: vi.fn((): number | null => 17), start: vi.fn(), finish: vi.fn(), stop: vi.fn(),
+    updateVolume: vi.fn(), dispose: vi.fn(),
+  });
+  let root: ReturnType<typeof createRoot> | undefined;
+  let studio: ReturnType<typeof useGenerations>;
+  function Editor() {
+    studio = useGenerations({ enabled: false, notify: vi.fn(), onFinished: vi.fn() });
+    return null;
+  }
+  async function mount() {
+    const post = vi.fn(async (): Promise<Response> => Response.json(job));
+    const read = vi.fn(async (): Promise<Response> => Response.json(completed));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === '/v1/music/jobs' && init?.method === 'POST') return post();
+      if (path === '/v1/music/jobs/flash' || path === '/v1/music/jobs/late') {
+        return init?.method === 'POST' ? Response.json({ ...job, status: 'cancelled' }) : read();
+      }
+      return Response.json([]);
+    });
+    root = createRoot(document.createElement('div'));
+    await act(async () => root!.render(createElement(QueryClientProvider, { client: queryClient },
+      createElement(I18nProvider, { children: createElement(Editor) }))));
+    return { post, read, preview: controller() };
+  }
+  function unmount() {
+    act(() => root?.unmount());
+    root = undefined;
+  }
+  afterEach(() => {
+    unmount();
+    queryClient.clear();
+    vi.unstubAllGlobals();
+  });
+  const poll = (jobs: YueJob[]) => act(async () => {
+    queryClient.setQueryData(['music', 'jobs'], jobs);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+
+  it('starts only the submitted job on its first running poll and leaves successful audio playing', async () => {
+    const { post, preview } = await mount();
+    const queued: YueJob = { ...job, status: 'queued' };
+    const restored = { ...job, id: 'restored' };
+    post.mockResolvedValueOnce(Response.json(queued));
+    await act(async () => studio.generate(request, preview));
+    await poll([restored, queued]);
+    expect(preview.start).not.toHaveBeenCalled();
+    await poll([restored, job]);
+    await poll([{ ...job, phase: 'encoding' }, restored]);
+    expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    await poll([restored]);
+    unmount();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, false, 17);
+    expect(preview.stop).not.toHaveBeenCalled();
+  });
+
+  it('matches a late queued acknowledgement to the exact running job already polled', async () => {
+    const { post, preview } = await mount();
+    let release!: (response: Response) => void;
+    post.mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }));
+    let submission!: Promise<void>;
+    act(() => { submission = studio.generate(request, preview); });
+    const listed = { ...job, client_ref: studio.songs[0].id };
+    const other = { ...job, id: 'other' };
+    await poll([other, listed]);
+    expect(preview.start).not.toHaveBeenCalled();
+    await act(async () => {
+      release(Response.json({ ...listed, status: 'queued' }));
+      await submission;
+    });
+    expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    await poll([other]);
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, false, 17);
+  });
+
+  it('settles a late queued acknowledgement when its song and empty list arrived first', async () => {
+    const { post, read, preview } = await mount();
+    let release!: (response: Response) => void;
+    post.mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }));
+    let submission!: Promise<void>;
+    act(() => { submission = studio.generate(request, preview); });
+    await poll([]);
+    await act(async () => {
+      updateLibrarySongs(() => [song('made', { madeByJob: job.id })]);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(studio.songs.some(entry => entry.madeByJob === job.id)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => {
+      release(Response.json({ ...job, status: 'queued' }));
+      await submission;
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(preview.start).not.toHaveBeenCalled();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, false, 17);
+  });
+
+  it('starts immediately on POST and finishes once on cancel despite stale running polls', async () => {
+    const { preview } = await mount();
+    await act(async () => {
+      await studio.generate(request, preview);
+      expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    });
+    await act(async () => studio.cancel(job.id));
+    await poll([job]);
+    expect(preview.start).toHaveBeenCalledOnce();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+  });
+
+  it('uses the individual job read for running and releases on read error', async () => {
+    const { post, read, preview } = await mount();
+    post.mockResolvedValueOnce(Response.json({ ...job, status: 'queued' }));
+    read.mockResolvedValueOnce(Response.json(job)).mockRejectedValueOnce(new Error('read failed'));
+    await act(async () => studio.generate(request, preview));
+    await poll([]);
+    expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    await poll([{ ...job, id: 'other' }]);
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+  });
+
+  it('releases queued previews on consecutive list errors even with cached data', async () => {
+    const { post, preview } = await mount();
+    const queued: YueJob = { ...job, status: 'queued' };
+    await poll([]);
+    for (const token of [17, 18]) {
+      const submitted = { ...queued, id: `queued-${token}` };
+      preview.arm.mockReturnValueOnce(token);
+      post.mockResolvedValueOnce(Response.json(submitted));
+      await act(async () => studio.generate(request, preview));
+      await act(async () => {
+        await expect(queryClient.fetchQuery({
+          queryKey: ['music', 'jobs'], retry: false, staleTime: 0,
+          queryFn: async () => { throw new Error('list failed'); },
+        })).rejects.toThrow('list failed');
+        await new Promise(resolve => setTimeout(resolve, 10));
+      });
+      expect(preview.finish).toHaveBeenLastCalledWith(submitted.id, true, token);
+    }
+    await poll([17, 18].map(token => ({ ...job, id: `queued-${token}` })));
+    expect(preview.finish).toHaveBeenCalledTimes(2);
+    expect(preview.start).not.toHaveBeenCalled();
+  });
+
+  it.each(['POST', 'list', 'settle'])('treats an empty completion from %s as a failure', async source => {
+    const { post, read, preview } = await mount();
+    const empty: YueJob = { ...job, status: 'completed', songs: [] };
+    if (source === 'POST') post.mockResolvedValueOnce(Response.json(empty));
+    if (source === 'settle') {
+      post.mockResolvedValueOnce(Response.json({ ...job, status: 'queued' }));
+      read.mockResolvedValueOnce(Response.json(empty));
+    }
+    await act(async () => studio.generate(request, preview));
+    if (source === 'list') await poll([empty]);
+    if (source === 'settle') await poll([]);
+    if (source === 'list') expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    else expect(preview.start).not.toHaveBeenCalled();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+  });
+
+  it.each(['failed', 'cancelled', 'completed'] as const)('finishes a fast %s POST before start', async status => {
+    const { post, preview } = await mount();
+    post.mockResolvedValueOnce(Response.json({ ...completed, status }));
+    await act(async () => studio.generate(request, preview));
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, status !== 'completed', 17);
+    expect(preview.start).not.toHaveBeenCalled();
+    expect(preview.stop).not.toHaveBeenCalled();
+  });
+
+  it.each(['reject', 'empty', 'network'])('releases an unbound token on %s', async failure => {
+    const { post, preview } = await mount();
+    if (failure === 'network') post.mockRejectedValueOnce(new Error('offline'));
+    else post.mockResolvedValueOnce(failure === 'empty' ? new Response(null) : Response.json({}, { status: 400 }));
+    await act(async () => studio.generate(request, preview));
+    expect(preview.stop).toHaveBeenCalledExactlyOnceWith(17);
+    expect(preview.finish).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancelAll', 'unmount'])('drops pending and bound previews on %s before a late acknowledgement', async action => {
+    const { post, preview } = await mount();
+    await act(async () => studio.generate(request, preview));
+    const pending = controller();
+    let release!: (response: Response) => void;
+    post.mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }));
+    let submission!: Promise<void>;
+    act(() => { submission = studio.generate(request, pending); });
+    if (action === 'cancelAll') await act(async () => studio.cancelAll());
+    else unmount();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+    expect(pending.stop).toHaveBeenCalledExactlyOnceWith(17);
+    await act(async () => {
+      release(Response.json({ ...job, id: 'late' }));
+      await submission;
+    });
+    expect(pending.start).not.toHaveBeenCalled();
+    expect(pending.stop).toHaveBeenCalledOnce();
+  });
+
+  it('keeps reverse acknowledgements, busy submissions and late rejection isolated by token', async () => {
+    const { post, preview } = await mount();
+    preview.arm.mockReturnValueOnce(11).mockReturnValueOnce(null);
+    let reject!: (response: Response) => void;
+    post.mockImplementationOnce(() => new Promise<Response>(resolve => { reject = resolve; }))
+      .mockResolvedValueOnce(Response.json({ ...job, id: 'busy' }));
+    let first!: Promise<void>;
+    act(() => { first = studio.generate(request, preview); });
+    expect(preview.arm.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
+    await act(async () => studio.generate(request, preview));
+    await act(async () => studio.generate(request, preview));
+    await act(async () => { reject(new Response(null, { status: 400 })); await first; });
+    post.mockResolvedValueOnce(Response.json({ ...job, id: 'repeat' }))
+      .mockResolvedValueOnce(Response.json({ ...job, id: 'offline' }));
+    await act(async () => studio.generate(request));
+    await act(async () => studio.generate({ ...request, parameters: { stream: false } }, preview));
+    await poll(['busy', 'repeat', 'offline', job.id].map(id => ({ ...job, id })));
+    expect(preview.arm).toHaveBeenCalledTimes(3);
+    expect(preview.stop).toHaveBeenCalledExactlyOnceWith(11);
+    expect(preview.start).toHaveBeenCalledExactlyOnceWith(17, job.id);
+    expect(preview.finish).not.toHaveBeenCalled();
+  });
 });
 
 it('shows the stages of the polled audio.cpp job on the same card', async () => {
