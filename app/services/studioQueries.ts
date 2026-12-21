@@ -123,6 +123,7 @@ export type CatalogueModel = {
   label?: string;
   name?: string;
   ready: boolean;
+  hissyfilter?: { ready: boolean; missing_bytes: number } | null;
   missing_bytes?: number;
   install_path?: string | null;
   status?: string;

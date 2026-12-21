@@ -10,6 +10,184 @@ vi.hoisted(() => vi.stubGlobal('location', { protocol: 'https:', hostname: 'taur
 
 afterEach(() => queryClient.clear());
 
+const profileId = 'hotstep-ace-step-1.5';
+const filterTarget = {
+  catalogue: '/v1/music/native/hotstep/profiles',
+  installPath: `/v1/music/native/hotstep/${profileId}/install`,
+  label: 'Hissyfilter',
+  hissyfilter: true,
+} as const;
+const baseProfile = { id: profileId, ready: true, hissyfilter: { ready: false, missing_bytes: 1_000_000_000 } };
+
+it('waits for Hissyfilter independently of the base, restores progress and cancels only that profile', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const installed = vi.fn();
+  const mutations: unknown[] = [];
+  let installing = false;
+  let ready = false;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const { pathname, search } = new URL(url);
+    if (init?.method) {
+      mutations.push([init.method, pathname + search, JSON.parse(init.body as string)]);
+      if (init.method === 'DELETE') {
+        installing = false;
+        return Response.json({ cancelled: true });
+      }
+      return Response.json({ installing: true }, { status: 202 });
+    }
+    expect(pathname + search).toBe(filterTarget.catalogue);
+    return Response.json({ profiles: [{
+      ...baseProfile, ready: !installing, installing,
+      hissyfilter: ready ? { ready, missing_bytes: 0 } : baseProfile.hissyfilter,
+      download: installing ? { downloaded_bytes: 40, total_bytes: 100, done: false } : null,
+    }] });
+  });
+  const host = document.createElement('div');
+  let root = createRoot(host);
+  const installer = <AudioCppModelInstall secondary target={filterTarget} model={profileId}
+    bytes={baseProfile.hissyfilter.missing_bytes} language="en" onInstalled={installed} />;
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const click = async () => {
+    await act(async () => host.querySelector('button')!.click());
+    await advance(5);
+  };
+  try {
+    await act(async () => root.render(installer));
+    await advance(5);
+    expect(host.textContent).toMatch(/Download.*Hissyfilter.*GB/);
+    await click();
+    expect(host.textContent).toContain('Installing Hissyfilter');
+    installing = true;
+    await advance(1_005);
+    expect(host.textContent).toContain('40%');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(installer));
+    await advance(5);
+    expect(host.textContent).toContain('40%');
+    expect(host.querySelector('button')?.textContent).toBe('cancelDownload');
+    await click();
+    expect(host.textContent).toContain('Download');
+    await click();
+    const start = ['POST', filterTarget.installPath + '?hissyfilter=true', { model: profileId }];
+    expect(mutations).toEqual([start, ['DELETE', '/v1/music/native/hotstep/install', { model: profileId }], start]);
+    expect(installed).not.toHaveBeenCalled();
+    ready = true;
+    await advance(1_005);
+    expect(installed).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toBe('');
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reports an identical Hissyfilter failure after the retry refresh and permits another retry', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const installed = vi.fn();
+  let starts = 0;
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      starts++;
+      return Response.json({ installing: true }, { status: 202 });
+    }
+    return Response.json({ profiles: [{
+      ...baseProfile, installing: false,
+      download: { done: true, downloaded_bytes: 0, total_bytes: 100, error: 'Download failed' },
+    }] });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const retry = async () => {
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Install Hissyfilter')!.click());
+    await advance(5);
+  };
+  try {
+    await act(async () => root.render(<AudioCppModelInstall secondary model={profileId} target={filterTarget}
+      bytes={0} language="en" onInstalled={installed} />));
+    await advance(5);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await retry();
+    expect(host.textContent).toContain('Installing Hissyfilter');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await advance(1_005);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('cancelDownload');
+    await retry();
+    expect(starts).toBe(2);
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { profile: { id: profileId, ready: true } },
+  { profile: { ...baseProfile, hissyfilter: null } },
+  { profile: { ...baseProfile, hissyfilter: { ready: 'true', missing_bytes: 0 } } },
+  { profile: { ...baseProfile, hissyfilter: { ready: false, missing_bytes: -1 } } },
+  { profile: { ...baseProfile, ready: false, hissyfilter: { ready: true, missing_bytes: 0 } } },
+  { profile: { ...baseProfile, id: 'other', installing: true } },
+  { profile: baseProfile, catalogue: '/v1/music/audio-cpp/models' },
+  { profile: baseProfile, installPath: '/v1/music/native/hotstep/other/install' },
+])('does not offer Hissyfilter for incompatible target %#', async ({ profile, ...overrides }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const installed = vi.fn();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<AudioCppModelInstall model={profileId} target={{ ...filterTarget, ...overrides }}
+      bytes={0} language="en" onInstalled={installed}
+      windowRow={{ downloadedLabel: 'Ready', setPendingInstalls: vi.fn(), model: profile as typeof baseProfile }} />));
+    expect(host.textContent).toBe('');
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('ends pending when a fresh catalogue loses filter support and leaves the base ready', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const installed = vi.fn();
+  const baseInstalled = vi.fn();
+  let supported = true;
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      supported = false;
+      return Response.json({ installing: true }, { status: 202 });
+    }
+    return Response.json({ profiles: [supported ? baseProfile : { id: profileId, ready: true }] });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<>
+      <AudioCppModelInstall model={profileId} target={filterTarget} bytes={0} language="en" onInstalled={installed} />
+      <AudioCppModelInstall model={profileId} bytes={0} language="en" onInstalled={baseInstalled} />
+    </>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(baseInstalled).toHaveBeenCalledTimes(1);
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.textContent).toBe('');
+    supported = true;
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['catalogue', filterTarget.catalogue] }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.textContent).toBe('Install Hissyfilter');
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows Slovenian model settings and keeps the model name in both install states', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
