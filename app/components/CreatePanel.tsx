@@ -4314,14 +4314,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 {issueAt('cloud-model')}
               </div></Card>}
               {recipe && <RecipeAttribution recipe={recipe} />}
-              {recipe && flashDuration && parameters && <Card title={durationLabels[language].title}>
-                <FlashDuration recipe={recipe}
-                  mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
-                  seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
-                  control={CONTROL} onChange={native.setParameters}
-                  onSeconds={value => native.set('duration_seconds', value)} />
-                {issueAt('flash-duration')}
-              </Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} onCancel={cancelAcePlan} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea, true)}
@@ -4384,6 +4376,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       ? mmText.lyricsWordsOnTagLine.replace('{line}', String(issue.line)).replace('{text}', () => issue.text ?? '')
                       : mmText.captionVocalGenderMissing} /></div>
                 ))}
+              </Card>}
+              {recipe && flashDuration && parameters && <Card title={durationLabels[language].title}>
+                <FlashDuration recipe={recipe}
+                  mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
+                  seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
+                  control={CONTROL} onChange={native.setParameters}
+                  onSeconds={value => native.set('duration_seconds', value)} />
+                {issueAt('flash-duration')}
               </Card>}
               {(packedYue || recipe?.abc) && scoreCard}
               {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={effectiveAceDit}

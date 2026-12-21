@@ -3499,7 +3499,7 @@ it('Flash auto_duration omits manual seconds, blocks plans and codes, and restor
   expect(sent[2]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false } });
 });
 
-it('Flash defaults to Auto before style and restores manual duration with settings folded', async () => {
+it('Flash defaults to Auto after style and lyrics and restores manual duration with settings folded', async () => {
   localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
   const recipe: MusicRecipe = {
     family: 'ace_music', title: 'ACE Music V1 Flash', variant: 'BF16', lyrics: true, abc: false, adapters: false,
@@ -3524,7 +3524,9 @@ it('Flash defaults to Auto before style and restores manual duration with settin
   const group = host.querySelector('[role="group"][aria-label="Duration"]')!;
   expect(group.closest('footer, [data-create-field="parameters"]')).toBeNull();
   const style = host.querySelector('[data-create-field="style"]')!;
-  expect(group.compareDocumentPosition(style) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const lyrics = host.querySelector('[data-create-field="lyrics"]')!;
+  expect(style.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(lyrics.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button[type="button"]'));
   expect(buttons.map(button => button.textContent?.trim())).toEqual(['Auto', 'About', 'At most']);
   const [auto, about, limit] = buttons;
