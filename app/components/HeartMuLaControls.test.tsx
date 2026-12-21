@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryClient } from '../services/studioQueries';
+import { formatGigabytes } from '../services/fileSize';
 import { AudioCppModelInstall, emptyHeartMuLaDraft, HeartMuLaControls } from './HeartMuLaControls';
 import { stableAudioPromptRequired } from './StableAudioControls';
 
@@ -87,6 +88,71 @@ it.each(extraTargets)('tracks, cancels and verifies only $extra for the selected
   }
 });
 
+it.each(extraTargets)('keeps $extra cancelled when POST resolves after DELETE and shows remaining bytes', async target => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const model = 'ace-flash';
+  const installed = vi.fn();
+  const mutations: string[] = [];
+  let finishPost!: (response: Response) => void;
+  const delayedPost = new Promise<Response>(resolve => { finishPost = resolve; });
+  let installing = false;
+  let missing = 4_000_000_000;
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      mutations.push(init.method);
+      installing = true;
+      return mutations.length === 1 ? delayedPost : Response.json({ installing: true });
+    }
+    if (init?.method === 'DELETE') {
+      mutations.push(init.method);
+      installing = false;
+      missing = 1_000_000_000;
+      return Response.json({ cancelled: true });
+    }
+    return Response.json({ models: [{
+      id: model, ready: !installing, installing, download: null,
+      flash_extra: { id: target.extra, ready: false, missing_bytes: missing },
+    }] });
+  });
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const button = () => host.querySelector('button')!;
+  const checkSize = () => {
+    expect(button().textContent).toContain(formatGigabytes(missing, 'en'));
+    expect(button().getAttribute('aria-label')).toBe(button().textContent);
+  };
+  try {
+    await act(async () => root.render(<AudioCppModelInstall secondary model={model}
+      target={{ ...target, label: target.extra }} bytes={9_000_000_000} language="en" onInstalled={installed} />));
+    await advance(5);
+    checkSize();
+    await act(async () => button().click());
+    await advance(1_005);
+    expect(button().textContent).toBe('cancelDownload');
+    await act(async () => button().click());
+    await act(async () => finishPost(Response.json({ installing: true })));
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['catalogue', target.catalogue] }); });
+    await advance(1_005);
+    checkSize();
+    missing = 0;
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['catalogue', target.catalogue] }); });
+    await advance(5);
+    expect(button().textContent).toBe('Install ' + target.extra);
+    expect(button().getAttribute('aria-label')).toBe(button().textContent);
+    await act(async () => button().click());
+    await advance(5);
+    expect(mutations).toEqual(['POST', 'DELETE', 'POST']);
+    expect(button().textContent).toBe('cancelDownload');
+    expect(installed).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(extraTargets.flatMap(target => [false, true].map(managed => ({ target, managed }))))(
   'blocks cached actions until a successful refresh for $target.extra (window: $managed)', async ({ target, managed }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -96,7 +162,7 @@ it.each(extraTargets.flatMap(target => [false, true].map(managed => ({ target, m
   const queryKey = ['catalogue', target.catalogue];
   const models = ['idle', 'active'].map(id => ({
     id, ready: id === 'idle', installing: id === 'active',
-    flash_extra: { id: target.extra, ready: false, missing_bytes: 100 },
+    flash_extra: { id: target.extra, ready: false, missing_bytes: 0 },
   }));
   queryClient.setQueryData(queryKey, { models });
   let finish!: (response: Response) => void;

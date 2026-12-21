@@ -149,7 +149,7 @@ export function useAudioInstallDevice(url: string, refreshCatalogue?: () => Prom
   return { installDisabled, onDeviceSavePhase };
 }
 
-export type AudioInstallAttempt = { model: string; url: string } & (
+export type AudioInstallAttempt = { model: string; url: string; extraRequest?: AbortController } & (
   { phase: 'starting' } | { phase: 'pending'; updates: number; cancelled?: true }
 );
 
@@ -187,7 +187,7 @@ export function AudioCppModelInstall(props: ModelInstallProps) {
   return <ModelInstall key={extra === undefined ? undefined : `${extra}:${model}`} {...props} />;
 }
 
-function ModelInstall({ model, bytes, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallProps) {
+function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallProps) {
   const [localAttempt, setLocalAttempt] = useState<AudioInstallAttempt | null>(null);
   const shared = windowRow && 'attempt' in windowRow ? windowRow : undefined;
   const attempt = shared ? shared.attempt : localAttempt;
@@ -294,7 +294,8 @@ function ModelInstall({ model, bytes, language, onInstalled, target, secondary, 
 
   async function start() {
     if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || refreshingExtra || busy || !available) return;
-    const starting: AudioInstallAttempt = { model, url, phase: 'starting' };
+    const extraRequest = extra ? new AbortController() : undefined;
+    const starting: AudioInstallAttempt = { model, url, phase: 'starting', ...(extraRequest && { extraRequest }) };
     setAttempt(starting);
     setError(null);
     setDismissedDownload(download);
@@ -303,21 +304,25 @@ function ModelInstall({ model, bytes, language, onInstalled, target, secondary, 
       const suffix = extra ? `?extra=${extra}` : filterOnly ? '?hissyfilter=true' : '';
       const result = await fetch(apiUrl(route + suffix), {
         method: 'POST',
+        ...(extraRequest && { signal: extraRequest.signal }),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
       });
       const body = await result.json().catch(() => { throw new Error(`HTTP ${result.status}`); });
+      if (extraRequest?.signal.aborted) return;
       if (!result.ok || (body?.installing !== true && body?.ready !== true)) throw new Error(body?.error || `HTTP ${result.status}`);
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
       const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-      setAttempt(current => current === starting ? { model, url, phase: 'pending', updates } : current);
+      if (extraRequest?.signal.aborted) return;
+      setAttempt(current => current === starting ? { ...starting, phase: 'pending', updates } : current);
       if (shared) await shared.refreshCatalogue();
       else await queryClient.invalidateQueries(filter);
       const state = queryClient.getQueryState<NonNullable<typeof catalogue.data>>(queryKey);
       const latest = state?.status === 'success' ? installRow(state.data?.models.find(item => item.id === model)) : undefined;
       if (!extra && latest?.ready && !latest.installing) notifyReady(true);
     } catch (cause) {
+      if (extraRequest?.signal.aborted) return;
       if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('audioCppInstall', cause));
       setAttempt(current => current === starting ? null : current);
     }
@@ -338,10 +343,17 @@ function ModelInstall({ model, bytes, language, onInstalled, target, secondary, 
         const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
         throw new Error(body?.error || `HTTP ${response.status}`);
       }
+      const extraRequest = extra ? currentAttempt?.extraRequest : undefined;
+      extraRequest?.abort();
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
       const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-      setAttempt(current => current === pending && current ? { ...current, updates, cancelled: true } : current);
+      setAttempt(current => {
+        if (!current) return current;
+        const sameRequest = extraRequest && current.extraRequest === extraRequest;
+        if (current !== pending && !sameRequest) return current;
+        return { ...current, phase: 'pending', updates, cancelled: true };
+      });
       if (shared) await shared.refreshCatalogue();
       else await queryClient.invalidateQueries(filter);
     } catch (cause) {
@@ -356,6 +368,7 @@ function ModelInstall({ model, bytes, language, onInstalled, target, secondary, 
 
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
   const gb = (value: number) => formatGigabytes(value, language);
+  const bytes = extra && row?.flash_extra ? row.flash_extra.missing_bytes : modelBytes;
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
     {ready ? windowRow && <span className="font-semibold text-emerald-700 dark:text-emerald-300">{windowRow.downloadedLabel}</span> : busy ? (
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
