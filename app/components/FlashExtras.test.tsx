@@ -63,6 +63,7 @@ const retry = vi.fn();
 let catalogueDelay: Promise<void> | undefined;
 let pair: Pair;
 let extraId: string;
+let scopedStatus: boolean;
 const sent: YueRequest[] = [];
 const writes: { url: string; method: string; body: unknown }[] = [];
 const tokenize = vi.fn<() => Promise<Response>>();
@@ -103,6 +104,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state = 'ready';
+  scopedStatus = false;
   libraryError = null;
   retry.mockClear();
   catalogueDelay = undefined;
@@ -112,10 +114,15 @@ beforeEach(() => {
     if (init?.method === 'POST' || init?.method === 'DELETE') {
       writes.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
       if (url.endsWith('/tokenize')) return tokenize();
-      if (init.method === 'DELETE') state = 'missing';
+      if (init.method === 'DELETE') {
+        if (scopedStatus && state === 'queued' && url === pair.install + '?extra=' + pair.id) {
+          return Response.json({ cancelled: false });
+        }
+        state = 'missing';
+      }
       else if (state === 'queued') return Response.json({ started: false, installing: true });
       else if (state === 'missing') {
-        state = 'installing';
+        state = scopedStatus ? 'temporary' : 'installing';
         return Response.json({ started: true, installing: true });
       }
       return Response.json({ installing: state === 'installing', ready: state === 'ready' });
@@ -127,7 +134,8 @@ beforeEach(() => {
     const installing = state === 'base' || state === 'queued' || extraInstalling || state === 'temporary';
     const profile = { id: pair.model, ready: !installing || extraInstalling, installing, installable: true, install_path: pair.install,
       recipe, missing: state === 'base' ? ['weights'] : [], recommended: true,
-      flash_extra: { id: extraId, ready: state === 'ready', missing_bytes: 12345678 } };
+      flash_extra: { id: extraId, ready: state === 'ready', missing_bytes: 12345678,
+        ...(scopedStatus && { installing: extraInstalling || state === 'temporary' }) } };
     return Response.json({ engine: pair.engine, engine_installed: true,
       [pair === hoppou ? 'models' : 'profiles']: [profile, { ...profile, id: 'other', recommended: false }] });
   }));
@@ -177,7 +185,7 @@ for (const target of [hoppou, tokenizer]) {
     click(button('cancelDownload')!);
     await waitButton(target.name);
     const install = { url: target.install + '?extra=' + target.id, method: 'POST', body: { model: target.model } };
-    expect(writes).toEqual([install, { url: target.install, method: 'DELETE', body: install.body }]);
+    expect(writes).toEqual([install, { ...install, method: 'DELETE' }]);
     state = 'ready';
     click(button(target.name)!);
     await vi.waitFor(async () => {
@@ -218,7 +226,7 @@ for (const target of [hoppou, tokenizer]) {
     expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
     click(button('cancelDownload')!);
     await waitButton(target.name);
-    expect(writes.at(-1)).toEqual({ url: target.install, method: 'DELETE', body: { model: target.model } });
+    expect(writes.at(-1)).toEqual({ url: target.install + '?extra=' + target.id, method: 'DELETE', body: { model: target.model } });
   });
 
   it(`refreshes an idle ${target.id} installer when a download starts elsewhere`, async () => {
@@ -232,7 +240,7 @@ for (const target of [hoppou, tokenizer]) {
     expect(writes).toEqual([]);
     click(button('cancelDownload')!);
     await waitButton(target.name);
-    expect(writes).toEqual([{ url: target.install, method: 'DELETE', body: { model: target.model } }]);
+    expect(writes).toEqual([{ url: target.install + '?extra=' + target.id, method: 'DELETE', body: { model: target.model } }]);
   });
 
   it(`recognizes an existing ${target.id} download with a ready base after focus`, async () => {
@@ -245,7 +253,50 @@ for (const target of [hoppou, tokenizer]) {
     expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
     click(button('cancelDownload')!);
     await waitButton(target.name);
-    expect(writes).toEqual([{ url: target.install, method: 'DELETE', body: { model: target.model } }]);
+    expect(writes).toEqual([{ url: target.install + '?extra=' + target.id, method: 'DELETE', body: { model: target.model } }]);
+  });
+
+  it(`keeps ${target.id} in the extra panel when the base loses readiness before the first poll`, async () => {
+    scopedStatus = true;
+    state = 'missing';
+    await renderFlash(target);
+    await waitButton(target.name);
+    click(button(target.name)!);
+    await waitButton('cancelDownload');
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
+    expect(host.querySelectorAll('[aria-label="cancelDownload"]')).toHaveLength(1);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await flush();
+    await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[aria-label="cancelDownload"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
+    expect(host.textContent).toContain(target.name);
+    expect(writes).toEqual([{ url: target.install + '?extra=' + target.id, method: 'POST', body: { model: target.model } }]);
+  });
+
+  it.each(['focus', 'focus after legacy confirmation', 'stale click'])(`hands ${target.id} progress to the next base install on %s`, async change => {
+    scopedStatus = change !== 'focus after legacy confirmation';
+    state = 'installing';
+    await renderFlash(target);
+    await waitButton('cancelDownload');
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
+    scopedStatus = true;
+    state = 'queued';
+    if (change === 'stale click') click(button('cancelDownload')!);
+    else act(() => { window.dispatchEvent(new Event('focus')); });
+    await vi.waitFor(async () => {
+      await flush();
+      expect(button('cancelDownload')?.closest('[data-create-field="model"]')).toBeTruthy();
+      expect(button('cancelDownload')?.disabled).toBe(false);
+    });
+    expect(state).toBe('queued');
+    expect(host.querySelectorAll('[aria-label="cancelDownload"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(host.textContent).not.toContain(target.name);
+    expect(writes).toEqual(change !== 'stale click' ? [] : [
+      { url: target.install + '?extra=' + target.id, method: 'DELETE', body: { model: target.model } },
+    ]);
   });
 }
 

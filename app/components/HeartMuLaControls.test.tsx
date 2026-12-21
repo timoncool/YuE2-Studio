@@ -75,7 +75,7 @@ it.each(extraTargets)('tracks, cancels and verifies only $extra for the selected
     await click();
     await click();
     const start = ['POST', target.installPath + '?extra=' + target.extra, { model }];
-    expect(mutations).toEqual([start, ['DELETE', target.installPath, { model }], start]);
+    expect(mutations).toEqual([start, ['DELETE', target.installPath + '?extra=' + target.extra, { model }], start]);
     expect(installed).not.toHaveBeenCalled();
     ready = true;
     await advance(1_005);
@@ -84,6 +84,44 @@ it.each(extraTargets)('tracks, cancels and verifies only $extra for the selected
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(extraTargets)('only gives the confirmed owner of $extra progress a cancel action', async target => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const model = 'ace-flash';
+  const addon = { id: target.extra, ready: false, missing_bytes: 100 };
+  let status: unknown = { ...addon, installing: 'false' };
+  vi.stubGlobal('fetch', async () => Response.json({ models: [
+    { id: model, ready: false, installing: true, flash_extra: status },
+  ] }));
+  const actions = () => [...host.querySelectorAll('button')].map(button => button.parentElement?.textContent);
+  const refresh = async () => {
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['catalogue', target.catalogue] }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  };
+  try {
+    await act(async () => root.render(<>
+      <AudioCppModelInstall model={model} target={{ ...target, label: target.extra }} bytes={100} language="en" onInstalled={vi.fn()} />
+      <AudioCppModelInstall model={model} target={{ catalogue: target.catalogue, installPath: target.installPath, label: 'Base' }}
+        bytes={100} language="en" onInstalled={vi.fn()} />
+    </>));
+    await refresh();
+    expect(actions()).toEqual([]);
+    status = { ...addon, id: 'unknown', installing: true };
+    await refresh();
+    expect(actions()).toEqual([]);
+    status = { ...addon, installing: true };
+    await refresh();
+    expect(actions()).toEqual([expect.stringContaining('Installing ' + target.extra)]);
+    status = { ...addon, installing: false };
+    await refresh();
+    expect(actions()).toEqual([expect.stringContaining('Installing Base')]);
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });

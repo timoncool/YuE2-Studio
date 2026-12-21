@@ -44,7 +44,7 @@ export interface SetDownload {
 }
 
 export interface NativeProfile {
-  flash_extra?: { id: 'hoppou_v3' | 'tokenizer'; ready: boolean; missing_bytes: number } | null;
+  flash_extra?: { id: 'hoppou_v3' | 'tokenizer'; ready: boolean; installing?: boolean; missing_bytes: number } | null;
   hissyfilter?: { ready: boolean; missing_bytes: number } | null;
   lyrics_guidance?: boolean;
   recipe?: MusicRecipe;

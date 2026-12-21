@@ -29,6 +29,7 @@ function hoppouStrength(raw?: RecipeValue) {
 function flashExtraFor(engine: string | undefined, profile: NativeProfile | undefined, raw?: RecipeValue) {
   const extra = profile?.flash_extra;
   if (profile?.recipe?.family !== 'ace_music' || !extra || typeof extra.ready !== 'boolean'
+    || (extra.installing !== undefined && typeof extra.installing !== 'boolean')
     || !Number.isSafeInteger(extra.missing_bytes) || extra.missing_bytes < 0
     || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(profile.id)) return;
   if (engine === 'audio.cpp' && extra.id === 'hoppou_v3') {
@@ -46,13 +47,15 @@ function flashExtraFor(engine: string | undefined, profile: NativeProfile | unde
 export function useFlashExtra(engine: string | undefined, native: ReturnType<typeof useNativeMusicProfiles>) {
   const { profile, loading, selectedId, settings: { parameters: draft, duration_seconds: seconds } } = native;
   const [confirmedExtra, setConfirmedExtra] = useState<{ model: string; catalogue: string }>();
-  const current = useMemo(() => {
+  const candidate = useMemo(() => {
     const extra = flashExtraFor(engine, profile, draft?.hoppou_v3_scale);
     if (!extra || !profile?.recipe) return;
-    const confirmed = confirmedExtra?.catalogue === extra.catalogue && confirmedExtra.model === profile.id;
-    if (!profile.ready && (!confirmed || extra.ready || profile.installing === false)) return;
     return { engine, model: profile.id, recipe: profile.recipe, baseReady: profile.ready, draft, seconds, extra };
-  }, [engine, profile, draft, seconds, confirmedExtra]);
+  }, [engine, profile, draft, seconds]);
+  const legacyConfirmed = candidate && confirmedExtra?.catalogue === candidate.extra.catalogue &&
+    confirmedExtra.model === candidate.model && profile?.installing !== false;
+  const current = candidate && (candidate.baseReady ||
+    (!candidate.extra.ready && (candidate.extra.installing ?? legacyConfirmed))) ? candidate : undefined;
   const [previous, setPrevious] = useState(current);
   const reloading = loading && previous && previous.engine === engine && (!selectedId || selectedId === previous.model);
   useLayoutEffect(() => {
@@ -60,10 +63,13 @@ export function useFlashExtra(engine: string | undefined, native: ReturnType<typ
   }, [current, reloading]);
   const flash = reloading ? previous : current;
   const refresh = useEffectEvent(native.refresh);
-  const model = flash?.model;
-  const catalogue = flash && !flash.extra.ready ? flash.extra.catalogue : undefined;
-  const extraId = flash?.extra.id;
-  const baseReady = flash?.baseReady;
+  const observed = flash ?? candidate;
+  const model = observed?.model;
+  const catalogue = observed && !observed.extra.ready ? observed.extra.catalogue : undefined;
+  const extraId = observed?.extra.id;
+  const baseReady = observed?.baseReady;
+  const extraInstalling = observed?.extra.installing;
+  const lastMismatch = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!catalogue || !model || !extraId) {
       setConfirmedExtra(undefined);
@@ -77,6 +83,19 @@ export function useFlashExtra(engine: string | undefined, native: ReturnType<typ
       if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
         event.query !== cache.find({ queryKey, exact: true })) return;
       const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === model);
+      const addon = row?.flash_extra;
+      if (addon?.installing !== undefined) {
+        setConfirmedExtra(undefined);
+        if (addon.id !== extraId || typeof addon.installing !== 'boolean' || typeof addon.ready !== 'boolean' ||
+          typeof row?.ready !== 'boolean') return;
+        // Refreshing the native profile also triggers an installer read. Don't echo a persistent mismatch.
+        const mismatch = !(row.ready && addon.ready) && (row.ready !== baseReady || addon.installing !== extraInstalling)
+          ? `${catalogue}:${model}:${row.ready}:${addon.installing}` : undefined;
+        if (mismatch && mismatch !== lastMismatch.current) refresh();
+        lastMismatch.current = mismatch;
+        return;
+      }
+      if (!baseReady && !confirmed) return;
       // A POST can join a queued base download. Only an installing row with a ready base confirms the extra.
       if (row?.installing === true && row.flash_extra?.id === extraId && row.flash_extra.ready === false) {
         if (row.ready && !confirmed) setConfirmedExtra({ model, catalogue });
@@ -86,7 +105,7 @@ export function useFlashExtra(engine: string | undefined, native: ReturnType<typ
       setConfirmedExtra(undefined);
       if (!baseReady && row?.ready) refresh();
     });
-  }, [catalogue, model, extraId, baseReady, confirmedExtra]);
+  }, [catalogue, model, extraId, baseReady, extraInstalling, confirmedExtra]);
   return flash;
 }
 

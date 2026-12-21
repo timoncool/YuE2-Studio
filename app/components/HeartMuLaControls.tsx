@@ -212,21 +212,32 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const filterOnly = target?.hissyfilter === true;
   const extra = target?.extra;
+  const flashId = url === '/v1/music/audio-cpp/models' ? 'hoppou_v3'
+    : url === '/v1/music/recipes/acemusic-cpp/profiles' ? 'tokenizer' : undefined;
   const addonOnly = filterOnly || extra !== undefined;
   const validFilterRoute = url === '/v1/music/native/hotstep/profiles' &&
     /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(model) &&
     target?.installPath === `/v1/music/native/hotstep/${model}/install`;
   const installRow = useCallback((profile: CatalogueModel | undefined) => {
+    if (!profile) return undefined;
+    const flash = profile.flash_extra;
+    if ((extra || (flashId && flash?.installing !== undefined)) &&
+      profile.installing !== undefined && typeof profile.installing !== 'boolean') return undefined;
+    if (flashId && flash?.installing !== undefined) {
+      if (flash.id !== flashId || typeof flash.installing !== 'boolean') return undefined;
+      // The top-level flag covers both jobs. Never lend one job's progress or cancel action to the other.
+      if (!extra && flash.installing) return undefined;
+      if (extra && !flash.installing && (!profile.ready || profile.installing)) return undefined;
+    }
     if (!addonOnly) return profile;
-    if (profile?.id !== model || typeof profile.ready !== 'boolean' ||
-      (!profile.ready && profile.installing !== true)) return undefined;
-    if (extra && profile.installing !== undefined && typeof profile.installing !== 'boolean') return undefined;
+    const installing = extra && flash?.installing !== undefined ? flash.installing : profile.installing;
+    if (profile.id !== model || typeof profile.ready !== 'boolean' || (!profile.ready && installing !== true)) return undefined;
     if (filterOnly ? !validFilterRoute : profile.flash_extra?.id !== extra) return undefined;
     const addon = filterOnly ? profile.hissyfilter : profile.flash_extra;
     if (typeof addon?.ready !== 'boolean' || !Number.isSafeInteger(addon.missing_bytes) || addon.missing_bytes < 0) return undefined;
     // The shared profile can lose base readiness while the add-on downloads.
-    return { ...profile, ready: profile.ready && addon.ready };
-  }, [addonOnly, extra, filterOnly, model, validFilterRoute]);
+    return { ...profile, ready: profile.ready && addon.ready, installing };
+  }, [addonOnly, extra, filterOnly, flashId, model, validFilterRoute]);
   const queryKey = ['catalogue', url];
   const currentAttempt = attempt?.model === model && attempt.url === url ? attempt : undefined;
   const pending = currentAttempt?.phase === 'pending' ? currentAttempt : undefined;
@@ -245,10 +256,13 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
     enabled: !offline && (!managedByWindow || verifyWindowExtra),
   });
   const statusRow = catalogue.data?.models.find(item => item.id === model);
-  const verified = !extra || ((!managedByWindow || verifyWindowExtra) &&
+  const sourceRow = windowRow && !extra ? windowRow.model : statusRow;
+  const scopedFlash = !!flashId && sourceRow?.flash_extra?.installing !== undefined;
+  const verifyFlash = !!extra || (scopedFlash && !managedByWindow);
+  const verified = !verifyFlash || ((!managedByWindow || verifyWindowExtra) &&
     catalogue.isFetchedAfterMount && catalogue.isSuccess);
-  const refreshingExtra = !!extra && catalogue.isFetching;
-  const row = verified ? installRow(windowRow && !extra ? windowRow.model : statusRow) : undefined;
+  const refreshingFlash = verifyFlash && catalogue.isFetching;
+  const row = verified ? installRow(sourceRow) : undefined;
   const pendingReadAt = addonOnly && pending ? catalogue.dataUpdatedAt : undefined;
   const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
   useEffect(() => {
@@ -263,17 +277,17 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
     const terminal = !staleRetry && (download?.done || download?.error);
     const settled = confirmed
       ? confirmed.installing || confirmed.ready || terminal || pending.cancelled || (!addonOnly && managedByWindow && !download)
-      : addonOnly;
+      : addonOnly || scopedFlash;
     if (settled) {
       if (addonOnly && terminal && !pending.cancelled) setDismissedDownload(undefined);
       setAttempt(current => current === pending ? null : current);
     }
-  }, [addonOnly, catalogue.isSuccess, dismissedDownload, installRow, managedByWindow, pending, pendingReadAt, setAttempt, statusRow, updates]);
+  }, [addonOnly, catalogue.isSuccess, dismissedDownload, installRow, managedByWindow, pending, pendingReadAt, scopedFlash, setAttempt, statusRow, updates]);
   const ready = row && row.ready && !row.installing && !waiting;
-  const available = !addonOnly || !!row;
+  const available = (!addonOnly && !scopedFlash) || !!row;
   const busy = available && (waiting || row?.installing);
   const download = row?.download;
-  const canCancel = (pending && !pending.cancelled) || (row?.installing && !download?.done);
+  const canCancel = (pending && !pending.cancelled && !scopedFlash) || (row?.installing && !download?.done);
   const progress = row?.installing && download && download.total_bytes > 0 && !download.done ? download : null;
   const percent = progress ? Math.min(100, Math.floor(100 * progress.downloaded_bytes / progress.total_bytes)) : null;
   const downloadError = !busy && download?.error && download.error !== 'cancelled' && download !== dismissedDownload
@@ -293,7 +307,7 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   }, [notifyReady, ready, verified]);
 
   async function start() {
-    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || refreshingExtra || busy || !available) return;
+    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || refreshingFlash || busy || !available) return;
     const extraRequest = extra ? new AbortController() : undefined;
     const starting: AudioInstallAttempt = { model, url, phase: 'starting', ...(extraRequest && { extraRequest }) };
     setAttempt(starting);
@@ -329,12 +343,12 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   }
 
   async function cancel() {
-    if (!verified || refreshingExtra) return;
+    if (!verified || refreshingFlash || cancelling || !canCancel) return;
     setCancelling(true);
     try {
       const needsHotstep = target ? target.catalogue === '/v1/music/native/hotstep/profiles' : hotstep;
       const route = needsHotstep ? '/v1/music/native/hotstep/install' : target?.installPath ?? '/v1/music/audio-cpp/models/install';
-      const response = await fetch(apiUrl(route), {
+      const response = await fetch(apiUrl(extra ? `${route}?extra=${extra}` : route), {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
@@ -374,11 +388,11 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
     ) : canInstall && available && (
       secondary
-        ? <SecondaryButton disabled={offline || installDisabled || refreshingExtra} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
+        ? <SecondaryButton disabled={offline || installDisabled || refreshingFlash} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
           <Download size={13} aria-hidden />{bytes > 0 ? (compact ? sets.downloadSize(gb(bytes)) : sets.download(name, gb(bytes))) : install}</SecondaryButton>
-        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled || refreshingExtra} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
+        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled || refreshingFlash} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
     )}
-    {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling || refreshingExtra}
+    {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling || refreshingFlash}
       onClick={() => void cancel()} />}
     {catalogueError && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
     {installError && <FailureNote compact failure={installError} onClose={() => {
