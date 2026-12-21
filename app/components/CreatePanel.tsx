@@ -116,6 +116,7 @@ import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
+import { FlashDuration, supportsFlashDuration } from './FlashDuration';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
 import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
@@ -5413,4 +5414,3 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     </section>
   );
 };
-import { FlashDuration, supportsFlashDuration } from './FlashDuration';

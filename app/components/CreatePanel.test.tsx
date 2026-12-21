@@ -3526,8 +3526,10 @@ it('Flash restores the selected duration limit and seconds after automatic durat
     for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe(String(button === selected));
   };
   const seconds = () => field('[data-create-field="parameters"] input[placeholder="120"]');
+  const slider = () => group.querySelector<HTMLInputElement>('input[type="range"]');
   expectSelected(auto);
   expect(seconds()).toBeNull();
+  expect(slider()).toBeNull();
   expect(host.querySelector('[role="switch"][aria-label="Automatic duration"]')).toBeNull();
   expect(listField('Duration mode')).toBeNull();
   click(about);
@@ -3536,19 +3538,30 @@ it('Flash restores the selected duration limit and seconds after automatic durat
   expect(host.querySelectorAll('[data-create-field="parameters"] input[placeholder="120"]')).toHaveLength(1);
   expect(seconds()?.getAttribute('min')).toBe('30');
   expect(seconds()?.getAttribute('max')).toBe('600');
+  expect(slider()?.value).toBe('120');
+  expect(slider()?.min).toBe('30');
+  expect(slider()?.max).toBe('600');
+  expect(slider()?.step).toBe('1');
   type(seconds()!, '1');
+  expect(seconds()?.value).toBe('1');
   expect(seconds()?.getAttribute('aria-invalid')).toBe('true');
   type(seconds()!, '180');
+  expect(slider()?.value).toBe('180');
   expect(group.textContent).toContain('3:00');
   click(buttonNamed('create')!);
   expect(sent[0]).toMatchObject({ duration_seconds: 180, parameters: { auto_duration: false, duration_mode: 'target' } });
   click(limit);
   expectSelected(limit);
-  type(seconds()!, '153');
+  expect(slider()?.value).toBe('180');
+  type(slider()!, '153');
+  expect(seconds()?.value).toBe('153');
+  expect(slider()?.getAttribute('aria-valuetext')).toBe('Seconds: 153');
+  expect(group.textContent).toContain('2:33');
   click(buttonNamed('create')!);
   expect(sent[1]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
   click(auto);
   expectSelected(auto);
+  expect(slider()).toBeNull();
   const preferences = JSON.parse(localStorage.getItem('studio.nativeMusicProfiles')!);
   expect(preferences.settings[JSON.stringify(['acemusic-cpp', flash.id])]).toMatchObject({
     duration_seconds: '153',
@@ -3563,6 +3576,7 @@ it('Flash restores the selected duration limit and seconds after automatic durat
   click(limit);
   expectSelected(limit);
   expect(seconds()?.value).toBe('153');
+  expect(slider()?.value).toBe('153');
   click(buttonNamed('create')!);
   expect(sent[3]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
 });

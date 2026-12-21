@@ -51,6 +51,7 @@ export function FlashDuration({ recipe, mode, seconds, invalid, control, onChang
   const labels = durationLabels[language];
   const hintId = useId();
   const time = Number(seconds || recipe.default_seconds);
+  const sliderSeconds = Math.max(recipe.min_seconds, Math.min(recipe.max_seconds, Math.round(time)));
   return <div role="group" aria-label={labels.title} aria-describedby={hintId} className="mb-4 min-w-0 space-y-2 text-xs">
     <div className="font-semibold">{labels.title}</div>
     <div className="flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
@@ -63,17 +64,23 @@ export function FlashDuration({ recipe, mode, seconds, invalid, control, onChang
           {labels[value]}
         </button>)}
     </div>
-    {mode !== 'auto' && <div className="flex items-end gap-3">
-      <label className="min-w-0 flex-1 space-y-1">
-        <span className="block">{labels.seconds}</span>
-        <input type="number" step="any" min={recipe.min_seconds} max={recipe.max_seconds}
-          placeholder={String(recipe.default_seconds)} aria-invalid={invalid || undefined}
-          className={control} value={seconds} onChange={event => onSeconds(event.target.value)} />
-      </label>
-      {!invalid && Number.isInteger(time) && <span className="py-2 font-medium tabular-nums">
-        {Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}
-      </span>}
-    </div>}
+    {mode !== 'auto' && <>
+      <div className="flex items-end gap-3">
+        <label className="min-w-0 flex-1 space-y-1">
+          <span className="block">{labels.seconds}</span>
+          <input type="number" step="any" min={recipe.min_seconds} max={recipe.max_seconds}
+            placeholder={String(recipe.default_seconds)} aria-invalid={invalid || undefined}
+            className={control} value={seconds} onChange={event => onSeconds(event.target.value)} />
+        </label>
+        {!invalid && Number.isInteger(time) && <span className="py-2 font-medium tabular-nums">
+          {Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}
+        </span>}
+      </div>
+      <input type="range" min={recipe.min_seconds} max={recipe.max_seconds} step={1}
+        aria-label={labels.title} aria-valuetext={`${labels.seconds}: ${sliderSeconds}`}
+        className="block h-10 w-full min-w-0 cursor-pointer accent-pink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500"
+        value={sliderSeconds} onChange={event => onSeconds(event.target.value)} />
+    </>}
     <p id={hintId} className="text-zinc-600 dark:text-zinc-300">
       {mode === 'auto' || mode === 'target' || mode === 'limit' ? hints[language][mode] : String(mode)}
     </p>
