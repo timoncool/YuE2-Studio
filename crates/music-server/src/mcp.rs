@@ -2119,7 +2119,7 @@ fn tools() -> &'static [Tool] {
                         "description": "Select local YuE2, a native profile, an audio.cpp model, an installed signed music adapter and its model, or an OpenRouter music model. OpenRouter submits a paid request to the selected model.",
                         "oneOf": [
                             { "type": "object", "properties": { "kind": { "const": "local" } }, "required": ["kind"] },
-                            { "type": "object", "properties": { "kind": { "const": "native" }, "engine": { "enum": ["acestep-cpp", "minimaxmusic-cpp", "acemusic-cpp"] }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "engine", "model"] },
+                            { "type": "object", "properties": { "kind": { "const": "native" }, "engine": { "enum": ["acestep-cpp", "minimaxmusic-cpp", "acemusic-cpp", "hotstep", "recipe-v1"] }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "engine", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "signed" }, "engine": { "type": "string", "minLength": 1 }, "model": { "type": "string", "minLength": 1 }, "generation": { "type": "string", "description": "Optional verified engine generation. Omit to use the active engine." }, "model_generation": { "type": "string", "description": "Optional verified model generation. Omit to use the active model." } }, "required": ["kind", "engine", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "audio_cpp" }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "openrouter" }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "model"] }
@@ -5967,6 +5967,45 @@ mod tests {
         let count = tools().iter().find(|tool| tool.name == "score_compose_another").unwrap();
         assert_eq!((count.schema)()["properties"]["count"]["maximum"], 9);
         assert!(SKILL.contains("score_undo") && SKILL.contains("score_composition_release"));
+    }
+
+    #[test]
+    fn song_create_accepts_every_recipe_music_source_unchanged() {
+        let create = tools().iter().find(|tool| tool.name == "song_create").unwrap();
+        let schema = (create.schema)();
+        let choices = schema["properties"]["music_source"]["oneOf"].as_array().unwrap();
+        let branch = |kind: &str| choices.iter().find(|choice| choice["properties"]["kind"]["const"] == kind).unwrap();
+        let native = branch("native");
+        let engines = native["properties"]["engine"]["enum"].as_array().unwrap();
+        assert_eq!(native["required"], json!(["kind","engine","model"]));
+        for classic in ["acestep-cpp", "minimaxmusic-cpp"] {
+            assert!(engines.contains(&json!(classic)));
+        }
+        let audio = branch("audio_cpp");
+        assert_eq!(audio["required"], json!(["kind","model"]));
+        assert!(audio["properties"].get("engine").is_none());
+        for choice in [native, audio] {
+            assert_eq!(choice["properties"]["model"], json!({"type":"string","minLength":1}));
+        }
+
+        let recipes = music_recipe_schema();
+        let catalog = recipes["properties"]["engine"]["enum"].as_array().unwrap();
+        for engine in ["hotstep", "audio.cpp", "acemusic-cpp", "recipe-v1"] {
+            assert!(catalog.contains(&json!(engine)));
+        }
+        for engine in catalog {
+            let source = if engine == "audio.cpp" {
+                assert!(!engines.contains(engine));
+                json!({"kind":"audio_cpp","model":"demo"})
+            } else {
+                let id = engine.as_str().unwrap();
+                assert_eq!(crate::music_recipes::native_engine(id), Some(id));
+                assert!(engines.contains(engine), "missing native engine {engine}");
+                json!({"kind":"native","engine":engine,"model":"demo"})
+            };
+            let args = json!({"style":"piano","music_source":source});
+            assert_json_post(create, &args, "/v1/music/jobs", &args);
+        }
     }
 
     #[test]
