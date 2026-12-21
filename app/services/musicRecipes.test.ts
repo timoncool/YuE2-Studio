@@ -204,6 +204,38 @@ test('three Flash runtimes carry compatible explicit fields without preserving a
     .toEqual({ keyscale: '' });
 });
 
+test('King server LoRA keeps streaming and scale available with opt-in ABC across presets', () => {
+  const { recipe } = profile('hotstep-flash-king-balance-q8_0', 'HOT-Step', {
+    family: 'ace_music', variant: 'King Balance · Q8_0', abc: true, adapters: true,
+    adapter_runtime: 'flash-server', trainer: 'flash-lm-train',
+    fields: [
+      { key: 'adapter', type: 'select', default: '', label: { en: 'LoRA' } },
+      { key: 'adapter_scale', type: 'number', default: 1, label: { en: 'Strength' } },
+      { key: 'generate_score', type: 'boolean', default: false, label: { en: 'Generate ABC' } },
+      { key: 'stream', type: 'boolean', default: true, label: { en: 'Stream' } },
+      { key: 'steps', type: 'integer', default: 16, label: { en: 'Steps' } },
+    ],
+    presets: [
+      { label: { en: 'Fast' }, parameters: { stream: true, steps: 16, generate_score: false } },
+      { label: { en: 'Quality' }, parameters: { stream: true, steps: 15, generate_score: false } },
+      { label: { en: 'Low VRAM' }, parameters: { stream: false, steps: 16, generate_score: false } },
+    ],
+  });
+  const selected = { adapter: 'demo', adapter_scale: 0.7 };
+  expect(recipeParameters(recipe)).toEqual({ stream: true, steps: 16, generate_score: false });
+  expect(recipeParameters(recipe, selected)).toEqual({ ...selected, stream: true, steps: 16, generate_score: false });
+  for (const { parameters } of recipe.presets!) {
+    const draft = { ...selected, ...parameters };
+    expect(parameters.generate_score).toBe(false);
+    expect(activeRecipeFields(recipe, draft).map(field => field.key)).toEqual(
+      expect.arrayContaining(['adapter', 'adapter_scale', 'stream', 'generate_score']));
+    expect(recipeParameters(recipe, draft)).toEqual(draft);
+    const enabled = recipeParameters(recipe, { ...draft, ...recipeFieldChange(recipe, draft, 'generate_score', true) });
+    expect(enabled).toEqual({ ...draft, generate_score: true });
+    expect(invalidFields(recipe, enabled, ['demo'])).toEqual([]);
+  }
+});
+
 test('an offline LoRA render omits streaming without overwriting the streaming preference', () => {
   const { recipe } = profile('q8', 'hotstep', {
     adapters: true, adapter_runtime: 'flash-corpus',

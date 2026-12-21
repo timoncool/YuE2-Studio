@@ -55,7 +55,10 @@ test('Flash HOT-Step keeps full King choices but shows only quants and applicabl
   const quants = ['Q4_K_M', 'Q8_0', 'BF16'];
   const regular = quants.map(quant => profile('ace_music', quant, { adapters: true, abc: true }));
   const kings = ['Balance', 'Diverse'].flatMap(mode => quants.map(quant => ({
-    ...profile('ace_music', `King ${mode} · ${quant}`),
+    ...profile('ace_music', `King ${mode} · ${quant}`, {
+      abc: true, adapters: true, adapter_runtime: 'flash-server', trainer: 'flash-lm-train',
+      fields: [{ key: 'generate_score', type: 'boolean', default: false, label: { en: 'Generate ABC' } }],
+    }),
     id: `hotstep-flash-king-${mode}-${quant}`.toLowerCase(),
     installable: mode !== 'Diverse' || quant !== 'BF16',
   })));
@@ -87,7 +90,12 @@ test('Flash HOT-Step keeps full King choices but shows only quants and applicabl
     expect(onSelect).toHaveBeenCalledWith(hot, 'hotstep-flash-king-diverse-q8_0');
     await render(onSelect.mock.calls[0][1]);
     expect(select.value).toBe('King Diverse · Q8_0');
-    expect(detail()).toBe('Q4_K_M · Q8_0 · BF16');
+    expect(detail()).toBe('Q4_K_M · Q8_0 · BF16 · LoRA · ABC');
+    for (const king of kings.filter(candidate => candidate.installable)) {
+      await render(king.id);
+      expect(select.value).toBe(king.recipe.variant);
+      expect(detail()).toBe('Q4_K_M · Q8_0 · BF16 · LoRA · ABC');
+    }
     await act(async () => select.click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
     expect(onSelect).toHaveBeenLastCalledWith(hot, regular[0].id);
@@ -96,6 +104,24 @@ test('Flash HOT-Step keeps full King choices but shows only quants and applicabl
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('an older King profile without capabilities does not inherit LoRA or ABC from other variants', async () => {
+  const legacy = { ...profile('ace_music', 'King Balance · Q8_0'), id: 'hotstep-flash-king-legacy' };
+  const { routes } = groupRecipes([profile('ace_music', 'F16')], [
+    profile('ace_music', 'BF16', { adapters: true, abc: true }), legacy,
+  ]).get('recipe:ace_music')!;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await act(async () => root.render(<RecipePicker routes={routes} route={routes[1]}
+      selected={legacy.id} control="" onSelect={vi.fn()} />));
+    expect(host.querySelector('[role="radio"][aria-checked="true"] span')?.textContent).toBe('BF16 · Q8_0');
+  } finally {
+    await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }
 });
