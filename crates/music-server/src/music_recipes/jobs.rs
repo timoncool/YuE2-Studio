@@ -615,6 +615,84 @@ impl Profile {
     }
 }
 
+fn adapter_work_dir(root: &FsPath) -> std::io::Result<tempfile::TempDir> {
+    let root = root.canonicalize()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(root)
+    }
+    #[cfg(not(unix))]
+    tempfile::tempdir_in(root)
+}
+
+#[cfg(target_os = "linux")]
+fn open_native_adapter(path: &FsPath) -> anyhow::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    // O_NOFOLLOW protects only the last component of each openat lookup.
+    let mut components = path.components().peekable();
+    let mut parent: Option<std::fs::File> = None;
+    while let Some(component) = components.next() {
+        let name = CString::new(component.as_os_str().as_bytes())?;
+        let dir = parent.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
+        let flags = if components.peek().is_some() {
+            libc::O_PATH | libc::O_DIRECTORY
+        } else {
+            libc::O_RDONLY | libc::O_NONBLOCK
+        };
+        let fd = unsafe { libc::openat(dir, name.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // openat returned a new descriptor owned by this File.
+        parent = Some(unsafe { std::fs::File::from_raw_fd(fd) });
+    }
+    parent.context("Missing Flash adapter path")
+}
+
+#[cfg(target_os = "macos")]
+fn open_native_adapter(path: &FsPath) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const O_NOFOLLOW_ANY: i32 = 0x20000000;
+    const O_NONBLOCK: i32 = 0x0004;
+    Ok(std::fs::File::options().read(true).custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK).open(path)?)
+}
+
+#[cfg(windows)]
+fn open_native_adapter(path: &FsPath) -> anyhow::Result<std::fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
+    };
+
+    // Pin every ancestor against replacement until the leaf handle is open.
+    let absolute = std::path::absolute(path)?;
+    let parents: Vec<_> = absolute.ancestors().skip(1).collect();
+    let mut guards = Vec::new();
+    for parent in parents.into_iter().rev() {
+        let directory = std::fs::File::options().read(true).share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(parent)?;
+        let metadata = directory.metadata()?;
+        ensure!(metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Invalid or linked Flash adapter directory");
+        guards.push(directory);
+    }
+    let file = std::fs::File::options().read(true).share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(absolute)?;
+    ensure!(file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "Linked Flash adapter file");
+    Ok(file)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn open_native_adapter(_: &FsPath) -> anyhow::Result<std::fs::File> {
+    anyhow::bail!("Cannot securely open a Flash adapter without following links on this platform")
+}
+
 impl Payload {
     async fn prepare_adapter(
         &mut self, recipe: &Recipe, models: &FsPath,
@@ -632,14 +710,15 @@ impl Payload {
             ensure!(file.is_file() && !file.is_symlink() && !dir.is_symlink(),
                 "Flash adapter changed or disappeared");
             let (path, work) = if native {
-                let work = tempfile::tempdir()?;
+                let work = adapter_work_dir(&std::env::temp_dir())?;
                 let (prepared, dit) = adapter::prepare_for_render(file.clone(), work.path())?;
                 ensure!(dit == (expected == "dit"), "Flash adapter slot changed");
                 // Hoppou conversion already writes a private file. Native Hub IDs can be
                 // replaced while HOT-Step starts, so validate and serve the same snapshot.
                 let snapshot = if prepared == file {
                     let snapshot = work.path().join("adapter.safetensors");
-                    let mut source = std::fs::File::open(&file)?;
+                    let mut source = open_native_adapter(&file)?;
+                    ensure!(source.metadata()?.is_file(), "Expected a regular Flash adapter file");
                     let mut target = std::fs::File::create_new(&snapshot)?;
                     std::io::copy(&mut source, &mut target)?;
                     snapshot
@@ -965,7 +1044,7 @@ mod native_adapter_tests {
 
     fn render_fixture() -> (Profile, Plan, tempfile::TempDir) {
         let profile = king();
-        let root = tempfile::tempdir().unwrap();
+        let root = adapter_work_dir(&std::env::temp_dir()).unwrap();
         let build = if cfg!(target_os = "macos") { Build::Metal } else { Build::Cpu };
         let plan = profile.resolve(&Downloader::new(root.path().to_owned()), build).unwrap();
         (profile, plan, root)
@@ -982,6 +1061,47 @@ mod native_adapter_tests {
         data.extend(1.0f32.to_le_bytes().repeat(size as usize / 4));
         std::fs::write(&path, data).unwrap();
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn king_native_work_dir_is_private_under_a_canonical_temp_root() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        let alias = root.path().join("alias");
+        std::fs::create_dir(&real).unwrap();
+        symlink(&real, &alias).unwrap();
+        let work = adapter_work_dir(&alias).unwrap();
+        assert_eq!(work.path().parent().unwrap(), real.canonicalize().unwrap());
+        assert_eq!(work.path().metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn king_native_snapshot_open_rejects_replaced_directory_and_leaf() {
+        let root = adapter_work_dir(&std::env::temp_dir()).unwrap();
+        let dir = root.path().join("adapters");
+        let moved = root.path().join("moved");
+        let file = dir.join("choice.safetensors");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&file, b"original").unwrap();
+        open_native_adapter(&file).unwrap();
+        std::fs::rename(&dir, &moved).unwrap();
+        #[cfg(windows)]
+        junction::create(&moved, &dir).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&moved, &dir).unwrap();
+        assert!(open_native_adapter(&file).is_err());
+        #[cfg(windows)]
+        std::fs::remove_dir(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&dir).unwrap();
+            std::fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::symlink(moved.join("choice.safetensors"), &file).unwrap();
+            assert!(open_native_adapter(&file).is_err());
+        }
     }
 
     #[tokio::test]
