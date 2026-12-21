@@ -3,15 +3,18 @@ use crate::{
     components::{self, ModelSets},
     downloads::{Asset, AssetKind, Downloader},
     hardware::CudaBuild,
-    install_record,
+    install_record, model_storage,
     training::TrainerIdentity,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::{BTreeMap, VecDeque},
     env::consts::{ARCH, EXE_SUFFIX, OS},
     fs,
     path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub(in crate::training) const TRAINER_ID: &str = "flash-tools-v1";
@@ -75,6 +78,8 @@ fn pinned_sha(asset: &Asset) -> Result<&'static str> {
 }
 
 pub(super) fn verified(downloader: &Downloader, asset: &Asset) -> bool {
+    #[cfg(test)]
+    VERIFICATIONS.with(|count| count.set(count.get() + 1));
     if asset.kind == AssetKind::Runtime {
         return downloader.flash_tools_ready(asset).unwrap_or(false);
     }
@@ -90,6 +95,266 @@ pub(super) fn verified(downloader: &Downloader, asset: &Asset) -> bool {
             if file.path == asset.relative_path && file.size == asset.bytes)
         && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == asset.bytes)
         && install_record::sha256_of(&path).is_ok_and(|actual| actual == sha)
+}
+
+#[cfg(test)]
+thread_local! {
+    static VERIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(PartialEq)]
+struct FileStamp {
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    unix: (u64, u64, i64, i64, u32),
+    #[cfg(windows)]
+    windows: (u32, u32, u32, i64, u32),
+}
+
+fn stamp(path: &Path, directory: bool) -> Result<FileStamp> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(if directory { meta.is_dir() } else { meta.is_file() }, "Unexpected Flash path");
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(windows)]
+    let windows = {
+        use std::os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FileBasicInfo,
+            GetFileInformationByHandle, GetFileInformationByHandleEx,
+        };
+        ensure!(meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0, "Flash reparse point");
+        let file = fs::File::options().read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        let mut basic = std::mem::MaybeUninit::<FILE_BASIC_INFO>::uninit();
+        // SAFETY: both output buffers match their query types and the handle stays open.
+        unsafe {
+            if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0
+                || GetFileInformationByHandleEx(
+                    file.as_raw_handle(), FileBasicInfo, basic.as_mut_ptr().cast(),
+                    std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+                ) == 0
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let info = info.assume_init();
+            let basic = basic.assume_init();
+            ensure!(directory || info.nNumberOfLinks == 1, "Linked Flash file");
+            (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow,
+                basic.ChangeTime, basic.FileAttributes)
+        }
+    };
+    #[cfg(unix)]
+    if !directory {
+        ensure!(meta.nlink() == 1, "Linked Flash file");
+        fs::File::open(path)?;
+    }
+    Ok(FileStamp {
+        len: meta.len(),
+        modified: meta.modified()?,
+        #[cfg(unix)]
+        unix: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec(), meta.mode()),
+        #[cfg(windows)]
+        windows,
+    })
+}
+
+#[derive(PartialEq)]
+struct Snapshot {
+    files: BTreeMap<PathBuf, FileStamp>,
+    receipt: Option<FileStamp>,
+    lock: Option<FileStamp>,
+}
+
+fn optional_stamp(path: &Path) -> Result<Option<FileStamp>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(Some(stamp(path, false)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+// Match the downloader's storage_root policy: only an entire managed folder can move.
+fn status_storage(path: &Path, names: &[&str]) -> Result<PathBuf> {
+    let Some(target) = model_storage::link_target(path) else {
+        stamp(path, true)?;
+        return Ok(path.to_owned());
+    };
+    let name = names.iter().copied().find(|name| path.ends_with(name))
+        .context("Unexpected Flash storage link")?;
+    ensure!(target.is_absolute() && target.ends_with(name), "Unexpected Flash storage target");
+    stamp(&target, true)?;
+    let resolved = fs::canonicalize(&target)?;
+    let home = resolved.ancestors().nth(Path::new(name).components().count())
+        .context("Missing Flash storage home")?;
+    ensure!(
+        resolved.ends_with(name) && model_storage::home_in(home) == home
+            && fs::canonicalize(path)? == resolved,
+        "Unexpected Flash storage home"
+    );
+    Ok(resolved)
+}
+
+fn status_snapshot(downloader: &Downloader, asset: &Asset) -> Result<Option<Snapshot>> {
+    let root = downloader.root();
+    stamp(root, true)?;
+    let mut record = downloader.record_of(asset);
+    let mut files = BTreeMap::new();
+    if asset.kind == AssetKind::Model {
+        let models = root.join("models");
+        let storage = status_storage(&models, &["training/models"])?;
+        record = storage.join(record.strip_prefix(&models)?);
+        let mut parent = storage.clone();
+        for part in record.parent().context("Missing receipt directory")?.strip_prefix(&storage)? {
+            parent.push(part);
+            stamp(&parent, true)?;
+        }
+        let path = storage.join(downloader.path_of(asset).strip_prefix(&models)?);
+        files.insert(path.clone(), stamp(&path, false)?);
+    }
+    match fs::symlink_metadata(record.with_extension("json.installing")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Ok(None),
+    }
+    let receipt = optional_stamp(&record)?;
+    if asset.kind == AssetKind::Model && receipt.is_none() {
+        return Ok(None);
+    }
+    let mut lock = None;
+    if asset.kind == AssetKind::Runtime {
+        let generation = downloader.picked_into(asset);
+        let runtime = status_storage(
+            generation.parent().context("Missing runtime root")?, &["hotstep", "training/runtime"],
+        )?;
+        let generation = runtime.join(generation.file_name().context("Missing Flash generation")?);
+        let lock_path = runtime.join(".flash-tools.lock");
+        lock = optional_stamp(&lock_path)?;
+        if let Some(info) = &lock {
+            ensure!(info.len == 0, "Invalid Flash lock");
+            fs::File::options().read(true).write(true).open(lock_path)?;
+        }
+        #[cfg(target_os = "linux")]
+        let programs = [generation.join(asset.marker), generation.join("flash-corpus")];
+        let mut pending = vec![generation];
+        while let Some(dir) = pending.pop() {
+            files.insert(dir.clone(), stamp(&dir, true)?);
+            for entry in fs::read_dir(dir)? {
+                ensure!(files.len() + pending.len() < 4096, "Flash status inventory too large");
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    pending.push(entry.path());
+                } else {
+                    files.insert(entry.path(), stamp(&entry.path(), false)?);
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        for program in programs {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            if !files.contains_key(&program) {
+                return Ok(None);
+            }
+            let path = CString::new(program.as_os_str().as_bytes())?;
+            // SAFETY: path is NUL-terminated and live throughout the effective access check.
+            if unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) } != 0 {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(Snapshot { files, receipt, lock }))
+}
+
+impl Snapshot {
+    fn stable_after(&self, after: &Snapshot, downloader: &Downloader, asset: &Asset, ready: bool) -> bool {
+        if asset.kind != AssetKind::Runtime {
+            return self == after;
+        }
+        // Inspection can create the lock even on failure, but only adopts a complete generation.
+        if self.files != after.files || (self.lock.is_some() && self.lock != after.lock)
+            || (ready && (after.lock.is_none() || after.receipt.is_none()))
+        {
+            return false;
+        }
+        if self.receipt == after.receipt {
+            return true;
+        }
+        if !ready || self.receipt.is_some() {
+            return false;
+        }
+        // Do not associate a concurrent foreign receipt with the verifier's successful adoption.
+        let path = downloader.record_of(asset);
+        let Some(saved) = install_record::read(&path) else { return false };
+        let Some(contents) = components::asset_contents(asset.url) else { return false };
+        let logical = downloader.picked_into(asset);
+        let Some(folder) = asset.unzip_into else { return false };
+        let relative = match logical.strip_prefix(downloader.root()) {
+            Ok(relative) => relative.to_owned(),
+            Err(_) => Path::new("../hotstep").join(folder),
+        };
+        // The generation directory is the common parent of every other inventory entry.
+        let Some(generation) = after.files.keys().next() else { return false };
+        let mut expected = BTreeMap::new();
+        for &(name, _) in contents {
+            let Some(member) = after.files.get(&generation.join(name)) else { return false };
+            expected.insert(relative.join(name).to_string_lossy().replace('\\', "/"), member.len);
+        }
+        saved.url == asset.url && pinned_sha(asset).is_ok_and(|sha| saved.sha256 == sha)
+            && saved.files.len() == expected.len()
+            && saved.files.iter().all(|file| expected.remove(&file.path) == Some(file.size))
+            && optional_stamp(&path).is_ok_and(|stamp| stamp == after.receipt)
+    }
+}
+
+struct StatusEntry {
+    asset: &'static Asset,
+    root: PathBuf,
+    files: Snapshot,
+    checked: Instant,
+    ready: bool,
+}
+
+fn status_ready(downloader: &Downloader, asset: &'static Asset) -> bool {
+    static CACHE: Mutex<VecDeque<StatusEntry>> = Mutex::new(VecDeque::new());
+    let before = status_snapshot(downloader, asset);
+    // Each immutable catalogue snapshot owns distinct static assets, including their pins.
+    let matches = |entry: &StatusEntry| {
+        std::ptr::eq(entry.asset, asset) && entry.root == downloader.root()
+    };
+    {
+        let mut cache = CACHE.lock().expect("Flash status cache");
+        if let Some(index) = cache.iter().position(matches) {
+            let entry = &cache[index];
+            let ttl = Duration::from_secs(if entry.ready { 60 } else { 3 });
+            if entry.checked.elapsed() < ttl && matches!(&before, Ok(Some(files)) if *files == entry.files) {
+                return entry.ready;
+            }
+            cache.remove(index);
+        }
+    }
+    let before = match before {
+        Ok(Some(files)) => files,
+        Ok(None) => return false,
+        // Only the runtime verifier validates links itself.
+        Err(_) => return asset.kind == AssetKind::Runtime && verified(downloader, asset),
+    };
+    let ready = verified(downloader, asset);
+    if let Ok(Some(files)) = status_snapshot(downloader, asset)
+        && before.stable_after(&files, downloader, asset, ready)
+    {
+        let mut cache = CACHE.lock().expect("Flash status cache");
+        cache.retain(|entry| !matches(entry));
+        if cache.len() == 64 {
+            cache.pop_front();
+        }
+        cache.push_back(StatusEntry {
+            asset, root: downloader.root().to_owned(), files, checked: Instant::now(), ready,
+        });
+    }
+    ready
 }
 
 impl Catalogue {
@@ -167,7 +432,7 @@ impl Catalogue {
         for (key, target) in [("lm", Target::Lm), ("dit", Target::Dit)] {
             let Ok(assets) = self.assets(target) else { continue };
             let missing = assets.into_iter()
-                .filter(|asset| !*checked.entry(asset.id).or_insert_with(|| verified(downloader, asset)))
+                .filter(|asset| !*checked.entry(asset.id).or_insert_with(|| status_ready(downloader, asset)))
                 .try_fold(0u64, |total, asset| total.checked_add(asset.bytes));
             if let Some(bytes) = missing {
                 recordings.insert(key.into(), json!({"ready": bytes == 0, "missing_bytes": bytes}));
@@ -309,6 +574,215 @@ mod tests {
             }
         }
         receipt(downloader, asset, &paths)
+    }
+
+    #[test]
+    fn status_reuses_checks_only_for_the_same_root_and_catalogue() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let (_other_temp, other) = fixture()?;
+        let pack = catalogue(files("a"))?;
+        for root in [&downloader, &other] {
+            for asset in pack.install_assets(root, Target::Dit)? {
+                install(root, asset)?;
+            }
+        }
+        VERIFICATIONS.with(|count| count.set(0));
+        let ready = pack.recordings(&downloader);
+        assert_eq!(ready["dit"]["ready"], true);
+        assert_eq!(VERIFICATIONS.get(), 7);
+        assert_eq!(pack.recordings(&downloader), ready);
+        assert_eq!(VERIFICATIONS.get(), 7);
+        assert_eq!(pack.recordings(&other), ready);
+        assert_eq!(VERIFICATIONS.get(), 14);
+        let tools = pack.resolve(&downloader, Target::Dit)?;
+        pack.verify_generation(&downloader, &tools.trainer, &tools.identity)?;
+        assert_eq!(VERIFICATIONS.get(), 22);
+
+        let next = catalogue(files("b"))?;
+        assert_eq!(next.recordings(&downloader)["lm"]["missing_bytes"], 10);
+        let mut changed = files("a");
+        changed[ID]["contents"]["backend.dll"] = json!(digest(b"x"));
+        assert_eq!(catalogue(changed)?.recordings(&downloader)["dit"]["missing_bytes"], 10);
+        assert_eq!(pack.recordings(&downloader), ready);
+        Ok(())
+    }
+
+    #[test]
+    fn status_caches_managed_moves_but_never_verifies_foreign_model_links() -> Result<()> {
+        let (temp, downloader) = fixture()?;
+        let volume = tempfile::tempdir()?;
+        let home = model_storage::home_in(volume.path());
+        let pack = catalogue(files("a"))?;
+        for asset in pack.install_assets(&downloader, Target::Dit)? {
+            install(&downloader, asset)?;
+        }
+        let ready = pack.recordings(&downloader);
+        assert_eq!(ready["dit"]["ready"], true);
+        let link_directory = |target: &Path, link: &Path| -> Result<()> {
+            #[cfg(windows)]
+            junction::create(target, link)?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, link)?;
+            Ok(())
+        };
+        let checks = VERIFICATIONS.get();
+        for name in ["training/models", "hotstep"] {
+            let original = temp.path().join(name);
+            let moved = home.join(name);
+            fs::create_dir_all(moved.parent().unwrap())?;
+            fs::rename(&original, &moved)?;
+            link_directory(&moved, &original)?;
+        }
+        assert_eq!(pack.recordings(&downloader), ready);
+        assert_eq!(VERIFICATIONS.get(), checks + 7);
+        assert_eq!(pack.recordings(&downloader), ready);
+        assert_eq!(VERIFICATIONS.get(), checks + 7);
+
+        #[cfg(unix)]
+        {
+            let receipt = downloader.record_of(pack.sets.asset(MERT)?);
+            let foreign = volume.path().join("foreign.json");
+            fs::rename(&receipt, &foreign)?;
+            std::os::unix::fs::symlink(&foreign, &receipt)?;
+            assert_eq!(pack.recordings(&downloader)["lm"]["missing_bytes"], 1);
+            assert_eq!(VERIFICATIONS.get(), checks + 7);
+        }
+        let directory = home.join("training/models/flash-training");
+        let foreign = volume.path().join("other");
+        fs::rename(&directory, &foreign)?;
+        link_directory(&foreign, &directory)?;
+        assert!(!status_ready(&downloader, pack.sets.asset(HEAD)?));
+        assert_eq!(VERIFICATIONS.get(), checks + 7);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn status_requires_effective_execute_access_for_both_programs() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, downloader) = fixture()?;
+        let pack = catalogue(files("a"))?;
+        install(&downloader, pack.runtime)?;
+        let trainer = pack.trainer(&downloader);
+        for program in [corpus_program(&trainer), trainer] {
+            assert!(status_ready(&downloader, pack.runtime));
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o644))?;
+            assert!(status_snapshot(&downloader, pack.runtime)?.is_none());
+            assert!(!status_ready(&downloader, pack.runtime));
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+            assert!(status_ready(&downloader, pack.runtime));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn status_reuses_runtime_adoption_and_detects_deleted_publication_lock() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let pack = catalogue(files("a"))?;
+        let runtime = pack.runtime;
+        install(&downloader, runtime)?;
+        let record = downloader.record_of(runtime);
+        fs::remove_file(&record)?;
+        let lock = downloader.picked_into(runtime).parent().unwrap().join(".flash-tools.lock");
+        let checks = VERIFICATIONS.get();
+        assert!(status_ready(&downloader, runtime));
+        assert!(record.is_file() && lock.is_file());
+        assert!(status_ready(&downloader, runtime));
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+
+        fs::remove_file(&lock)?;
+        assert!(status_ready(&downloader, runtime));
+        assert!(lock.is_file());
+        assert!(status_ready(&downloader, runtime));
+        assert_eq!(VERIFICATIONS.get(), checks + 2);
+
+        fs::remove_file(&record)?;
+        let before = status_snapshot(&downloader, runtime)?.unwrap();
+        assert!(verified(&downloader, runtime));
+        receipt(&downloader, runtime, &[pack.trainer(&downloader)])?;
+        let after = status_snapshot(&downloader, runtime)?.unwrap();
+        assert!(!before.stable_after(&after, &downloader, runtime, true));
+        Ok(())
+    }
+
+    #[test]
+    fn status_reuses_unrecorded_partial_generation_until_repaired() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let mut table = files("a");
+        table[ID]["contents"]["backend.dll"] = json!(digest(b"x"));
+        let pack = catalogue(table)?;
+        let runtime = pack.runtime;
+        install(&downloader, runtime)?;
+        let record = downloader.record_of(runtime);
+        fs::remove_file(&record)?;
+        let checks = VERIFICATIONS.get();
+        assert!(!status_ready(&downloader, runtime));
+        assert!(!record.exists());
+        assert!(!status_ready(&downloader, runtime));
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+
+        fs::write(downloader.picked_into(runtime).join("backend.dll"), b"x")?;
+        assert!(status_ready(&downloader, runtime));
+        assert!(record.is_file());
+        assert!(status_ready(&downloader, runtime));
+        assert_eq!(VERIFICATIONS.get(), checks + 2);
+        Ok(())
+    }
+
+    #[test]
+    fn status_tracks_receipts_markers_and_generation_inventory() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let mut table = files("a");
+        table[ID]["contents"]["backend.dll"] = json!(digest(b"x"));
+        let pack = catalogue(table)?;
+        for asset in pack.install_assets(&downloader, Target::Dit)? {
+            install(&downloader, asset)?;
+        }
+        let trainer = pack.trainer(&downloader);
+        let library = trainer.with_file_name("backend.dll");
+        fs::write(&library, b"x")?;
+        receipt(&downloader, pack.runtime, &[corpus_program(&trainer), trainer.clone(), library.clone()])?;
+        let missing = || pack.recordings(&downloader)["dit"]["missing_bytes"].clone();
+        assert_eq!(missing(), 0);
+        let checks = VERIFICATIONS.get();
+        assert_eq!(missing(), 0);
+        assert_eq!(VERIFICATIONS.get(), checks);
+        let encoder = pack.sets.asset(ENCODER)?;
+        for asset in [encoder, pack.runtime] {
+            let record = downloader.record_of(asset);
+            let mark = record.with_extension("json.installing");
+            fs::write(&mark, b"")?;
+            assert_eq!(missing(), asset.bytes);
+            let checks = VERIFICATIONS.get();
+            assert_eq!(missing(), asset.bytes);
+            assert_eq!(VERIFICATIONS.get(), checks);
+            fs::remove_file(mark)?;
+            assert_eq!(missing(), 0);
+            let saved = fs::read(&record)?;
+            fs::write(&record, b"{}")?;
+            assert_eq!(missing(), asset.bytes);
+            fs::write(&record, saved)?;
+            assert_eq!(missing(), 0);
+            fs::remove_file(&record)?;
+            if asset.kind == AssetKind::Model {
+                assert_eq!(missing(), 1);
+                install(&downloader, asset)?;
+            }
+            assert_eq!(missing(), 0);
+            assert!(record.is_file());
+        }
+        fs::remove_file(downloader.path_of(encoder))?;
+        assert_eq!(missing(), 1);
+        install(&downloader, encoder)?;
+        assert_eq!(missing(), 0);
+        let extra = trainer.with_file_name("foreign.dll");
+        fs::write(&extra, b"x")?;
+        assert_eq!(missing(), 10);
+        fs::remove_file(extra)?;
+        assert_eq!(missing(), 0);
+        fs::write(&library, b"y")?;
+        assert_eq!(missing(), 10);
+        Ok(())
     }
 
     #[test]
