@@ -149,11 +149,7 @@ export function FlashTraining({ dataset, state, busy, language, labels, card, co
         confirm(false);
       }} />;
   const formClass = card + ' min-w-0 max-w-full space-y-3 break-words';
-  if (prompts && catalogMessage) return <div className={formClass}>{catalogMessage}{switchMode}</div>;
-  if (!prompts) return <form className={formClass} onSubmit={event => {
-    event.preventDefault();
-    if (canRecord) void perform(false);
-  }}>
+  const recordingHeader = !prompts && <>
     <div className="text-sm"><strong>{words.own}</strong><p className="text-xs">{words.ownHint}</p></div>
     {catalogMessage ?? <>
       {profileField}
@@ -164,8 +160,8 @@ export function FlashTraining({ dataset, state, busy, language, labels, card, co
         onChange={setRecordingTarget} />
       {!compatible && <p role="alert" className="text-xs">{choice} · {words[recordingTarget]} · {text[1]}</p>}
     </>}
-    <FlashRecordingInstall state={state} target={recordingTarget} language={language} busy={locked || !compatible}
-      primary={primary} onRefresh={onRefresh} onError={onError} />
+  </>;
+  const recordingFields = !prompts && <>
     {recordings && <>
       <FlashRecordingFields draft={draft} onChange={next => setDrafts({ ...drafts, [recordingTarget]: next })}
         tracks={recordings.tracks} tokens={recordings.tokens} disabled={locked}
@@ -174,17 +170,15 @@ export function FlashTraining({ dataset, state, busy, language, labels, card, co
         {recordings.invalid && <> · {words.check}: {recordings.invalid.title}</>}</p>
     </>}
     {!catalogMessage && ready && <button className={primary} disabled={!canRecord}>{labels.start}</button>}
-    {!catalogMessage && switchMode}
-  </form>;
+  </>;
   const downloading = state.download && !state.download.done;
-  if (!state.flash_trainer_ready) return <div className={formClass}>
+  const canTrain = state.flash_trainer_ready && !catalogMessage && confirmed && (!dit || supportsDit)
+    && !locked && !invalid && !invalidHoldout && !!profile;
+  const promptFields = prompts && (catalogMessage ?? (!state.flash_trainer_ready ? <>
     <p className="text-sm">{text[0]}</p>
     <button type="button" disabled={locked} className={primary}
       onClick={() => void perform(true)}>{shared[downloading ? 5 : 4]}</button>
-    {switchMode}
-  </div>;
-  const canTrain = confirmed && (!dit || supportsDit) && !locked && !invalid && !invalidHoldout && !!profile;
-  return <form className={formClass} onSubmit={e => { e.preventDefault(); if (canTrain) void perform(false); }}>
+  </> : <>
     {profileField}
     {(supportsDit || dit) && <Select<'lm' | 'dit'> label={targetLabel} inputClassName={control} value={target}
       options={supportsDit ? [{ value: 'lm', label: 'LM' }, { value: 'dit', label: 'DiT' }] : [{ value: 'lm', label: 'LM' }]}
@@ -210,6 +204,18 @@ export function FlashTraining({ dataset, state, busy, language, labels, card, co
       {invalid && <> · {text[11]}: {invalid.title}</>}</p>
     <label className="flex items-center gap-2 text-sm"><input required type="checkbox" checked={confirmed} onChange={e => confirm(e.target.checked)} />{text[0]}</label>
     <button className={primary} disabled={!canTrain}>{labels.start}</button>
-    {switchMode}
+  </>));
+  return <form className={formClass} onSubmit={event => {
+    event.preventDefault();
+    if (prompts ? canTrain : canRecord) void perform(false);
+  }}>
+    {recordingHeader}
+    <div hidden={prompts} className="empty:hidden">
+      <FlashRecordingInstall state={state} target={recordingTarget} language={language} busy={locked || !compatible}
+        primary={primary} onRefresh={onRefresh} onError={onError} />
+    </div>
+    {recordingFields}
+    {promptFields}
+    {(prompts || !catalogMessage) && switchMode}
   </form>;
 }

@@ -152,6 +152,45 @@ it('requires the target package, installs explicitly and blocks starts during do
   expect(post).toHaveBeenCalledOnce();
 });
 
+it.each(['install', 'cancel'])('keeps a pending %s when visiting prompts and returning to recordings', async action => {
+  const { post, onRefresh, onError } = await setup({
+    flash_trainer_ready: action === 'install',
+    flash_limits: { ...limits, recordings: { lm: { ready: false, missing_bytes: 1024 } } },
+    flash_recording_download: action === 'cancel' ? { done: false, downloaded_bytes: 0, total_bytes: 1024 } : null,
+  });
+  const actionButton = () => button(action === 'cancel' ? 'Cancel' : 'Install for training')!;
+  const original = actionButton();
+  for (const attempt of [1, 2]) {
+    let finish!: (response: Response) => void;
+    let fail!: (error: Error) => void;
+    post.mockImplementationOnce(() => new Promise<Response>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    await click(original);
+    await click(button('Generate new songs')!);
+    expect(original.closest('[hidden]')).not.toBeNull();
+    expect(document.querySelectorAll('form')).toHaveLength(1);
+    expect(input('rank')).toBeNull();
+    await click(button('My tracks')!);
+    expect(actionButton()).toBe(original);
+    expect(original.closest('[hidden]')).toBeNull();
+    expect(original.disabled).toBe(true);
+    await click(original);
+    expect(post).toHaveBeenCalledTimes(attempt);
+    if (attempt === 1) {
+      await act(async () => { fail(new Error('request failed')); });
+      expect(onError).toHaveBeenCalledWith('request failed');
+      expect(onRefresh).not.toHaveBeenCalled();
+      expect(original.disabled).toBe(false);
+    } else {
+      await act(async () => { finish(Response.json({ started: true, cancelled: true })); });
+      expect(onRefresh).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledOnce();
+    }
+  }
+});
+
 it.each(['install', 'cancel'])('keeps a pending %s across catalogue refreshes', async action => {
   const cancel = action === 'cancel';
   const { post, state, render, onRefresh, onError, catalogue, profiles } = await setup({
