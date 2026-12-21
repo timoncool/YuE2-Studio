@@ -1,6 +1,6 @@
 {
  "product": "yue2-studio",
- "sequence": 24,
+ "sequence": 25,
  "published": "2026-12-21",
  "files": {
   "acestep-v15-base-Q4_K_M.gguf": {
@@ -5379,6 +5379,43 @@
        "omit_session_value": false
       },
       {
+       "key": "pipeline_overlap",
+       "label": {
+        "en": "Run stages in parallel",
+        "ru": "Параллельные стадии",
+        "zh": "并行执行阶段",
+        "ja": "ステージの並行実行",
+        "ko": "단계 병렬 실행",
+        "pt": "Executar etapas em paralelo",
+        "hu": "Szakaszok párhuzamos futtatása",
+        "de": "Phasen parallel ausführen",
+        "sl": "Vzporedno izvajanje faz"
+       },
+       "hint": {
+        "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+        "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+        "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+        "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+        "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+        "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+        "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+        "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+        "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+       },
+       "type": "select",
+       "default": "auto",
+       "options": [
+        "auto",
+        "on",
+        "off"
+       ],
+       "when": {
+        "stream": false
+       },
+       "session": true,
+       "omit_session_value": "auto"
+      },
+      {
        "key": "packed_projections",
        "label": {
         "en": "Force packed projections",
@@ -5724,6 +5761,7 @@
         "decoder_tile_frames": 64,
         "perf_mode": "off",
         "stage_release": true,
+        "pipeline_overlap": "auto",
         "packed_projections": false
        }
       }
@@ -6207,6 +6245,43 @@
        "omit_session_value": false
       },
       {
+       "key": "pipeline_overlap",
+       "label": {
+        "en": "Run stages in parallel",
+        "ru": "Параллельные стадии",
+        "zh": "并行执行阶段",
+        "ja": "ステージの並行実行",
+        "ko": "단계 병렬 실행",
+        "pt": "Executar etapas em paralelo",
+        "hu": "Szakaszok párhuzamos futtatása",
+        "de": "Phasen parallel ausführen",
+        "sl": "Vzporedno izvajanje faz"
+       },
+       "hint": {
+        "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+        "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+        "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+        "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+        "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+        "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+        "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+        "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+        "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+       },
+       "type": "select",
+       "default": "auto",
+       "options": [
+        "auto",
+        "on",
+        "off"
+       ],
+       "when": {
+        "stream": false
+       },
+       "session": true,
+       "omit_session_value": "auto"
+      },
+      {
        "key": "packed_projections",
        "label": {
         "en": "Force packed projections",
@@ -6552,6 +6627,7 @@
         "decoder_tile_frames": 64,
         "perf_mode": "off",
         "stage_release": true,
+        "pipeline_overlap": "auto",
         "packed_projections": false
        }
       }
@@ -7035,6 +7111,43 @@
        "omit_session_value": false
       },
       {
+       "key": "pipeline_overlap",
+       "label": {
+        "en": "Run stages in parallel",
+        "ru": "Параллельные стадии",
+        "zh": "并行执行阶段",
+        "ja": "ステージの並行実行",
+        "ko": "단계 병렬 실행",
+        "pt": "Executar etapas em paralelo",
+        "hu": "Szakaszok párhuzamos futtatása",
+        "de": "Phasen parallel ausführen",
+        "sl": "Vzporedno izvajanje faz"
+       },
+       "hint": {
+        "en": "Overlapping stages can speed up rendering but uses more memory. auto allows overlap with cuda_perf if the LM stays loaded. on requires LM unloading to be disabled. off always runs stages in sequence.",
+        "ru": "Параллельная работа стадий может ускорить рендер, но требует больше памяти. auto допускает её при cuda_perf без выгрузки LM. Для on отключите выгрузку LM. При off стадии всегда идут по очереди.",
+        "zh": "并行执行可加快渲染，但会占用更多内存。auto 在启用 cuda_perf 且不卸载语言模型时允许并行。选择 on 时必须关闭模型卸载。off 始终按顺序执行。",
+        "ja": "並行実行でレンダリングが速くなる場合がありますが、メモリ使用量が増えます。auto では cuda_perf 使用時に LM を解放しない場合のみ並行実行を許可します。on では LM の解放を無効にしてください。off では常に順番に実行します。",
+        "ko": "병렬 실행은 렌더링을 단축할 수 있지만 메모리를 더 사용합니다. auto는 cuda_perf 사용 시 LM을 해제하지 않으면 병렬 실행을 허용합니다. on을 선택하려면 LM 해제를 끄세요. off는 항상 순차 실행합니다.",
+        "pt": "Executar etapas em paralelo pode acelerar a renderização, mas usa mais memória. auto permite isso com cuda_perf se o LM ficar carregado. Para usar on, desative o descarregamento do LM. off sempre executa em sequência.",
+        "hu": "A párhuzamos futtatás gyorsíthatja a renderelést, de több memóriát igényel. Az auto cuda_perf módban engedi, ha az LM a memóriában marad. Az on beállításhoz kapcsolja ki az LM kiürítését. Az off mindig sorban futtatja a szakaszokat.",
+        "de": "Parallele Phasen können das Rendern beschleunigen, benötigen aber mehr Speicher. auto erlaubt dies mit cuda_perf, wenn das LM geladen bleibt. Für on das Entladen des LM deaktivieren. Mit off laufen die Phasen immer nacheinander.",
+        "sl": "Vzporedno izvajanje lahko pospeši upodabljanje, vendar porabi več pomnilnika. auto ga omogoča pri cuda_perf, če LM ostane v pomnilniku. Za on izklopite odstranjevanje LM iz pomnilnika. Pri off faze vedno potekajo zaporedno."
+       },
+       "type": "select",
+       "default": "auto",
+       "options": [
+        "auto",
+        "on",
+        "off"
+       ],
+       "when": {
+        "stream": false
+       },
+       "session": true,
+       "omit_session_value": "auto"
+      },
+      {
        "key": "packed_projections",
        "label": {
         "en": "Force packed projections",
@@ -7380,6 +7493,7 @@
         "decoder_tile_frames": 64,
         "perf_mode": "off",
         "stage_release": true,
+        "pipeline_overlap": "auto",
         "packed_projections": false
        }
       }
@@ -8722,6 +8836,353 @@
       "min": 0,
       "max": 1.5,
       "step": 0.05
+     },
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
      }
     }
    },
@@ -9613,6 +10074,353 @@
       "min": 0,
       "max": 1.5,
       "step": 0.05
+     },
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
      }
     }
    },
@@ -10501,6 +11309,353 @@
       "min": 0,
       "max": 1.5,
       "step": 0.05
+     },
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
      }
     }
    },
@@ -10720,14 +11875,57 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -10808,6 +12006,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -10931,6 +12145,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -11049,12 +12363,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11079,12 +12399,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11109,12 +12435,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11122,6 +12454,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -11240,6 +12577,17 @@
        "de": "Plan",
        "sl": "Načrt"
       },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
+      },
       "music": {
        "en": "Music",
        "ru": "Музыка",
@@ -11303,6 +12651,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -11323,9 +12672,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    },
    {
@@ -11360,14 +13053,59 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "classic_server_revision": "b31997c1",
+     "classic_lyrics_guidance": true,
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -11448,6 +13186,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -11571,6 +13325,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -11689,12 +13543,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11719,12 +13579,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11749,12 +13615,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -11762,6 +13634,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -11881,6 +13758,17 @@
        "de": "Plan",
        "sl": "Načrt"
       },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
+      },
       "music": {
        "en": "Music",
        "ru": "Музыка",
@@ -11944,6 +13832,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -11964,9 +13853,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    },
    {
@@ -12001,14 +14234,57 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -12089,6 +14365,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -12212,6 +14504,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -12330,12 +14722,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -12360,12 +14758,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -12390,12 +14794,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -12403,6 +14813,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -12520,6 +14935,17 @@
        "hu": "Terv",
        "de": "Plan",
        "sl": "Načrt"
+      },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
       },
       "music": {
        "en": "Music",
@@ -12584,6 +15010,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -12604,9 +15031,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    },
    {
@@ -12641,14 +15412,57 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -12729,6 +15543,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -12852,6 +15682,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -12970,12 +15900,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13000,12 +15936,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13030,12 +15972,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13043,6 +15991,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -13160,6 +16113,17 @@
        "hu": "Terv",
        "de": "Plan",
        "sl": "Načrt"
+      },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
       },
       "music": {
        "en": "Music",
@@ -13224,6 +16188,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -13244,9 +16209,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    },
    {
@@ -13281,14 +16590,59 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "classic_server_revision": "b31997c1",
+     "classic_lyrics_guidance": true,
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -13369,6 +16723,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -13492,6 +16862,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -13610,12 +17080,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13640,12 +17116,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13670,12 +17152,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -13683,6 +17171,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -13802,6 +17295,17 @@
        "de": "Plan",
        "sl": "Načrt"
       },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
+      },
       "music": {
        "en": "Music",
        "ru": "Музыка",
@@ -13865,6 +17369,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -13885,9 +17390,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    },
    {
@@ -13922,14 +17771,57 @@
      },
      "lyrics": true,
      "abc": false,
-     "adapters": false,
+     "adapters": true,
+     "adapter_format": "flash-lm-lora-v1",
+     "dit_adapter_format": "flash-dit-lora-v1",
+     "adapter_runtime": "flash-server",
+     "adapter_kinds": [
+      "dora",
+      "lokr"
+     ],
      "min_seconds": 1,
      "max_seconds": 600,
      "default_seconds": 120,
      "route": "flash",
+     "trainer": "flash-lm-train",
      "primary": "lm",
      "recommended": false,
      "fields": [
+      {
+       "key": "adapter",
+       "label": {
+        "en": "LoRA (CUDA, no streaming)",
+        "ru": "LoRA (CUDA, без стриминга)",
+        "zh": "LoRA（CUDA，非流式）",
+        "ja": "LoRA（CUDA、ストリーミングなし）",
+        "ko": "LoRA (CUDA, 스트리밍 없음)",
+        "pt": "LoRA (CUDA, sem streaming)",
+        "hu": "LoRA (CUDA, előhallgatás nélkül)",
+        "de": "LoRA (CUDA, ohne Streaming)",
+        "sl": "LoRA (CUDA, brez pretakanja)"
+       },
+       "type": "select",
+       "default": ""
+      },
+      {
+       "key": "adapter_scale",
+       "label": {
+        "en": "LoRA strength",
+        "ru": "Сила LoRA",
+        "zh": "LoRA 强度",
+        "ja": "LoRA 強度",
+        "ko": "LoRA 강도",
+        "pt": "Força da LoRA",
+        "hu": "LoRA erőssége",
+        "de": "LoRA-Stärke",
+        "sl": "Moč LoRA"
+       },
+       "type": "number",
+       "default": 1,
+       "min": 0,
+       "max": 2,
+       "step": 0.01
+      },
       {
        "key": "stream",
        "label": {
@@ -14010,6 +17902,22 @@
        "min": 1,
        "max": 100,
        "step": 1
+      },
+      {
+       "key": "generate_score",
+       "label": {
+        "en": "Compose an ABC score first",
+        "ru": "Сначала написать партитуру ABC",
+        "zh": "先生成 ABC 乐谱",
+        "ja": "ABC 楽譜を先に生成",
+        "ko": "ABC 악보 먼저 생성",
+        "pt": "Gerar a partitura ABC primeiro",
+        "hu": "Először ABC kotta",
+        "de": "Zuerst ABC-Partitur schreiben",
+        "sl": "Najprej sestavi notni zapis ABC"
+       },
+       "type": "boolean",
+       "default": false
       },
       {
        "key": "redo",
@@ -14133,6 +18041,106 @@
        "group": "plan"
       },
       {
+       "key": "abc_sampling_temperature",
+       "type": "number",
+       "label": {
+        "en": "Temperature",
+        "ru": "Температура",
+        "zh": "温度",
+        "ja": "温度",
+        "ko": "온도",
+        "pt": "Temperatura",
+        "hu": "Hőmérséklet",
+        "de": "Temperatur",
+        "sl": "Temperatura"
+       },
+       "default": 0.7,
+       "min": 0.05,
+       "max": 2,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_k",
+       "type": "integer",
+       "label": {
+        "en": "Top K",
+        "ru": "Top K",
+        "zh": "Top K",
+        "ja": "Top K",
+        "ko": "Top K",
+        "pt": "Top K",
+        "hu": "Top K",
+        "de": "Top K",
+        "sl": "Top K"
+       },
+       "default": 30,
+       "min": 1,
+       "max": 1000,
+       "step": 1,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_top_p",
+       "type": "number",
+       "label": {
+        "en": "Top P",
+        "ru": "Top P",
+        "zh": "Top P",
+        "ja": "Top P",
+        "ko": "Top P",
+        "pt": "Top P",
+        "hu": "Top P",
+        "de": "Top P",
+        "sl": "Top P"
+       },
+       "default": 0.9,
+       "min": 0.01,
+       "max": 1,
+       "step": 0.01,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_repetition_penalty",
+       "type": "number",
+       "label": {
+        "en": "Repetition penalty",
+        "ru": "Штраф за повтор",
+        "zh": "重复惩罚",
+        "ja": "反復ペナルティ",
+        "ko": "반복 패널티",
+        "pt": "Penalidade de repetição",
+        "hu": "Ismétlési büntetés",
+        "de": "Wiederholungsstrafe",
+        "sl": "Kazen za ponavljanje"
+       },
+       "default": 1.005,
+       "min": 1,
+       "max": 2,
+       "step": 0.001,
+       "group": "abc"
+      },
+      {
+       "key": "abc_sampling_penalty_window",
+       "type": "integer",
+       "label": {
+        "en": "Penalty window",
+        "ru": "Окно повтора",
+        "zh": "惩罚窗口",
+        "ja": "反復範囲",
+        "ko": "반복 범위",
+        "pt": "Janela de repetição",
+        "hu": "Ismétlési ablak",
+        "de": "Strafenfenster",
+        "sl": "Okno kazni"
+       },
+       "default": 100,
+       "min": 0,
+       "max": 100,
+       "step": 1,
+       "group": "abc"
+      },
+      {
        "key": "music_sampling_temperature",
        "type": "number",
        "label": {
@@ -14251,12 +18259,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -14281,12 +18295,18 @@
         "depth": 2,
         "sampler_mode": "ab3",
         "steps": 15,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -14311,12 +18331,18 @@
         "depth": 2,
         "sampler_mode": "midpoint",
         "steps": 16,
+        "generate_score": false,
         "redo": "16",
         "plan_sampling_temperature": 1,
         "plan_sampling_top_k": 30,
         "plan_sampling_top_p": 0.9,
         "plan_sampling_repetition_penalty": 1,
         "plan_sampling_penalty_window": 0,
+        "abc_sampling_temperature": 0.7,
+        "abc_sampling_top_k": 30,
+        "abc_sampling_top_p": 0.9,
+        "abc_sampling_repetition_penalty": 1.005,
+        "abc_sampling_penalty_window": 100,
         "music_sampling_temperature": 1,
         "music_sampling_top_k": 100,
         "music_sampling_top_p": 0.95,
@@ -14324,6 +18350,11 @@
         "music_sampling_penalty_window": 50
        }
       }
+     ],
+     "hf_queries": [
+      "ACE-Music-V1-Flash LoRA",
+      "ace_music_flash lora",
+      "HOT-Step Flash LoRA"
      ],
      "runtimes": {
       "windows-x86_64-cpu": [
@@ -14442,6 +18473,17 @@
        "de": "Plan",
        "sl": "Načrt"
       },
+      "abc": {
+       "en": "ABC",
+       "ru": "ABC",
+       "zh": "ABC",
+       "ja": "ABC",
+       "ko": "ABC",
+       "pt": "ABC",
+       "hu": "ABC",
+       "de": "ABC",
+       "sl": "ABC"
+      },
       "music": {
        "en": "Music",
        "ru": "Музыка",
@@ -14505,6 +18547,7 @@
        "sl": "Način nastavitve trajanja"
       }
      },
+     "hot_flash_score_v1": true,
      "hissyfilter_control": {
       "key": "hissy_strength",
       "type": "number",
@@ -14525,9 +18568,353 @@
       "max": 1.5,
       "step": 0.05
      },
-     "needs": [
-      "flash-no-abc-v1"
-     ]
+     "hot_flash_native_v1": {
+      "groups": {
+       "arrangement": {
+        "en": "Arrangement",
+        "ru": "Аранжировка",
+        "zh": "编曲",
+        "ja": "アレンジ",
+        "ko": "편곡",
+        "pt": "Arranjo",
+        "hu": "Hangszerelés",
+        "de": "Arrangement",
+        "sl": "Aranžma"
+       },
+       "adapter_mix": {
+        "en": "LoRA strength by part",
+        "ru": "Сила LoRA по частям",
+        "zh": "分项 LoRA 强度",
+        "ja": "部分別の LoRA 強度",
+        "ko": "부분별 LoRA 강도",
+        "pt": "Força da LoRA por parte",
+        "hu": "LoRA erőssége részenként",
+        "de": "LoRA-Stärke pro Bereich",
+        "sl": "Moč LoRA po delih"
+       }
+      },
+      "fields": [
+       {
+        "key": "bpm",
+        "group": "arrangement",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 300,
+        "step": 0.01,
+        "label": {
+         "en": "Tempo (BPM)",
+         "ru": "Темп (BPM)",
+         "zh": "速度 (BPM)",
+         "ja": "テンポ (BPM)",
+         "ko": "템포 (BPM)",
+         "pt": "Andamento (BPM)",
+         "hu": "Tempó (BPM)",
+         "de": "Tempo (BPM)",
+         "sl": "Tempo (BPM)"
+        },
+        "hint": {
+         "en": "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+         "ru": "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+         "zh": "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+         "ja": "-1 で自動設定、または 0.08～300 BPM を入力します。",
+         "ko": "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+         "pt": "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+         "hu": "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+         "de": "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+         "sl": "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."
+        }
+       },
+       {
+        "key": "keyscale",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Musical key",
+         "ru": "Тональность",
+         "zh": "调性",
+         "ja": "調性",
+         "ko": "조성",
+         "pt": "Tonalidade",
+         "hu": "Hangnem",
+         "de": "Tonart",
+         "sl": "Tonaliteta"
+        }
+       },
+       {
+        "key": "timesignature",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Time signature",
+         "ru": "Музыкальный размер",
+         "zh": "拍号",
+         "ja": "拍子",
+         "ko": "박자",
+         "pt": "Fórmula de compasso",
+         "hu": "Ütemmutató",
+         "de": "Taktart",
+         "sl": "Taktovski način"
+        }
+       },
+       {
+        "key": "language",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Lyrics language",
+         "ru": "Язык текста",
+         "zh": "歌词语言",
+         "ja": "歌詞の言語",
+         "ko": "가사 언어",
+         "pt": "Idioma da letra",
+         "hu": "Dalszöveg nyelve",
+         "de": "Sprache des Liedtexts",
+         "sl": "Jezik besedila"
+        }
+       },
+       {
+        "key": "plan_caption",
+        "group": "arrangement",
+        "type": "multiline",
+        "default": "",
+        "label": {
+         "en": "New description",
+         "ru": "Новое описание",
+         "zh": "新描述",
+         "ja": "新しい説明",
+         "ko": "새 설명",
+         "pt": "Nova descrição",
+         "hu": "Új leírás",
+         "de": "Neue Beschreibung",
+         "sl": "Nov opis"
+        }
+       },
+       {
+        "key": "plan_caption_prompt",
+        "group": "arrangement",
+        "type": "boolean",
+        "default": false,
+        "label": {
+         "en": "For score and music",
+         "ru": "Для партитуры и музыки",
+         "zh": "用于乐谱和音乐",
+         "ja": "楽譜と音楽にも使用",
+         "ko": "악보와 음악에도 사용",
+         "pt": "Para a partitura e a música",
+         "hu": "Kottához és zenéhez",
+         "de": "Für Partitur und Musik",
+         "sl": "Za partituro in glasbo"
+        },
+        "hint": {
+         "en": "Also use the new description to create the score and music. The initial plan uses the original description.",
+         "ru": "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+         "zh": "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+         "ja": "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+         "ko": "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+         "pt": "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+         "hu": "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+         "de": "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+         "sl": "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."
+        }
+       },
+       {
+        "key": "plan_trigger_1",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 1",
+         "ru": "Триггер плана 1",
+         "zh": "规划触发词 1",
+         "ja": "プランのトリガー 1",
+         "ko": "계획 트리거 1",
+         "pt": "Gatilho do plano 1",
+         "hu": "1. tervindító szó",
+         "de": "Plan-Auslöser 1",
+         "sl": "Sprožilec načrta 1"
+        }
+       },
+       {
+        "key": "plan_trigger_2",
+        "group": "arrangement",
+        "type": "text",
+        "default": "",
+        "label": {
+         "en": "Plan trigger 2",
+         "ru": "Триггер плана 2",
+         "zh": "规划触发词 2",
+         "ja": "プランのトリガー 2",
+         "ko": "계획 트리거 2",
+         "pt": "Gatilho do plano 2",
+         "hu": "2. tervindító szó",
+         "de": "Plan-Auslöser 2",
+         "sl": "Sprožilec načrta 2"
+        }
+       },
+       {
+        "key": "adapter_plan",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Score and plan",
+         "ru": "Партитура и план",
+         "zh": "乐谱与规划",
+         "ja": "楽譜とプラン",
+         "ko": "악보 및 계획",
+         "pt": "Partitura e plano",
+         "hu": "Kotta és terv",
+         "de": "Partitur und Plan",
+         "sl": "Partitura in načrt"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "hint": {
+         "en": "Controls LoRA strength when the language model generates the score and plan.",
+         "ru": "Сила LoRA при создании партитуры и плана языковой моделью.",
+         "zh": "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+         "ja": "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+         "ko": "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+         "pt": "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+         "hu": "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+         "de": "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+         "sl": "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt."
+        }
+       },
+       {
+        "key": "adapter_attn",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Attention layers",
+         "ru": "Слои внимания",
+         "zh": "注意力层",
+         "ja": "Attention 層",
+         "ko": "어텐션 레이어",
+         "pt": "Camadas de atenção",
+         "hu": "Figyelmi rétegek",
+         "de": "Attention-Schichten",
+         "sl": "Plasti pozornosti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_delta",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Delta layers",
+         "ru": "Слои Delta",
+         "zh": "Delta 层",
+         "ja": "Delta 層",
+         "ko": "Delta 레이어",
+         "pt": "Camadas Delta",
+         "hu": "Delta-rétegek",
+         "de": "Delta-Schichten",
+         "sl": "Plasti Delta"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mlp",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "MLP layers",
+         "ru": "Слои MLP",
+         "zh": "MLP 层",
+         "ja": "MLP 層",
+         "ko": "MLP 레이어",
+         "pt": "Camadas MLP",
+         "hu": "MLP-rétegek",
+         "de": "MLP-Schichten",
+         "sl": "Plasti MLP"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_early",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Early layers",
+         "ru": "Начальные слои",
+         "zh": "浅层",
+         "ja": "前半の層",
+         "ko": "초반 레이어",
+         "pt": "Camadas iniciais",
+         "hu": "Kezdeti rétegek",
+         "de": "Frühe Schichten",
+         "sl": "Začetne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_mid",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Middle layers",
+         "ru": "Средние слои",
+         "zh": "中间层",
+         "ja": "中盤の層",
+         "ko": "중간 레이어",
+         "pt": "Camadas intermédias",
+         "hu": "Középső rétegek",
+         "de": "Mittlere Schichten",
+         "sl": "Srednje plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       },
+       {
+        "key": "adapter_late",
+        "group": "adapter_mix",
+        "type": "number",
+        "control": "slider",
+        "label": {
+         "en": "Late layers",
+         "ru": "Конечные слои",
+         "zh": "深层",
+         "ja": "後半の層",
+         "ko": "후반 레이어",
+         "pt": "Camadas finais",
+         "hu": "Utolsó rétegek",
+         "de": "Späte Schichten",
+         "sl": "Končne plasti"
+        },
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.01
+       }
+      ]
+     }
     }
    }
   ],
