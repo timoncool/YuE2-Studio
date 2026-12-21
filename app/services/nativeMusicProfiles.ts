@@ -123,6 +123,8 @@ export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: S
   const parameters: RecipeParameters = {};
   if (lyricsGuidance && engine === 'audio.cpp') {
     Object.assign(parameters, settings.parameters);
+    // Archived complete takes keep their codes outside the editable settings.
+    delete parameters.semantic_mode;
     delete parameters.lyrics_guidance_scale;
     delete parameters.cfg_lyrics;
     delete parameters.plan_follow_tags;

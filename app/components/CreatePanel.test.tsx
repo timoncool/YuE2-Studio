@@ -5865,6 +5865,20 @@ it('edits and replays independent audio.cpp YuE2 sampling and lyric guidance, th
   expect(sent[0].abc_sampling).toEqual(abc_sampling);
   expect(sent[0].semantic_sampling).toEqual(semantic_sampling);
 
+  const performanceMax = sampling('Performance', 'samplingMaxTokens');
+  const performanceMin = sampling('Performance', 'samplingMinTokens');
+  type(performanceMax, '101');
+  expect(performanceMax.getAttribute('aria-invalid')).toBe('true');
+  expect(createHeld()).toBe(true);
+  type(performanceMax, '');
+  expect(performanceMax.placeholder).toBe('100');
+  type(performanceMin, '101');
+  expect(performanceMin.getAttribute('aria-invalid')).toBe('true');
+  expect(createHeld()).toBe(true);
+  type(performanceMin, '80');
+  type(performanceMax, '100');
+  expect(createHeld()).toBe(false);
+
   type(lyricCfg()!, '21');
   expect(createHeld()).toBe(true);
   type(lyricCfg()!, '');
@@ -5910,9 +5924,19 @@ it('edits and replays independent audio.cpp YuE2 sampling and lyric guidance, th
   expect(sent[4]).not.toHaveProperty('abc_sampling');
   expect(sent[4]).not.toHaveProperty('semantic_sampling');
   expect(sent[4]).not.toHaveProperty('parameters');
+
+  await load(4, { duration_seconds: undefined, abc_sampling, semantic_sampling: { min_tokens: 751 } });
+  expect(sampling('Performance', 'samplingMaxTokens').placeholder).toBe('750');
+  expect(createHeld()).toBe(true);
+  type(sampling('Performance', 'samplingMinTokens'), '750');
+  expect(createHeld()).toBe(false);
+  click(buttonNamed('create')!);
+  expect(sent[5].semantic_sampling).toEqual({ min_tokens: 750 });
+  expect(sent[5].abc_sampling).toEqual(abc_sampling);
+  expect(sent[5]).not.toHaveProperty('duration_seconds');
 });
 
-it.each([{ cot: 'off' }, { semantic_tokens: '1 2 3' }])('skips inactive audio.cpp YuE2 sampling for %o', async bypass => {
+it.each([{ cot: 'off' }, { semantic_tokens: '1,2,3' }])('continues audio.cpp YuE2 performance sampling for %o', async bypass => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     engine: 'audio.cpp', engine_installed: true, models: [{ id: 'yue2', ready: true, missing: [] }],
   })));
@@ -5928,14 +5952,90 @@ it.each([{ cot: 'off' }, { semantic_tokens: '1 2 3' }])('skips inactive audio.cp
   click(buttonNamed('create')!);
   expect(sent[0]).toMatchObject({ music_source, ...bypass });
   expect(sent[0]).not.toHaveProperty('abc_sampling');
-  if ('semantic_tokens' in bypass) {
-    expect(listField('Performance')).toBeNull();
-    expect(sent[0]).not.toHaveProperty('semantic_sampling');
-    expect(sent[0]).not.toHaveProperty('parameters');
-  } else {
-    expect(sent[0].semantic_sampling).toEqual({ top_k: 4 });
-    expect(sent[0].parameters).toEqual({ lyrics_guidance_scale: 2 });
+  expect(listField('Performance')).not.toBeNull();
+  expect(sent[0].semantic_sampling).toEqual({ top_k: 4 });
+  expect(sent[0].parameters).toEqual({ lyrics_guidance_scale: 2 });
+});
+
+it('only renders complete audio.cpp YuE2 codes when supplied, otherwise reuses an editable take', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    engine: 'audio.cpp', engine_installed: true, models: [{ id: 'yue2', ready: true, missing: [] }],
+  })));
+  const music_source = { kind: 'audio_cpp', model: 'yue2' };
+  const parameters = { semantic_mode: 'complete', lyrics_guidance_scale: 0 };
+  const song = {
+    title: 'Take', ditModel: 'audio.cpp', style: 'piano', lyrics: 'Morning',
+    generationParams: { music_source, cot: 'off', parameters },
+  } as Song;
+  const supplied = { ...song, generationParams: { ...song.generationParams,
+    semantic_tokens: '0,32767', abc_sampling: { top_k: 2 }, semantic_sampling: { top_k: 4 } } } as Song;
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song: supplied, timestamp: 1 } })));
+  await flush();
+  expect(listField('Score variety')).toBeNull();
+  expect(listField('Performance')).toBeNull();
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ music_source, cot: 'off', semantic_tokens: '0,32767', parameters });
+  expect(sent[0]).not.toHaveProperty('abc_sampling');
+  expect(sent[0]).not.toHaveProperty('semantic_sampling');
+
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 2 } })));
+  await flush();
+  expect(listField('Performance')?.value).toBe('Model default');
+  click(buttonNamed('create')!);
+  expect(sent[1]).not.toHaveProperty('semantic_tokens');
+  expect(sent[1].parameters).toEqual({ lyrics_guidance_scale: 0 });
+});
+
+it('keeps audio.cpp YuE2 sampling on engine switches but clears it on reuse from HOT-Step', async () => {
+  const audio = { kind: 'audio_cpp', model: 'yue2' };
+  const hot = { kind: 'native', engine: 'hotstep', model: 'hotstep-yue2-q4-k-m' };
+  let status = { instance_id: 'sampling', revision: 0, active: audio, requested: audio, stage: 'ready', elapsed_ms: 0 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/v1/music/pair') {
+      if (init?.method === 'POST') {
+        const { music_source } = JSON.parse(String(init.body));
+        status = { ...status, revision: status.revision + 1, active: music_source, requested: music_source };
+      }
+      return Response.json(status);
+    }
+    if (url === '/v1/music/audio-cpp/models') return Response.json({
+      engine: 'audio.cpp', engine_installed: true, models: [{ id: audio.model, ready: true, missing: [] }],
+    });
+    if (url === '/v1/music/native/hotstep/profiles') return Response.json({
+      engine: 'hotstep', engine_installed: true, profiles: [{ id: hot.model, ready: true, missing: [] }],
+    });
+    return Response.json({});
+  }));
+  const abc_sampling = { top_k: 5 };
+  const semantic_sampling = { temperature: 0.75 };
+  const first = { title: 'First', ditModel: 'audio.cpp', style: 'piano', lyrics: 'Morning',
+    generationParams: { music_source: audio, cot: 'full', abc_sampling, semantic_sampling } } as Song;
+  const second = { title: 'Second', ditModel: 'hotstep', style: 'pop', lyrics: 'Night',
+    generationParams: { music_source: hot, cot: 'full' } } as Song;
+  function Editor({ song, timestamp }: { song: Song; timestamp: number }) {
+    const [engine, setEngine] = React.useState<PanelProps['musicEngine']>('audio.cpp');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, initialData: { song, timestamp } });
   }
+  act(() => root.render(<Editor song={first} timestamp={1} />));
+  await flush();
+  chooseEngine('hotstep');
+  await flush();
+  chooseEngine('audio.cpp');
+  await flush();
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ music_source: audio, abc_sampling, semantic_sampling });
+  chooseEngine('hotstep');
+  await flush();
+  act(() => root.render(<Editor song={second} timestamp={2} />));
+  await flush();
+  chooseEngine('audio.cpp');
+  await flush();
+  expect(listField('Score variety')?.value).toBe('Model default');
+  expect(listField('Performance')?.value).toBe('Model default');
+  click(buttonNamed('create')!);
+  expect(sent[1]).toMatchObject({ music_source: audio, style: 'pop' });
+  expect(sent[1]).not.toHaveProperty('abc_sampling');
+  expect(sent[1]).not.toHaveProperty('semantic_sampling');
 });
 
 it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async () => {

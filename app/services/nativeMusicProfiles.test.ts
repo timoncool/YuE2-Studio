@@ -40,6 +40,13 @@ test('audio.cpp YuE2 keeps zero lyric guidance separate from CFG and clears save
   expect(nativeGenerationSettings('acestep-cpp', settings, true).parameters).toBeUndefined();
 });
 
+test('audio.cpp editable settings do not replay the archive-only semantic mode', () => {
+  const parameters = Object.freeze({ semantic_mode: 'complete', lyrics_guidance_scale: 0 });
+  expect(nativeGenerationSettings('audio.cpp', { parameters, lyrics_guidance_scale: '0' }, true).parameters)
+    .toEqual({ lyrics_guidance_scale: 0 });
+  expect(nativeGenerationSettings('audio.cpp', { parameters }, true)).not.toHaveProperty('parameters');
+});
+
 test('audio.cpp keeps explicit 20s and 40s native requests distinct and omits an unset duration', () => {
   expect(nativeGenerationSettings('audio.cpp', { duration_seconds: '20', seed: '0' })).toMatchObject({ duration_seconds: 20, seed: 0 });
   expect(nativeGenerationSettings('audio.cpp', { duration_seconds: '40', seed: '0' })).toMatchObject({ duration_seconds: 40, seed: 0 });

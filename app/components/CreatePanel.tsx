@@ -257,6 +257,7 @@ const WORD_CHARACTER = /^[\p{L}\p{M}\p{N}'’]$/u;
 /** The style as it is sent: a trigger's comma with nothing after it goes. */
 const finishedStyle = (text: string) => text.trim().replace(/,$/, '').trimEnd();
 const SEMANTIC_CODES_PER_SECOND = 25;
+const AUDIO_CPP_YUE_DEFAULT_SECONDS = 30;
 const MAX_DURATION_SECONDS = 600;
 /** 9000 semantic frames at 25 per second when the engine catalog is unavailable. */
 const DEFAULT_AUTO_DURATION_SECONDS = 360;
@@ -418,7 +419,7 @@ const samplingText = (value: unknown): SamplingText => {
   return text;
 };
 
-function invalidSamplingKeys(text: SamplingText) {
+function invalidSamplingKeys(text: SamplingText, frameLimit?: number) {
   const maxTokens = numberOrUndefined(text.max_tokens);
   return SAMPLING_KEYS.filter(key => {
     if (!text[key].trim()) return false;
@@ -429,6 +430,7 @@ function invalidSamplingKeys(text: SamplingText) {
     if (key === 'repetition_penalty') return value <= 0;
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) return true;
     if (key === 'top_k' || key === 'penalty_window') return value < 1;
+    if (frameLimit !== undefined && value > frameLimit) return true;
     return key === 'min_tokens' && maxTokens !== undefined && value > maxTokens;
   });
 }
@@ -751,8 +753,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const [planFollowTags, setPlanFollowTags] = useState(false);
   const tagChoice = yueTagChoice[language];
   const [semanticTokens, setSemanticTokens] = useState('');
-  const audioPerformance = audioCppYue && !semanticTokens.trim();
-  const dualGuidance = audioPerformance || (hotstepYue && native.profile?.lyrics_guidance === true && !semanticTokens.trim());
+  const [completeAudioTokens, setCompleteAudioTokens] = useState('');
+  const audioComplete = audioCppYue && Boolean(completeAudioTokens) && semanticTokens.trim() === completeAudioTokens;
+  const audioPerformance = audioCppYue && !audioComplete;
+  const dualGuidance = audioCppYue || (hotstepYue && native.profile?.lyrics_guidance === true && !semanticTokens.trim());
   const lyricsControl = audioCppYue ? 'lyrics_guidance_scale' : 'cfg_lyrics';
   const packedYue = audioCppYue || hotstepYue;
   const hotstep = nativeEngine === 'hotstep' && native.profile?.id === 'heartmula-mulacover' && !recipe;
@@ -1654,7 +1658,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
       setCancellingRecogniser(false);
     }
   };
-  const effectiveCot: YueCot = recipe?.abc ? 'full' : cot || (!audioCppYue && defaults.cot as YueCot) || 'full';
+  const effectiveCot: YueCot = audioComplete ? 'off' : recipe?.abc ? 'full' : cot || (!audioCppYue && defaults.cot as YueCot) || 'full';
   const hasScore = Boolean(abc.trim());
   const scoreDisabled = effectiveCot === 'off';
   const checkScoreEnabled = (yue || packedYue) && !scoreDisabled && hasScore;
@@ -1694,7 +1698,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const scoreEditsDisabled = compositionLocked || scoreBusy;
   const audioPlanning = audioPerformance && !scoreDisabled && !hasScore && !scoreEditsDisabled;
   const invalidPlan = audioPlanning ? invalidSamplingKeys(audioAbcSampling) : [];
-  const invalidPerformance = audioPerformance ? invalidSamplingKeys(audioSemanticSampling) : [];
+  const audioDuration = numberOrUndefined(native.settings.duration_seconds ?? '') ?? AUDIO_CPP_YUE_DEFAULT_SECONDS;
+  const audioFrameLimit = Math.round(audioDuration * SEMANTIC_CODES_PER_SECOND);
+  const invalidPerformance = audioPerformance ? invalidSamplingKeys(audioSemanticSampling, audioFrameLimit) : [];
   const continueUnavailable = !yue;
   const continueDisabled = scoreEditsDisabled || continueUnavailable || !ready || !hasScore || scoreDisabled;
   const variantLimit = Math.min(maxBatch, 9);
@@ -2070,6 +2076,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
       : 'input_abc' in settings && !settings.input_abc ? archivedScore : null);
     const length = savedSongDuration(settings, song.durationSeconds);
     if (length !== undefined) settings.duration_seconds = length;
+    const profile = isProfileMusicEngine(song.ditModel) ? savedMusicProfile(song.ditModel, song.lmModel, settings) : undefined;
+    const reuseAudioYue = song.ditModel === 'audio.cpp' && profile === audioCppYueProfile;
+    setAudioAbcSampling(samplingText(reuseAudioYue ? settings.abc_sampling : undefined));
+    setAudioSemanticSampling(samplingText(reuseAudioYue ? settings.semantic_sampling : undefined));
+    setCompleteAudioTokens(reuseAudioYue && settings.parameters && typeof settings.parameters === 'object'
+      && 'semantic_mode' in settings.parameters && settings.parameters.semantic_mode === 'complete'
+      && typeof settings.semantic_tokens === 'string' ? settings.semantic_tokens.trim() : '');
     if (isProfileMusicEngine(song.ditModel) || song.ditModel === 'openrouter') {
       if (isProfileMusicEngine(song.ditModel)) {
         if (song.ditModel === 'acestep-cpp') {
@@ -2084,7 +2097,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
             typeof entry?.scale === 'number' ? { ...entry, dit_scale: entry.scale } : entry) }));
         }
         if (song.ditModel === 'minimaxmusic-cpp') setMiniMaxAdapters(usesFromSettings(settings));
-        const profile = savedMusicProfile(song.ditModel, song.lmModel, settings);
         if (settings.recipe) {
           composeRun.current?.abort();
           resetScoreVariants();
@@ -2106,12 +2118,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           setCot(settings.cot === 'off' || settings.cot === 'melody' || settings.cot === 'full' ? settings.cot : '');
           setSemanticTokens(typeof settings.semantic_tokens === 'string' ? settings.semantic_tokens : '');
           setCompositionTitle(song.title);
-          if (song.ditModel === 'audio.cpp' && profile === audioCppYueProfile) {
-            setAudioAbcSampling(samplingText(settings.abc_sampling));
-            setAudioSemanticSampling(samplingText(settings.semantic_sampling));
-          } else {
-            setSemanticSampling(samplingText(settings.semantic_sampling));
-          }
+          if (!reuseAudioYue) setSemanticSampling(samplingText(settings.semantic_sampling));
         }
         if (profile === magentaModel) setMagentaOptions(restoreMagentaOptions(settings.magenta));
         if (profile === miDashengModel) setScene(restoreMiDashengPrompt(settings.midasheng));
@@ -2315,6 +2322,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     if (audioCppYue) {
       setAudioAbcSampling(emptySampling());
       setAudioSemanticSampling(emptySampling());
+      setCompleteAudioTokens('');
+      setSemanticTokens('');
     }
     if (!yue) return;
 
@@ -3402,7 +3411,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           ...invalidRecipeFields.map(item => fieldLabel(item, language))];
         if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')),
           field: flashDuration && invalidControls.includes('duration_seconds') ? 'flash-duration' : 'parameters' });
-      } else if (audioPerformance) {
+      } else if (audioCppYue) {
         const invalid = [
           ...invalidControls.map(() => `CFG · ${t('lyrics')}`),
           ...invalidPlan.map(key => `${yueSamplingStrings[language].plan}: ${key}`),
@@ -3555,6 +3564,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         ...(vevo2 ? { vevo2: vevoReferences } : {}),
         ...(soulx ? { soulx: soulxConversion ? { reference_song_id: soulxInputs.reference_song_id, source_song_id: soulxInputs.source_song_id } : { reference_song_id: soulxInputs.reference_song_id, reference_metadata: soulxInputs.reference_metadata, target_metadata: soulxInputs.target_metadata, control: soulxInputs.control } } : {}),
         ...settings,
+        ...(audioComplete ? { parameters: { ...settings.parameters, semantic_mode: 'complete' } } : {}),
         ...(hotstepYue && planFollowTags && !tagBlock ? {
           parameters: { ...settings.parameters, plan_follow_tags: true },
         } : {}),
@@ -4549,7 +4559,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                   </fieldset>}
                   {audioPerformance && <fieldset className="mt-3 space-y-2" aria-label={yueSamplingStrings[language].reading}>
                     <SamplingSelector stage="semantic_sampling" value={audioSemanticSampling} onChange={setAudioSemanticSampling} strings={yueSamplingStrings[language]} />
-                    <SamplingGrid value={audioSemanticSampling} onChange={setAudioSemanticSampling} t={t as never} language={language} invalid={invalidPerformance} />
+                    <SamplingGrid value={audioSemanticSampling} onChange={setAudioSemanticSampling} t={t as never} language={language}
+                      maxTokensCap={audioFrameLimit} invalid={invalidPerformance} />
                   </fieldset>}
                   {issueAt('parameters')}
                   </div>
