@@ -618,6 +618,7 @@ fn prepare_song(
         "/reference_song_id",
         "/cover_of",
         "/backing_song_id",
+        "/parameters/source_song_id",
         "/ace/source_song_id",
         "/ace/reference_song_id",
         "/vevo2/voice_song_id",
@@ -1391,6 +1392,48 @@ mod tests {
         assert!(!new.media_dir().join("reserved-drums.wav").exists());
         Ok(())
     }
+    #[test]
+    fn import_remaps_ace_music_source_in_settings_and_replay_or_clears_a_missing_link() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        fs::write(old.media_dir().join("recording.wav"), b"original")?;
+        let payload = |id: Value| json!({
+            "parameters": {"source_song_id": id, "source_start": 1.5, "source_end": 9, "caption": "recording"}
+        });
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('recording','Original','recording.wav','','','{}','{}','imported-audio',NULL,NULL,NULL,'audio_import','1','1')", [])?;
+            for (title, id) in [("Continuation", "recording"), ("Orphan", "removed")] {
+                let request = payload(json!(id)).to_string();
+                tx.execute("INSERT INTO songs VALUES(?,?,NULL,'','','{}',?,'acemusic-cpp',NULL,?,NULL,'local_generation','2','2')",
+                    params![title, title, request, request])?;
+            }
+            Ok(())
+        })?;
+        new.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('removed','Unrelated',NULL,'','','{}','{}','imported-audio',NULL,NULL,NULL,'audio_import','1','1')", [])?;
+            Ok(())
+        })?;
+        let receipt = transfer(&new, &source)?;
+        assert_eq!(receipt["added"], 3);
+        assert_eq!(receipt["errors"], json!([]));
+        let songs = new.list_songs()?;
+        let find = |title: &str| songs.iter().find(|song| song.title == title).unwrap();
+        let original = find("Original");
+        assert_ne!(original.id, "recording");
+        assert_eq!(fs::read(new.media_path_for_song(original).unwrap())?, b"original");
+        for (title, id) in [("Continuation", json!(original.id)), ("Orphan", Value::Null)] {
+            let song = find(title);
+            let expected = payload(id);
+            assert_eq!(song.generation_settings, expected);
+            assert_eq!(song.replay_request.as_ref(), Some(&expected));
+        }
+        Ok(())
+    }
+
     #[test]
     fn import_remaps_backing_and_nested_audio_references_in_both_saved_payloads() -> Result<()> {
         let temp = tempfile::tempdir()?;

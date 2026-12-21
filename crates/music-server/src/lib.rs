@@ -17284,8 +17284,33 @@ async fn submit_music_job(state: AppState, request: CreateMusicJobRequest, attem
 /// the component catalogue.
 const SIGNED_PACKAGES_GONE: &str = "Engine packages of YuE2 5.0.0 are no longer used. Choose ACE-Step or MiniMax Music3 again in Create; the studio installs its engine.";
 
+fn am_source_guard<T>(
+    destination: &MusicDestination,
+    parameters: &std::collections::BTreeMap<String, Value>,
+    find_recipe: impl FnOnce(&'static str, &str) -> Option<T>,
+) -> Result<Option<T>, &'static str> {
+    if parameters.contains_key("source_tokens") || parameters.contains_key("src_latents") {
+        return Err("Raw source tokens and latents are not accepted. Select a library recording instead.");
+    }
+    if !["source_song_id", "source_start", "source_end"].iter().any(|key| parameters.contains_key(*key)) {
+        return Ok(None);
+    }
+    match destination {
+        MusicDestination::Native { engine, model } if engine == music_recipes::ACEMUSIC => {
+            find_recipe(music_recipes::ACEMUSIC, model)
+                .map(Some)
+                .ok_or("The selected ACE Music model has no generation recipe for the source recording.")
+        }
+        _ => Err("Continuing a source recording requires a native ACE Music model."),
+    }
+}
+
 async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest, attempt: u32, retry_engine: Option<&str>) -> (StatusCode, Json<MusicJob>) {
     let destination = music_destination(request.music_source.as_ref(), &*state.configuration.read().await);
+    let source_recipe = match am_source_guard(&destination, &request.parameters, music_recipes::find) {
+        Ok(recipe) => recipe,
+        Err(reason) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, music_recipes::ACEMUSIC.into(), reason))),
+    };
     if request.artist_reference.is_some() && !matches!(&destination, MusicDestination::Local(engine) if engine == PRIMARY_MUSIC_ENGINE_ID) {
         return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, PRIMARY_MUSIC_ENGINE_ID.into(), "Experimental artist references require native YuE2.")));
     }
@@ -17317,7 +17342,10 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
                 let reason = format!("Cannot dispatch the saved request to native engine {engine}.");
                 return (StatusCode::CONFLICT, Json(failed_request_job(request, engine, reason)));
             }
-            if let Some(runtime) = music_recipes::native_engine(&engine) && let Some(recipe) = music_recipes::find(runtime, &model) {
+            if let Some(recipe) = source_recipe.or_else(|| {
+                let runtime = music_recipes::native_engine(&engine)?;
+                music_recipes::find(runtime, &model)
+            }) {
                 return music_recipes::submit(state, request, attempt, None, recipe).await;
             }
             return match engine.as_str() {
@@ -24458,6 +24486,81 @@ mod tests {
         }
         assert!(library.get_song(&song.id).unwrap().is_none());
         server.abort();
+    }
+
+    #[test]
+    fn am_source_guard_rejects_other_destinations_before_recipe_lookup() {
+        use serde_json::json;
+        use std::collections::BTreeMap;
+
+        for destination in [
+            MusicDestination::Native { engine: hotstep_cover::ENGINE.into(), model: hotstep_generation::ACE_PROFILE.into() },
+            MusicDestination::OpenRouter(Some("cloud".into())),
+            MusicDestination::Unconfigured,
+            MusicDestination::Local(music_recipes::ACEMUSIC.into()),
+            MusicDestination::AudioCpp("other".into()),
+        ] {
+            for (key, value) in [("source_song_id", json!("private-id")), ("source_start", json!(2)), ("source_end", json!(null))] {
+                let parameters = BTreeMap::from([(key.to_owned(), value)]);
+                let reason = am_source_guard(&destination, &parameters, |_, _| -> Option<()> {
+                    panic!("wrong destination reached recipe lookup")
+                }).unwrap_err();
+                assert!(reason.contains("native ACE Music"));
+                assert!(!reason.contains("private-id"));
+            }
+        }
+    }
+
+    #[test]
+    fn am_source_guard_rejects_raw_inputs_even_on_native_ace_music() {
+        use serde_json::json;
+        use std::collections::BTreeMap;
+
+        let destination = MusicDestination::Native { engine: music_recipes::ACEMUSIC.into(), model: "selected".into() };
+        for key in ["source_tokens", "src_latents"] {
+            let parameters = BTreeMap::from([(key.to_owned(), json!("private-data"))]);
+            let reason = am_source_guard(&destination, &parameters, |_, _| -> Option<()> {
+                panic!("raw input reached recipe lookup")
+            }).unwrap_err();
+            assert!(!reason.contains("private-data"));
+        }
+    }
+
+    #[test]
+    fn am_source_guard_requires_the_selected_recipe_and_leaves_validation_to_it() {
+        use serde_json::json;
+        use std::collections::BTreeMap;
+
+        let destination = MusicDestination::Native { engine: music_recipes::ACEMUSIC.into(), model: "selected".into() };
+        for parameters in [
+            BTreeMap::from([("source_song_id".to_owned(), json!("recording")), ("source_start".to_owned(), json!(1))]),
+            BTreeMap::from([("source_end".to_owned(), json!(5))]),
+        ] {
+            let recipe = am_source_guard(&destination, &parameters, |engine, model| {
+                assert_eq!(engine, music_recipes::ACEMUSIC);
+                assert_eq!(model, "selected");
+                Some("selected recipe")
+            });
+            assert_eq!(recipe, Ok(Some("selected recipe")));
+            assert!(am_source_guard(&destination, &parameters, |_, _| None::<()>).is_err());
+        }
+    }
+
+    #[test]
+    fn am_source_guard_leaves_ordinary_generation_alone() {
+        use serde_json::json;
+        use std::collections::BTreeMap;
+
+        let parameters = BTreeMap::from([("seed".to_owned(), json!(42))]);
+        for destination in [
+            MusicDestination::Native { engine: music_recipes::ACEMUSIC.into(), model: "selected".into() },
+            MusicDestination::OpenRouter(None),
+        ] {
+            let result = am_source_guard(&destination, &parameters, |_, _| -> Option<()> {
+                panic!("ordinary generation must keep its normal dispatch path")
+            });
+            assert_eq!(result, Ok(None));
+        }
     }
 
     #[tokio::test]
