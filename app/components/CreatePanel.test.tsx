@@ -5824,6 +5824,7 @@ describe('optional HOT-Step Flash hiss reduction', () => {
   const writes: string[] = [];
   let nativeReads: number;
   let pendingInstall: Promise<Response> | undefined;
+  let pendingCatalogue: Promise<void> | undefined;
   let state: 'missing' | 'failed' | 'installing' | 'ready';
 
   function renderFlash(id = model, timestamp = 1) {
@@ -5838,6 +5839,7 @@ describe('optional HOT-Step Flash hiss reduction', () => {
     writes.length = 0;
     nativeReads = 0;
     pendingInstall = undefined;
+    pendingCatalogue = undefined;
     state = 'missing';
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST' || init?.method === 'DELETE') {
@@ -5849,6 +5851,7 @@ describe('optional HOT-Step Flash hiss reduction', () => {
       }
       if (url !== catalogue) return Response.json({});
       if (!new Headers(init?.headers).has('x-hub-skip')) nativeReads++;
+      else if (pendingCatalogue) await pendingCatalogue;
       const installing = state === 'installing';
       const ready = state === 'ready';
       const recipe = { ...nightNative, family: 'ace_music', title: 'ACE Flash', abc: false, adapter_runtime: 'flash-corpus',
@@ -5915,6 +5918,29 @@ describe('optional HOT-Step Flash hiss reduction', () => {
       `DELETE /v1/music/native/hotstep/install ${JSON.stringify({ model })}`,
     ]);
     expect(buttonNamed('Hiss reduction')).toBeUndefined();
+  });
+
+  it('blocks a duplicate install from stale idle data and allows cancellation after the catalogue catches up', async () => {
+    state = 'installing';
+    const queryKey = ['catalogue', catalogue];
+    queryClient.setQueryData(queryKey, { models: [
+      { id: model, ready: true, installing: false, hissyfilter: { ready: false, missing_bytes: 100000000 } },
+    ] });
+    let releaseCatalogue!: () => void;
+    pendingCatalogue = new Promise<void>(resolve => { releaseCatalogue = resolve; });
+    renderFlash();
+    await vi.waitFor(async () => {
+      await flush();
+      expect(queryClient.getQueryState(queryKey)?.fetchStatus).toBe('fetching');
+      expect(buttonNamed('Hiss reduction')?.disabled).toBe(true);
+    });
+    click(buttonNamed('Hiss reduction')!);
+    expect(writes).toEqual([]);
+    releaseCatalogue();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')?.disabled).toBe(false); });
+    click(buttonNamed('cancelDownload')!);
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('Hiss reduction')?.disabled).toBe(false); });
+    expect(writes).toEqual([`DELETE /v1/music/native/hotstep/install ${JSON.stringify({ model })}`]);
   });
 
   it('does not refresh an active profile from a stale idle catalogue while settings are folded', async () => {

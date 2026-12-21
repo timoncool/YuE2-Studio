@@ -4402,7 +4402,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover}
                   keepMounted={recipeInstall && native.profile && filterMissing && (filterInstalling || native.ready) &&
                     <AudioCppModelInstall key={`hissyfilter:${native.profile.id}`} secondary model={native.profile.id}
-                      canInstall={!offlineAdapter} bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
+                      canInstall={!offlineAdapter} installDisabled={filterInstalling}
+                      bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   <div data-create-field="parameters">
                   {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile?.adapters ?? []}
