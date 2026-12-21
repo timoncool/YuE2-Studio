@@ -496,7 +496,7 @@ const RECORDING_SECONDS: u32 = 600;
 // sample counts and MP3 bitrate estimates cannot bound the decoded recording.
 fn check_compressed(
     bytes: bytes::Bytes, extension: &str, seconds: u32, byte_limit: usize,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     use symphonia::core::{
         codecs::{CodecParameters, audio::{AudioDecoderOptions, well_known::CODEC_ID_MP3}},
         formats::{FormatOptions, TrackType, probe::Hint},
@@ -546,22 +546,41 @@ fn check_compressed(
         ensure!(frames <= sample_limit / 2 && samples <= sample_limit, "Decoded recording too large");
     }
     ensure!(frames as u64 > encoder_frames, "Empty recording");
-    Ok(())
+    Ok(mp3)
 }
 
 fn check_wav(audio: &[u8]) -> anyhow::Result<()> {
-    let mut payload = audio;
-    let (spec, frames) = {
-        let reader = hound::WavReader::new(&mut payload)?;
-        (reader.spec(), reader.duration())
+    use std::io::Read;
+
+    // RIFF chunk sizes exclude their alignment byte. Give Hound only the
+    // format and complete data chunks, without copying or changing the WAV.
+    let (header, mut chunks) = audio.split_at_checked(12).context("Missing WAV header")?;
+    let mut format = None;
+    let data = loop {
+        let length = chunks.get(4..8).context("Missing WAV chunk header")?;
+        let size = u32::from_le_bytes(length.try_into()?) as usize;
+        let (chunk, rest) = chunks.split_at_checked(size.saturating_add(8)).context("Truncated WAV chunk")?;
+        match &chunk[..4] {
+            b"fmt " => {
+                ensure!(format.is_none(), "Duplicate WAV format");
+                format = Some(chunk);
+            }
+            b"data" => break chunk,
+            _ => {}
+        }
+        chunks = rest.get(size % 2..).context("Missing WAV alignment byte")?;
     };
-    // Hound stops at the data payload. Its length field includes container
-    // padding (e.g. 24 valid bits per 32-bit sample), unlike bits_per_sample.
-    let offset = audio.len() - payload.len();
-    let declared = u32::from_le_bytes(audio[offset - 4..offset].try_into()?);
-    ensure!(declared as usize <= payload.len(), "Truncated recording");
+    let input = header.chain(format.context("Missing WAV format")?).chain(data);
+    let mut reader = hound::WavReader::new(input)?;
+    let spec = reader.spec();
+    let frames = reader.duration();
     ensure!(frames > 0 && u64::from(frames) <= u64::from(RECORDING_SECONDS) * u64::from(spec.sample_rate),
         "Invalid recording duration");
+    if spec.sample_format == hound::SampleFormat::Float {
+        for sample in reader.samples::<f32>() {
+            ensure!(sample?.is_finite(), "Nonfinite WAV sample");
+        }
+    }
     Ok(())
 }
 
@@ -591,13 +610,20 @@ fn recording_audio(library: &library::Library, id: &str) -> Result<Vec<u8>, (Sta
     if bytes.len() > RECORDING_LIMIT {
         return Err(too_large());
     }
-    if !bytes.starts_with(b"RIFF") {
+    let audio = if bytes.starts_with(b"RIFF") {
+        bytes
+    } else {
         let source = bytes::Bytes::from(bytes);
-        check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
+        let mp3 = check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
             .map_err(|_| invalid())?;
-        bytes = source.into();
-    }
-    let (audio, _) = engine_readable(bytes, format!("audio.{extension}")).map_err(|_| invalid())?;
+        // engine_readable treats any ID3 prefix as MP3, even on tagged FLAC or AAC.
+        if !mp3 && source.starts_with(b"ID3") {
+            let decoded = audio_pcm::decode_stereo_bytes(source.into(), &extension).map_err(|_| invalid())?;
+            audio_pcm::wav24_bytes(&decoded).map_err(|_| invalid())?
+        } else {
+            engine_readable(source.into(), format!("audio.{extension}")).map_err(|_| invalid())?.0
+        }
+    };
     if audio.len() > RECORDING_LIMIT {
         return Err(too_large());
     }
@@ -740,6 +766,24 @@ mod tests {
     }
 
     #[test]
+    fn id3_tagged_flac_is_decoded_instead_of_sent_as_mp3() {
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), root.path().to_owned()).unwrap();
+        let audio = audio_post::Stereo::new(vec![0.25; 4800], vec![-0.25; 4800], 48000);
+        let mut tagged = b"ID3\x03\x00\x00\x00\x00\x00\x0cTIT2\x00\x00\x00\x02\x00\x00\x00x".to_vec();
+        tagged.extend(audio_post::encode::flac(&audio).unwrap());
+        let path = root.path().join("tagged.flac");
+        std::fs::write(&path, tagged).unwrap();
+        let song = library.create_song(serde_json::from_value(json!({
+            "title":"Tagged", "engine_id":"manual", "audio_path":path
+        })).unwrap()).unwrap();
+        let recording = recording_audio(&library, &song.id).unwrap();
+        check_wav(&recording).unwrap();
+        let decoded = audio_pcm::decode_stereo_bytes(recording, "wav").unwrap();
+        assert_eq!((decoded.rate, decoded.left.len()), (48000, 4800));
+    }
+
+    #[test]
     fn variable_bitrate_mp3_counts_frames_without_a_seek_header() {
         // MPEG-1 Layer III, 44.1 kHz, 1152 samples per silent frame.
         let frame = |bitrate_index: u8, kbps: usize| {
@@ -754,6 +798,32 @@ mod tests {
         mp3.extend(slow.repeat(4));
         let error = check_compressed(mp3.into(), "mp3", 1, RECORDING_LIMIT).unwrap_err();
         assert_eq!(error.to_string(), "Recording too long");
+    }
+
+    #[test]
+    fn float_wav_requires_finite_samples_in_both_channels() {
+        let audio = audio_post::Stereo::new(vec![0.25; 2], vec![-0.25; 2], 48000);
+        let mut wav = audio_pcm::wav_f32_bytes(&audio).unwrap();
+        check_wav(&wav).unwrap();
+        let last = wav.len() - 4;
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            wav[last..].copy_from_slice(&invalid.to_le_bytes());
+            assert_eq!(check_wav(&wav).unwrap_err().to_string(), "Nonfinite WAV sample");
+        }
+    }
+
+    #[test]
+    fn wav_skips_word_aligned_metadata_before_format_and_data() {
+        let audio = audio_post::Stereo::new(vec![0.25; 2], vec![-0.25; 2], 48000);
+        let mut wav = audio_pcm::wav24_bytes(&audio).unwrap();
+        let junk = b"JUNK\x03\x00\x00\x00abc\x00";
+        let data = wav.windows(4).position(|id| id == b"data").unwrap();
+        wav.splice(data..data, junk.iter().copied());
+        wav.splice(12..12, junk.iter().copied());
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        check_wav(&wav).unwrap();
+        assert!(check_wav(&wav[..wav.len() - 1]).is_err());
     }
 
     #[test]
