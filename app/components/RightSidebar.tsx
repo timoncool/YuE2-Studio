@@ -5,6 +5,7 @@ import { Song } from '../types';
 import { Share2, Play, Pause, MoreHorizontal, X, Copy, Wand2, MoreVertical, Download, Repeat, Video, Music, Link as LinkIcon, Sparkles, Globe, Lock, Trash2, Edit3, Layers, ChevronDown, ClipboardCopy, Braces, ImagePlus, Loader2, Mic2, FileMusic, Clapperboard } from 'lucide-react';
 import { miDashengDurationStrings, musicSourceStrings, savedSwitch } from '../i18n/musicSource';
 import { songIdStrings } from '../i18n/songMenu';
+import { hotMusicCodesStrings } from '../i18n/hotMusicCodes';
 import { miDashengModel } from './MiDashengFields';
 import { cloudMusicModel, cloudMusicModelName, mapNativeLibrarySong, nativeMusicEngineName, setNativeSongNote, renameNativeSong } from '../services/nativeLibrary';
 import { fieldLabel, songRecipe } from '../services/musicRecipes';
@@ -150,6 +151,41 @@ function SongIdLine({ id }: { id: string }) {
 }
 
 const PARAM_BUTTON = 'flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-200 dark:bg-white/5 hover:bg-zinc-300 dark:hover:bg-white/10 text-zinc-600 dark:text-zinc-400 text-[11px] font-medium transition-colors';
+
+function validMusicCodes(value: unknown): value is number[] {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 15000) return false;
+    for (const code of value) {
+        if (!Number.isInteger(code) || code < 0 || code > 32767) return false;
+    }
+    return true;
+}
+
+function HotMusicCodes({ codes }: { codes: number[] }) {
+    const { language, t } = useI18n();
+    const words = hotMusicCodesStrings[language];
+    const [status, setStatus] = useState<'pending' | 'copied' | 'failed' | null>(null);
+    const copy = async () => {
+        setStatus('pending');
+        try {
+            await navigator.clipboard.writeText(codes.join(','));
+            setStatus('copied');
+        } catch {
+            setStatus('failed');
+        }
+    };
+    return (
+        <div className="space-y-1 text-[11px] text-zinc-600 dark:text-zinc-400">
+            <button type="button" className={PARAM_BUTTON} disabled={status === 'pending'} onClick={copy}>
+                <ClipboardCopy size={12} className="shrink-0" aria-hidden />
+                {words.copy} ({codes.length})
+            </button>
+            {status === 'copied' && <p role="status">{t('copied')}</p>}
+            {status === 'failed' && <p role="alert" className="text-red-700 dark:text-red-300">{words.failed}</p>}
+            <p>{words.hint(Math.ceil(codes.length / 25))}</p>
+            {codes.length > 7500 && <p className="text-amber-800 dark:text-amber-300">{words.maximum}</p>}
+        </div>
+    );
+}
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpenCoverRegen, onReuse, onSongUpdate, onNavigateToProfile, isLiked, onToggleLike, onUnlike, onRate, onPlay, onSoundCue, isPlaying, currentSong }) => {
     const { user } = useAuth();
@@ -754,7 +790,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                             paramRows.push([uses.length > 1 ? `LoRA ${index + 1}` : 'LoRA', [name, ...strengths].join(' · ')]);
                         });
                         const visibleRows = paramRows.filter(([, v]) => v !== undefined && v !== null && v !== '');
-                        if (visibleRows.length === 0) return null;
+                        const plan: Record<string, unknown> | undefined = song.ditModel === 'hotstep'
+                            && p.recipe?.family === 'ace_music' && p.plan && typeof p.plan === 'object'
+                            && !Array.isArray(p.plan) ? p.plan : undefined;
+                        const rawCodes = plan?.music_codes;
+                        const codes = validMusicCodes(rawCodes) ? rawCodes : undefined;
+                        const words = hotMusicCodesStrings[language];
+                        const end = plan?.music_end;
+                        const stopReason = end === 'length' || end === 'context' ? words[end] : undefined;
+                        const recoveries = Array.isArray(plan?.warnings) && plan.warnings.every(item => typeof item === 'string')
+                            ? plan.warnings.length : 0;
+                        if (!visibleRows.length && !codes && !stopReason && !recoveries) return null;
                         const copyText = visibleRows.map(([k, v]) => `${k}: ${v}`).join('\n');
 
                         return (
@@ -814,6 +860,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                                             {t('paramsSaveJson')}
                                         </button>
                                     </div>
+                                    {codes && <HotMusicCodes key={song.id} codes={codes} />}
+                                    {stopReason && <p className="text-[11px] text-amber-800 dark:text-amber-300">{stopReason}</p>}
+                                    {recoveries > 0 && (
+                                        <p className="text-[11px] text-amber-800 dark:text-amber-300">{words.recoveries}: {recoveries}</p>
+                                    )}
                                     {paramsJsonOpen && (
                                         <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-700 dark:bg-black/30 dark:text-zinc-300">{JSON.stringify(song.generationParams, null, 2)}</pre>
                                     )}

@@ -92,6 +92,91 @@ it('shows the recorded recipe and actual parameters rather than YuE2 and the lat
   expect(text).not.toContain('YuE2');
 });
 
+describe('saved HOT-Step Flash plan', () => {
+  function recording(plan: unknown, id = 'flash', engine = 'hotstep', family = 'ace_music') {
+    return mapNativeLibrarySong({
+      id, title: 'Flash', caption: '', lyrics: '', audio_path: 'song.wav', created_at: '1',
+      engine_id: engine, profile_id: 'flash-q8_0',
+      generation_settings: { recipe: { title: 'Flash', family, fields: [] }, plan },
+    });
+  }
+
+  function openParams() {
+    const toggle = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]'))
+      .find(button => button.textContent === 'songParamsBlock')!;
+    if (toggle.getAttribute('aria-expanded') === 'false') act(() => toggle.click());
+  }
+
+  const copyCodes = () => Array.from(host.querySelectorAll('button'))
+    .find(button => button.textContent?.includes('Copy music codes'));
+
+  it.each(['length', 'context'])('shows the %s limit and counts recoveries without codes or raw warnings', end => {
+    mount('', recording({ music_end: end, warnings: ['private/path', 'private/path'] }));
+    openParams();
+    expect(host.textContent).toContain(`Generation stopped at the ${end} limit.`);
+    expect(host.textContent).toContain('Loop recoveries: 2');
+    expect(host.textContent).not.toContain('private/path');
+    expect(copyCodes()).toBeUndefined();
+  });
+
+  it.each([1, 25, 26, 7500, 7501, 15000])('copies all %i codes and reports the required duration', async count => {
+    const codes = Array.from({ length: count }, (_, index) => index % 2 ? 32767 : 0);
+    mount('', recording({ music_codes: codes, music_end: 'eos', warnings: [] }));
+    openParams();
+    expect(copyCodes()?.textContent).toContain(`(${count})`);
+    expect(host.textContent).not.toContain('0,32767');
+    expect(host.textContent).not.toContain('Generation stopped');
+    expect(host.textContent).not.toContain('Loop recoveries');
+    expect(host.textContent).toContain(`25/s). Set at least ${Math.ceil(count / 25)} s and turn planning off`);
+    expect(host.textContent?.includes('300 s maximum')).toBe(count > 7500);
+    await act(async () => copyCodes()!.click());
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(codes.join(','));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('copied');
+  });
+
+  it('rejects malformed codes without suppressing a recorded limit', () => {
+    mount('', recording(undefined));
+    openParams();
+    expect(copyCodes()).toBeUndefined();
+    for (const music_codes of [[], '1,2', [0, '1'], [null], [false], [-1], [1.5], [32768], Array(15001).fill(1)]) {
+      renderSong('', recording({ music_codes, music_end: 'length', warnings: [42] }));
+      expect(copyCodes()).toBeUndefined();
+      expect(host.textContent).toContain('length limit');
+      expect(host.textContent).not.toContain('Loop recoveries');
+    }
+  });
+
+  it('ignores other engines, families and non-object plans', () => {
+    const plan = { music_codes: [42], music_end: 'context', warnings: ['loop'] };
+    mount('', recording(plan, 'other', 'audio.cpp'));
+    openParams();
+    for (const song of [recording(plan, 'other', 'audio.cpp'), recording(plan, 'old', 'hotstep', 'other'), recording([plan]), recording(null)]) {
+      renderSong('', song);
+      expect(copyCodes()).toBeUndefined();
+      expect(host.textContent).not.toContain('context limit');
+      expect(host.textContent).not.toContain('Loop recoveries');
+    }
+  });
+
+  it('shows clipboard denial and isolates delayed results across selections', async () => {
+    mount('', recording({ music_codes: [1] }));
+    openParams();
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    await act(async () => copyCodes()!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not copy music codes');
+    renderSong('', recording({ music_codes: [2] }, 'second'));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    let finish!: () => void;
+    writeText.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    act(() => copyCodes()!.click());
+    renderSong('', recording({ music_codes: [3] }, 'third'));
+    await act(async () => finish());
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    await act(async () => copyCodes()!.click());
+    expect(writeText).toHaveBeenLastCalledWith('3');
+  });
+});
+
 it('shows the requested and actual durations of an older MiDasheng recording', () => {
   const saved = mapNativeLibrarySong({
     id: 'old-midas', title: 'Old MiDasheng recording', caption: 'Rain and piano', lyrics: '',
