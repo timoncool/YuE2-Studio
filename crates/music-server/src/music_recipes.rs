@@ -15,6 +15,7 @@ use std::{
 pub(crate) mod adapter;
 mod acemusic;
 mod flash_plugins;
+mod ac_compose;
 mod jobs;
 mod stream;
 #[cfg(test)]
