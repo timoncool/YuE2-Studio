@@ -17,6 +17,7 @@ use std::{io::Write, path::PathBuf, sync::Arc};
 
 pub(super) mod pack;
 mod plan;
+mod soft;
 
 pub(crate) const RECORDING_SCOPE: &str = "training-flash-recordings";
 const MAX_SECONDS: f64 = 600.;
@@ -120,6 +121,10 @@ pub struct Settings {
     pub lokr_dim: u32,
     pub lokr_factor: i32,
     pub stats_every: u32,
+    pub soft: bool,
+    pub abc_dropout: f64,
+    pub score_every: u32,
+    pub score_window: u32,
     pub rank: u32,
     pub alpha: f32,
     pub lr: f32,
@@ -145,6 +150,10 @@ impl Default for Settings {
             lokr_dim: 0,
             lokr_factor: 8,
             stats_every: 0,
+            soft: false,
+            abc_dropout: 0.5,
+            score_every: 5,
+            score_window: 256,
             rank: 16,
             alpha: 16.,
             lr: 1e-4,
@@ -173,6 +182,10 @@ struct Entry {
     caption: String,
     #[serde(default)]
     seconds_requested: f64,
+    #[serde(default)]
+    topk_ids: serde_json::Value,
+    #[serde(default)]
+    topk_probs: serde_json::Value,
 }
 
 // NPY stores a Python dictionary literal, but these arrays need only three
@@ -292,6 +305,20 @@ impl Settings {
     }
 
     fn validate(&self, source: Source) -> Result<()> {
+        let defaults = Self::default();
+        ensure!(
+            (source == Source::Recordings && self.target == Target::Lm)
+                || (!self.soft && self.abc_dropout == defaults.abc_dropout
+                    && self.score_every == defaults.score_every
+                    && self.score_window == defaults.score_window),
+            "Flash soft labels and ABC training require LM training on recordings"
+        );
+        ensure!(
+            (0.0..=1.0).contains(&self.abc_dropout)
+                && (self.score_every == 0 || self.score_every >= 2)
+                && self.score_window >= 2,
+            "Invalid Flash ABC dropout, score interval or score window"
+        );
         ensure!(
             source == Source::Recordings
                 || (self.adapter_type == AdapterType::Lora && self.stats_every == 0),
@@ -333,6 +360,8 @@ impl Settings {
         for value in [
             self.holdout,
             self.stats_every,
+            self.score_every,
+            self.score_window,
             self.rank,
             self.steps,
             self.save_every,
@@ -405,6 +434,10 @@ impl Settings {
             let n = token_count(&tokens).with_context(|| row.id.clone())?;
             if recordings {
                 ensure!(row.n_tokens == Some(n), "Missing or incorrect Flash token count at row {}", index + 1);
+                if self.soft {
+                    soft::check(&root, &row, n)
+                        .with_context(|| format!("Invalid Flash soft labels at row {}", index + 1))?;
+                }
             }
             if self.target == Target::Dit {
                 ensure!(n >= 8 && row.latents == format!("latents/{}.npy", row.id),
@@ -512,6 +545,21 @@ impl Settings {
             }
             if !trigger.is_empty() {
                 args.extend(["--trigger".into(), trigger.into()]);
+            }
+            if self.target == Target::Lm {
+                let defaults = Self::default();
+                if self.soft {
+                    args.push("--soft".into());
+                }
+                if self.abc_dropout != defaults.abc_dropout {
+                    args.extend(["--abc-dropout".into(), self.abc_dropout.to_string().into()]);
+                }
+                if self.score_every != defaults.score_every {
+                    args.extend(["--score-every".into(), self.score_every.to_string().into()]);
+                }
+                if self.score_window != defaults.score_window {
+                    args.extend(["--score-window".into(), self.score_window.to_string().into()]);
+                }
             }
         }
         Ok(TrainingStage {
@@ -1220,6 +1268,132 @@ impl Training {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_soft_defaults_and_saved_run() -> Result<()> {
+        let mut saved: RunSettings = serde_json::from_str(
+            r#"{"profile":"flash","source":"recordings","settings":{}}"#,
+        )?;
+        let settings = &mut saved.settings;
+        assert!(!settings.soft);
+        assert_eq!(settings.abc_dropout, 0.5);
+        assert_eq!((settings.score_every, settings.score_window), (5, 256));
+        settings.soft = true;
+        settings.abc_dropout = 0.25;
+        settings.score_every = 0;
+        settings.score_window = 512;
+        let expected = serde_json::to_value(&saved)?;
+        let mut run = recording_run();
+        run.flash_settings = Some(saved);
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        training.save_run(&run)?;
+        assert_eq!(serde_json::to_value(training.run(&run.id)?.flash_settings)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn flash_soft_settings_boundaries_and_sources() -> Result<()> {
+        use serde_json::json;
+        let (dir, dataset, defaults) = recordings();
+        for value in [
+            json!({"soft":1}), json!({"abc_dropout":"0"}), json!({"score_every":-1}),
+            json!({"score_window":2.5}),
+        ] {
+            assert!(serde_json::from_value::<Settings>(value).is_err());
+        }
+        for dropout in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+            let settings = Settings { abc_dropout: dropout, ..defaults.clone() };
+            assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
+        }
+        let max = i32::MAX as u32;
+        for (score_every, score_window) in [(1, 2), (max + 1, 2), (2, 0), (2, 1), (2, max + 1)] {
+            let settings = Settings { score_every, score_window, ..defaults.clone() };
+            assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
+        }
+        for value in [
+            json!({"soft":true}), json!({"abc_dropout":0}), json!({"abc_dropout":1}),
+            json!({"score_every":0}), json!({"score_every":2}), json!({"score_every":max}),
+            json!({"score_window":2}), json!({"score_window":max}),
+        ] {
+            let mut settings = Settings { holdout: 0, ..serde_json::from_value::<Settings>(value)? };
+            original_dataset(&dataset, dir.path(), &settings)?;
+            assert!(prompts(&dataset, &settings).is_err());
+            settings.target = Target::Dit;
+            assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
+            assert!(prompts(&dataset, &settings).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flash_soft_recording_lm_arguments_and_manifest() -> Result<()> {
+        let folder = corpus(8, 1);
+        let root = folder.path();
+        let manifest = root.join("manifest.jsonl");
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        row["n_tokens"] = 8.into();
+        fs::write(&manifest, row.to_string())?;
+        let stage = |settings: &Settings, source| {
+            settings.stage(&manifest, &manifest, root, &root.join("out"), 1, source, "")
+        };
+        let mut settings = Settings { holdout: 0, window: Some(8), ..Settings::default() };
+        let mut expected = stage(&settings, Source::Recordings)?.args;
+        let mut dit = Settings { target: Target::Dit, ..settings.clone() };
+        row["latents"] = "latents/a.npy".into();
+        fs::write(&manifest, row.to_string())?;
+        fs::create_dir(root.join("latents"))?;
+        let header = "{'descr':'<f4','fortran_order':False,'shape':(8,128),}";
+        fs::write(root.join("latents/a.npy"), npy(1, header, &[0; 8 * 512]))?;
+        let mut dit_args = stage(&dit, Source::Prompts)?.args;
+        dit_args.extend(["--adapter-type".into(), "lora".into()]);
+        assert_eq!(stage(&dit, Source::Recordings)?.args, dit_args);
+        dit.score_every = 0;
+        assert!(stage(&dit, Source::Recordings).is_err());
+        assert!(stage(&dit, Source::Prompts).is_err());
+        settings.abc_dropout = 0.25;
+        settings.score_every = 0;
+        settings.score_window = 2;
+        let score = ["--abc-dropout", "0.25", "--score-every", "0", "--score-window", "2"];
+        let mut hard = expected.clone();
+        hard.extend(score.map(std::ffi::OsString::from));
+        assert_eq!(stage(&settings, Source::Recordings)?.args, hard);
+        settings.soft = true;
+        assert!(stage(&settings, Source::Recordings).is_err());
+        fs::create_dir(root.join("topk"))?;
+        for (key, suffix, dtype) in [("topk_ids", "ids", "i"), ("topk_probs", "probs", "f")] {
+            let path = format!("topk/a.{suffix}.npy");
+            let dict = format!("{{'descr': '<{dtype}4', 'fortran_order': False, 'shape': (8, 8), }}");
+            let value = if dtype == "i" { 1u32.to_le_bytes() } else { 0.1f32.to_le_bytes() };
+            fs::write(root.join(&path), npy(1, &dict, &value.repeat(64)))?;
+            row[key] = path.into();
+        }
+        fs::write(&manifest, row.to_string())?;
+        expected.push("--soft".into());
+        expected.extend(score.map(std::ffi::OsString::from));
+        assert_eq!(stage(&settings, Source::Recordings)?.args, expected);
+        assert!(stage(&settings, Source::Prompts).is_err());
+        for key in ["topk_ids", "topk_probs"] {
+            for invalid in [serde_json::Value::Null, 1.into(), "topk/../topk/a.ids.npy".into()] {
+                let mut bad = row.clone();
+                bad[key] = invalid;
+                fs::write(&manifest, bad.to_string())?;
+                assert!(stage(&settings, Source::Recordings).is_err());
+            }
+        }
+        settings.holdout = 1;
+        fs::copy(root.join("tokens/a.npy"), root.join("tokens/b.npy"))?;
+        let mut other = row.clone();
+        other["id"] = "b".into();
+        other["tokens"] = "tokens/b.npy".into();
+        for rows in [format!("{row}\n{other}"), format!("{other}\n{row}")] {
+            fs::write(&manifest, rows)?;
+            assert!(settings.check_corpus_for(root, Source::Recordings).is_err());
+            let hard = Settings { soft: false, ..settings.clone() };
+            assert_eq!(hard.check_corpus_for(root, Source::Recordings)?, 2);
+        }
+        Ok(())
+    }
 
     #[test]
     fn flash_kind_legacy_defaults_and_saved_run_round_trip() -> Result<()> {
@@ -1959,7 +2133,7 @@ mod tests {
         assert!(progress("saved /adapter-step002000.safetensors").is_none());
     }
 
-    fn npy(version: u8, dict: &str, payload: &[u8]) -> Vec<u8> {
+    pub(super) fn npy(version: u8, dict: &str, payload: &[u8]) -> Vec<u8> {
         let mut header = dict.to_string();
         let prefix = if version == 1 { 10 } else { 12 };
         while (prefix + 1 + header.len()) % 64 != 0 {
