@@ -3137,7 +3137,9 @@ it.each([
   type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
   click(details.querySelector('summary')!);
   await flush();
-  chooseOption('Original song', 'First take');
+  click(listField('Original song')!);
+  click([...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Original song"] [role="option"]')]
+    .find(option => option.title === 'First take\nfirst')!);
   const buttons = (name: string) => [...details.querySelectorAll('button')].filter(button => button.textContent === name);
   click(buttons('Select phrase')[0]);
   await flush();
@@ -3149,7 +3151,25 @@ it.each([
   click(buttons('cancel')[0]);
   expect(lyrics.value).toBe('Old words');
   click(buttons('Fill in form')[0]);
-  click(buttons('Fill in form')[1]);
+  type(details.querySelector('textarea')!, '   ');
+  expect(buttons('Fill in form')).toHaveLength(1);
+  expect(buttons('Fill in form')[0].disabled).toBe(true);
+  expect(lyrics.value).toBe('Old words');
+  type(details.querySelector('textarea')!, 'New line');
+  const confirmDraft = () => {
+    click(buttons('Fill in form')[0]);
+    click(buttons('Fill in form')[1]);
+  };
+  const ready = 'The form is filled in.';
+  confirmDraft();
+  expect(details.textContent).toContain(ready);
+  type(lyrics, 'Edited in the form');
+  expect(details.textContent).not.toContain(ready);
+  confirmDraft();
+  expect(details.textContent).toContain(ready);
+  click([...details.previousElementSibling!.querySelectorAll('button')].find(button => button.textContent === 'remove')!);
+  expect(details.textContent).not.toContain(ready);
+  confirmDraft();
   expect(lyrics.value).toBe('New line');
   expect(sent).toHaveLength(0);
   click(buttonNamed('create')!);

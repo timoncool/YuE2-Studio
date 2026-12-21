@@ -5256,6 +5256,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           {yue && <ArtistReferencePanel setup={setupQuery.data} setupError={setupQuery.isError} setupUpdatedAt={setupQuery.dataUpdatedAt}
             problem={referenceProblem()?.text} value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
           {yue && <LineTakePanel setup={setupQuery.isError ? undefined : setupQuery.data} controlClassName={CONTROL}
+            form={{ lyrics, duration, artistReference }}
             onPrepare={(words, reference, seconds) => {
               setLyrics(words);
               setArtistReference(reference);

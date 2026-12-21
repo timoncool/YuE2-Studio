@@ -14,6 +14,7 @@ import { PreviewVolume, usePreviewVolume } from './kit/PreviewVolume';
 import { RefTrim } from './kit/RefTrim';
 
 type Props = {
+  form: { lyrics: string; duration: string; artistReference: YueArtistReference | null };
   controlClassName: string;
   setup?: Parameters<typeof canContinueSong>[1];
   onPrepare: (words: string, reference: YueArtistReference, seconds: number) => void;
@@ -21,6 +22,13 @@ type Props = {
 
 type Phrase = { start: number; end: number };
 type SaveState = { lock: React.RefObject<boolean>; pending: boolean; setPending: (value: boolean) => void };
+
+function songOptions(songs: Song[], language: string) {
+  return songs.map(song => ({
+    value: song.id, label: song.title, search: song.style,
+    hint: [song.duration, song.createdAt && new Date(song.createdAt).toLocaleString(language), song.id].filter(Boolean).join(' · '),
+  }));
+}
 
 export function LineTakePanel(props: Props) {
   const { language } = useI18n();
@@ -31,14 +39,13 @@ export function LineTakePanel(props: Props) {
   const original = songs.find(song => song.id === originalId);
   const lock = useRef(false);
   const [pending, setPending] = useState(false);
-  const options = songs.map(song => ({ value: song.id, label: song.title, search: song.style }));
   return <details data-own-enter className="mb-2 min-w-0 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs dark:border-white/10"
     onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{text.title}</summary>
     {open && (error != null ? <p role="alert">{text.readError}</p> : <>
       <p className="my-2">{text.hint}</p>
       <Combobox label={text.original} placeholder={text.original} value={original?.id || ''}
-        inputClassName={props.controlClassName} options={options} onChange={setOriginalId} />
+        inputClassName={props.controlClassName} options={songOptions(songs, language)} onChange={setOriginalId} />
     </>)}
     {original && <PhraseEditor key={JSON.stringify([original.id, original.audioUrl, original.durationSeconds])}
       {...props} open={open && error == null} original={original} takes={songs.filter(song => song.id !== original.id)}
@@ -46,7 +53,7 @@ export function LineTakePanel(props: Props) {
   </details>;
 }
 
-function PhraseEditor({ open, original, takes, saving, setup, controlClassName, onPrepare }: Props & {
+function PhraseEditor({ open, original, takes, saving, setup, controlClassName, form, onPrepare }: Props & {
   open: boolean; original: Song; takes: Song[]; saving: SaveState;
 }) {
   const { language, t } = useI18n();
@@ -63,6 +70,10 @@ function PhraseEditor({ open, original, takes, saving, setup, controlClassName, 
   const contextEnd = Math.floor(phrase?.start || 0);
   const length = Math.min(15, contextEnd);
   const phraseEndInTake = phrase ? length + phrase.end - contextEnd : 0;
+  const seconds = Math.min(600, Math.ceil(phraseEndInTake + 6));
+  const matchesForm = form.lyrics === words && form.duration === String(seconds)
+    && form.artistReference?.song_id === original.id && form.artistReference.start_seconds === contextEnd - length
+    && form.artistReference.length_seconds === length;
   const canPrepare = canContinueSong(original, setup) && length >= 5 && contextEnd - length <= 360
     && phraseEndInTake < 600;
   useLayoutEffect(() => {
@@ -95,24 +106,21 @@ function PhraseEditor({ open, original, takes, saving, setup, controlClassName, 
       {canPrepare ? <>
         <label className="block">{text.words}
           <textarea rows={2} className={controlClassName} value={words}
-            onChange={event => { setWords(event.target.value); setPrepared(false); }} />
+            onChange={event => { setConfirm(false); setWords(event.target.value); setPrepared(false); }} />
         </label>
         <p>{text.prepareHint}</p>
         <SecondaryButton disabled={!words.trim()} onClick={() => setConfirm(true)}>{text.prepare}</SecondaryButton>
         <ConfirmDialog isOpen={confirm} title={text.prepare} message={text.replaceDraft} danger={false}
           confirmLabel={text.prepare} onCancel={() => setConfirm(false)} onConfirm={() => {
-            onPrepare(words, { song_id: original.id, start_seconds: contextEnd - length, length_seconds: length },
-              Math.min(600, Math.ceil(phraseEndInTake + 6)));
             setConfirm(false);
+            if (!words.trim()) return;
+            onPrepare(words, { song_id: original.id, start_seconds: contextEnd - length, length_seconds: length }, seconds);
             setPrepared(true);
           }} />
-        {prepared && <p role="status">{text.ready}</p>}
+        {prepared && matchesForm && <p role="status">{text.ready}</p>}
       </> : canContinueSong(original, setup) && contextEnd < 5 && <p>{text.needContext}</p>}
       <Combobox label={text.take} placeholder={text.take} inputClassName={controlClassName}
-        options={takes.map(song => ({
-          value: song.id, label: song.title, search: song.style,
-          hint: [song.duration, song.createdAt && new Date(song.createdAt).toLocaleString(language), song.id].filter(Boolean).join(' · '),
-        }))}
+        options={songOptions(takes, language)}
         value={take?.id || ''} onChange={setTakeId} />
       <div className="grid grid-cols-2 gap-2">
         <label className="flex min-w-0 flex-col justify-between">{text.takeStart}

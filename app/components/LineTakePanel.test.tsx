@@ -48,15 +48,18 @@ it('edits without continuation, discards stale reads, previews both joins and sa
   const save = vi.mocked(saveLineCopy).mockRejectedValueOnce(new Error('failed')).mockResolvedValue('copy');
   const button = (name: string) => [...host.querySelectorAll('button')].find(node => node.textContent === name)!;
   const click = async (name: string) => act(async () => { button(name).click(); });
-  const pick = (label: string, title: string) => {
+  const pick = (label: string, title: string, id: string) => {
     act(() => host.querySelector<HTMLInputElement>('[aria-label="' + label + '"]')!.click());
     const options = [...document.querySelectorAll<HTMLElement>('[role=option]')];
-    if (label === 'New take') {
-      expect(options.map(option => option.textContent)).toEqual([
-        expect.stringContaining('Second0:15'), expect.stringContaining('Second0:10'),
-      ]);
-    }
-    act(() => options.find(option => option.title.startsWith(title))!.click());
+    const time = new Date('2026-10-20T10:00:00Z').toLocaleString('en');
+    expect(options.slice(-2).map(option => option.textContent)).toEqual([
+      expect.stringContaining('Second0:15'), expect.stringContaining('Second0:10'),
+    ]);
+    expect(options.map(option => option.title)).toEqual([
+      ...(label === 'Original song' ? [`First ?\n0:10 · ${time} · First ?`] : []),
+      `Second\n0:15 · ${time} · Third`, `Second\n0:10 · ${time} · Second`,
+    ]);
+    act(() => options.find(option => option.title === `${title}\n0:10 · ${time} · ${id}`)!.click());
   };
   const input = (selector: string, index: number, value: string) => act(() => {
     const element = host.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(selector)[index];
@@ -69,10 +72,11 @@ it('edits without continuation, discards stale reads, previews both joins and sa
   });
   try {
     const render = (ready: boolean) => act(() => root.render(<LineTakePanel controlClassName="" onPrepare={vi.fn()}
+      form={{ lyrics: '', duration: '', artistReference: null }}
       setup={{ active: null, audio_tokenizer: { ready, missing_bytes: ready ? 0 : 100 } }} />));
     render(false);
     await toggle();
-    pick('Original song', 'First ?');
+    pick('Original song', 'First ?', 'First ?');
     await click('Select phrase');
     expect(fetchMedia).toHaveBeenCalledExactlyOnceWith('/v1/library/media/First%20%3F');
     input('input[type=range]', 0, '5.5');
@@ -90,7 +94,7 @@ it('edits without continuation, discards stale reads, previews both joins and sa
     expect(offset()).toBe(0.3);
     render(true);
     expect(offset()).toBe(0.3);
-    pick('New take', 'Second\n0:10');
+    pick('New take', 'Second', 'Second');
     input('textarea', 0, 'Unsent line');
     input('input[type=number]', 1, '75');
     library.error = new Error('offline');
