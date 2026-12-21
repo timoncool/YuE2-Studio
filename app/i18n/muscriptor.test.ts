@@ -66,8 +66,10 @@ describe('MuScriptor transcription settings', () => {
   it('explains beam and batch restrictions in English and Russian', () => {
     const { en, ru } = muscriptorStrings;
     expect(en.beamHint).toMatch(/multiple beams.*batch size to 1.*turn off sampling.*guidance to 1/);
-    expect(en.batchHint).toMatch(/batch sizes above 1.*turn off the forced instrument list at the start/);
+    expect(en.prelude).toBe('Carry sustained notes across chunks');
+    expect(en.batchHint).toBe('For batch sizes above 1, turn off sustained notes across chunks.');
     expect(ru.beamHint).toMatch(/нескольких лучей.*размер пакета 1.*отключите случайную выборку.*силу направляющего сигнала на 1/);
-    expect(ru.batchHint).toMatch(/размере пакета больше 1.*отключите принудительное задание списка инструментов в начале/);
+    expect(ru.prelude).toBe('Продолжать звучащие ноты между фрагментами');
+    expect(ru.batchHint).toBe('При размере пакета больше 1 отключите продолжение нот между фрагментами');
   });
 });
