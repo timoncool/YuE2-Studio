@@ -329,6 +329,9 @@ impl Profile {
                     body["options"][wire] = value.clone();
                 }
             } else if self.engine == ACEMUSIC {
+                if wire == "plan" && value.as_str().is_some_and(|text| text.trim().is_empty()) {
+                    continue;
+                }
                 acemusic::parameter(&mut body, wire, value)?;
             } else if hot_flash {
                 match (recipe.hot_flash_native_v1, wire.as_str()) {
@@ -456,10 +459,6 @@ impl Profile {
         if (self.engine == ACEMUSIC || recipe.hot_flash_score_v1) && !score.is_empty() {
             body["abc"] = json!(true);
             body["score"] = json!(score);
-        }
-        if self.engine == ACEMUSIC && body["music_tokens"].as_str().is_some_and(|s| !s.is_empty()) {
-            ensure!(body["plan"].as_str().is_some_and(|s| !s.trim().is_empty()),
-                "Re-rendering music codes requires their original plan.");
         }
         request.steps = request
             .parameters

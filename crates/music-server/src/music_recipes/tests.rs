@@ -842,6 +842,43 @@ fn stored_auto_replay_round_trips_the_source_and_render_options_only() {
 }
 
 #[test]
+fn acemusic_replays_explicit_codes_without_a_plan_but_not_generated_codes() {
+    let p = duration_profile(ACEMUSIC, true);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    let fresh = p.payload(&mut request, &plan).unwrap();
+    let generated = json!("3,4");
+    let saved = jobs::stored_request(&request, None);
+    let replayed = p.replay_payload(&mut request, &plan, &saved, Some(&generated)).unwrap();
+    assert_eq!(replayed.body, fresh.body);
+
+    request.parameters.insert("plan".into(), json!(" \n\t "));
+    for invalid in ["32768", "1,,2"] {
+        request.parameters.insert("music_tokens".into(), json!(invalid));
+        assert!(p.payload(&mut request, &plan).is_err(), "{invalid}");
+    }
+    request.parameters.insert("music_tokens".into(), json!("0,123"));
+    let submitted = p.payload(&mut request, &plan).unwrap();
+    assert!(submitted.body.get("plan").is_none());
+    assert_eq!(submitted.body["music_tokens"], "0,123");
+    let saved = jobs::stored_request(&request, None);
+    assert_eq!(saved["parameters"]["music_tokens"], "0,123");
+    for codes in [None, Some(&generated)] {
+        let mut replay = serde_json::from_value(saved.clone()).unwrap();
+        let rendered = p.replay_payload(&mut replay, &plan, &saved, codes).unwrap();
+        assert_eq!(rendered.body, submitted.body);
+        assert_eq!(replay.parameters["music_tokens"], "0,123");
+    }
+
+    request.parameters.remove("music_tokens");
+    request.parameters.insert("plan".into(), json!("one\ntwo"));
+    let planned = p.payload(&mut request, &plan).unwrap();
+    assert_eq!(planned.body["plan"], "one\ntwo");
+    assert!(planned.body.get("music_tokens").is_none());
+}
+
+#[test]
 fn auto_duration_only_accepts_saved_plan_and_codes_on_internal_replay() {
     let p = duration_profile(ACEMUSIC, true);
     let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
@@ -1005,7 +1042,9 @@ fn all_flash_presets_and_weights_resolve_from_one_snapshot() {
                     assert_eq!(second.body["low_vram"], true);
                     euler.steps = Some(23);
                     euler.parameters.insert("music_tokens".into(), json!("0,123"));
-                    assert!(p.payload(&mut euler, &plan).is_err());
+                    let codes_only = p.payload(&mut euler, &plan).unwrap();
+                    assert_eq!(codes_only.body["music_tokens"], "0,123");
+                    assert!(codes_only.body.get("plan").is_none());
                     euler.parameters.insert("plan".into(), json!("one\ntwo"));
                     let rerender = p.payload(&mut euler, &plan).unwrap();
                     assert_eq!(rerender.body["steps"], 23);
