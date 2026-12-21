@@ -3,6 +3,56 @@
 What changed, newest first. Dates are release dates; the studio is versioned by its
 Windows build.
 
+## 2026-12-21 — 6.1.0
+
+### Added
+
+- **Train an ACE Flash LoRA on your own recordings**: add songs to a dataset in Training, check the lyrics and style that the studio filled in, then choose LM or DiT. Select the finished adapter in Create with ACE Flash on HOT-Step-CPP.
+- **Choose how ACE Flash ends a song** ([#729](https://github.com/timoncool/YuE2-Studio/issues/729), [#761](https://github.com/timoncool/YuE2-Studio/issues/761)): choose **Auto** to let the model decide. For a song around three minutes long, select **About** and set the slider to 180 seconds. The song can end earlier or play a little longer to finish a phrase. Use **At most** when the music must fit a fixed time slot. That limit can cut a phrase short.
+- **Find the new training and duration controls in Studio News**: the in-app guide shows how to get started with your recordings and choose the right ending for a song. Thank you to everyone who [supports the studio](https://timoncool.github.io/YuE2-Studio/donate.html). Your donations give me the time to work on the features you ask for and listen to how they sound on real songs. This release wouldn't have been possible without you. Your support means the world to me.
+- **Separate a song into up to 12 tracks**: in Stems, choose DeFormer S or M to hear the vocals, bass, drums, piano and other parts separately. For a six-track arrangement, try BS-RoFormer SW ([#737](https://github.com/timoncool/YuE2-Studio/issues/737)).
+- **Replace a phrase without redoing the whole song** ([#692](https://github.com/timoncool/YuE2-Studio/issues/692)): in YuE2, select the phrase on the waveform. Pick another take or use the preceding audio and new words to prepare one. Preview both transitions, adjust the crossfade and save a copy. The original stays intact.
+- **Time Korean lyrics on your computer** ([#704](https://github.com/timoncool/YuE2-Studio/issues/704)): choose Qwen3 ASR in Karaoke and install the recognizer and its aligner together. The aligner marks the start of each word so you can review the lyrics against the recording.
+- **Keep a mix you made with the stem controls** ([#652](https://github.com/timoncool/YuE2-Studio/issues/652)): adjust levels and panning, then save the mix as a new version. If you separate the song again, refresh the mixer before saving so the old settings don’t get applied to the wrong tracks.
+- **Bring a score into Flash** ([#719](https://github.com/timoncool/YuE2-Studio/issues/719), [#727](https://github.com/timoncool/YuE2-Studio/issues/727)): paste ABC into the score card on a supported profile. Check that the profile accepts an existing score rather than asking Flash to write a new one.
+- **Choose what MuScriptor transcribes**: select instruments and adjust sampling for a single recording or a batch. Studio keeps the settings with the transcription.
+- **Find 19 new LoRAs in the catalogue**: try the Arabic instrumental adapter for YuE2, or choose from 16 ntc-ai sliders, Fiona and Turbo for MiniMax Music 3. For Turbo, set DiT to eight steps and the adapter strength to 1.
+- **Start a YuE2 continuation from the part you like** ([#636](https://github.com/timoncool/YuE2-Studio/issues/636)): select 5 to 30 seconds on the waveform instead of using the beginning of the recording.
+- **Move songs to another computer** ([#591](https://github.com/timoncool/YuE2-Studio/issues/591)): open an exported ZIP, preview the track list and choose what to import into your library. Lyrics and prompts travel with the audio.
+- **Try a saved style on a different cover** ([#771](https://github.com/timoncool/YuE2-Studio/issues/771)): applying the style no longer means replacing your lyrics.
+- **Keep the lyrics with a score** ([#769](https://github.com/timoncool/YuE2-Studio/issues/769)): export the notes from all voices together with the song’s original words.
+- **Save an edited copy to your library**: send the audio editor’s result back to Studio without replacing the original recording. From [pull request #745](https://github.com/timoncool/YuE2-Studio/pull/745) by DanijelTech.
+- **Compare YuE2 checkpoints with your own style**: use the same description for each checkpoint to hear how training changed the result. From [pull request #743](https://github.com/timoncool/YuE2-Studio/pull/743) by chaosz5050.
+- **Reduce GPU memory use during YuE2 training**: the training panel has a low-memory mode for supported trainers. From [pull request #734](https://github.com/timoncool/YuE2-Studio/pull/734) by chaosz5050.
+- **Use Studio in Slovenian**: select Slovenian in the language settings. From [pull request #744](https://github.com/timoncool/YuE2-Studio/pull/744) by DanijelTech.
+
+### Changed
+
+- **Hear the start of a Flash track while it renders**: when nothing is playing, playback can begin with the first available audio. If you’re already listening to a song, the new one waits.
+- **Tell the three ACE Flash engines apart**: the choices use the project names acemusic.cpp, HOT-Step-CPP and audio.cpp.
+- **Check a training run before starting another** ([#763](https://github.com/timoncool/YuE2-Studio/issues/763), [#764](https://github.com/timoncool/YuE2-Studio/issues/764), [#772](https://github.com/timoncool/YuE2-Studio/issues/772)): open the active run from Training to see its progress. If preparation stops, Studio shows the reason instead of leaving only a stopped status.
+- **Send new takes to the same playlist** ([#756](https://github.com/timoncool/YuE2-Studio/issues/756)): you can now also set or clear the destination playlist from an MCP client before creating songs.
+- **Keep both DJ decks ready** ([#632](https://github.com/timoncool/YuE2-Studio/issues/632)): return to the DJ panel without reloading the tracks or losing their positions.
+
+### Fixed
+
+- **Keep the selected file in MuLaCover** ([#773](https://github.com/timoncool/YuE2-Studio/issues/773)): both cover forms retain the recording’s name and duration after you choose it.
+- **Return to an edited Flash score** ([#766](https://github.com/timoncool/YuE2-Studio/issues/766), [#770](https://github.com/timoncool/YuE2-Studio/issues/770)): apply your changes and reopen the score with its updated melody. If a MIDI file fails to load, retry instead of saving a blank score over it.
+- **Use a newly trained voice** ([#742](https://github.com/timoncool/YuE2-Studio/issues/742)): the voice list refreshes after training without replacing the voice already selected. The engine card now explains why voice replacement needs a separate download. On Windows, Show in folder selects the report ZIP even when the path contains spaces.
+- **Retry a style description that stalled** ([#762](https://github.com/timoncool/YuE2-Studio/issues/762)): if MOSS times out or returns no description, Studio explains what happened and lets you retry.
+- **Play a completed MP3 from Lyria** ([#750](https://github.com/timoncool/YuE2-Studio/issues/750)): Studio recognizes MP3 audio returned through OpenRouter instead of trying to read it as WAV.
+- **Keep playback available after generation** ([#730](https://github.com/timoncool/YuE2-Studio/issues/730)): Studio retries a newly saved track before reporting the file as unavailable.
+- **Keep the lyric timing switch as you set it** ([#754](https://github.com/timoncool/YuE2-Studio/issues/754)): starting a new experiment no longer silently changes whether the words follow the score.
+- **Leave a gap in the chords** ([#735](https://github.com/timoncool/YuE2-Studio/issues/735)): a No Chord interval survives MIDI and ABC conversion and reopening the score.
+- **Put a bass note before a chord** ([#721](https://github.com/timoncool/YuE2-Studio/issues/721)): the Chords track accepts a single bass note followed by a chord on the next beat.
+- **Import more AAC and M4A recordings for training** ([#739](https://github.com/timoncool/YuE2-Studio/issues/739)): Studio can read more complex and multichannel files while keeping their names, lyrics and cue points.
+- **Delete a song from Studio’s trash when the system bin is disabled** ([#748](https://github.com/timoncool/YuE2-Studio/issues/748)): if the system refuses the move, you can explicitly confirm permanent removal of that one song.
+- **Use the AMD card you selected**: Studio matches the PCI address instead of assuming Vulkan and ROCm list devices in the same order. From [pull request #753](https://github.com/timoncool/YuE2-Studio/pull/753) by Th3Tyr0x.
+- **Keep the section named in a lyric tag**: a description inside the tag no longer changes which section it identifies. From [pull request #747](https://github.com/timoncool/YuE2-Studio/pull/747) by DanijelTech.
+- **Restore the right FTW settings**: recovering a missing model selection preserves its sampling settings and checks that the decoder is available. From [pull request #746](https://github.com/timoncool/YuE2-Studio/pull/746) by DanijelTech.
+- **Hear both decks on Linux**: the DJ player uses a playback path that works on WebKitGTK. From [pull request #745](https://github.com/timoncool/YuE2-Studio/pull/745) by DanijelTech.
+- **Reach the settings tabs in narrow windows** ([#741](https://github.com/timoncool/YuE2-Studio/issues/741)): scroll the section list to open tabs that do not fit.
+
 ## 2026-12-15 — 6.0.0
 
 ### Added
