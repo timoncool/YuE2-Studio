@@ -222,7 +222,7 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'onScoreEditorOpened' | 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy' | 'generationPaused'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
+type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'onGenerateFlashStream' | 'onScoreEditorOpened' | 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy' | 'generationPaused'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
 function ScoreQueueTestPanel(props: PanelProps) {
   const queueBusy = props.queueBusy ?? Boolean(props.activeJobCount);
   const queuedScoreComposition = useScoreCompositionQueue(queueBusy, true);
@@ -230,6 +230,7 @@ function ScoreQueueTestPanel(props: PanelProps) {
     <Activity mode={props.visible === false ? 'hidden' : 'visible'}>
       <CreatePanel musicEngine={props.musicEngine} onMusicEngineChange={props.onMusicEngineChange} onOpenEngines={props.onOpenEngines} onCancelJob={props.onCancelJob} onGenerate={props.onGenerate ?? (request => sent.push(request))} isGenerating={Boolean(props.activeJobCount)} queueBusy={queueBusy} queuedScoreComposition={queuedScoreComposition} activeJobCount={props.activeJobCount} request={props.request} initialData={props.initialData ?? null}
         onScoreEditorOpened={props.onScoreEditorOpened}
+        onGenerateFlashStream={props.onGenerateFlashStream}
         generationPaused={props.generationPaused} playlists={props.playlists ?? []} onCreatePlaylist={async () => null} playlistId={props.playlistId ?? ''} onChoosePlaylist={props.onChoosePlaylist ?? (() => undefined)} />
     </Activity>
   );
@@ -5906,11 +5907,11 @@ describe('optional HOT-Step Flash hiss reduction', () => {
   let pendingCatalogue: Promise<void> | undefined;
   let state: 'missing' | 'failed' | 'installing' | 'ready';
 
-  function renderFlash(id = model, timestamp = 1) {
+  function renderFlash(id = model, timestamp = 1, props: PanelProps = {}) {
     const song = { title: 'Take', ditModel: 'hotstep', style: 'funk', lyrics: 'Sunrise',
       generationParams: { music_source: { kind: 'native', engine: 'hotstep', model: id }, parameters: { hissy_strength: 0.3 } },
     } as Song;
-    act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp } })));
+    act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp }, ...props })));
   }
 
   beforeEach(() => {
@@ -5934,7 +5935,7 @@ describe('optional HOT-Step Flash hiss reduction', () => {
       const installing = state === 'installing';
       const ready = state === 'ready';
       const recipe = { ...nightNative, family: 'ace_music', title: 'ACE Flash', abc: false, adapter_runtime: 'flash-corpus',
-        fields: [...nightNative.fields, ...(ready ? [{ key: 'hissy_strength', type: 'number', control: 'slider',
+        fields: [...nightNative.fields, nightRecipe.fields[0], ...(ready ? [{ key: 'hissy_strength', type: 'number', control: 'slider',
           min: 0, max: 1, step: 0.1, default: 0, label: { en: 'Hiss strength' } }] : [])] };
       return Response.json({ engine: 'hotstep', engine_installed: true, profiles: [
         { id: model, recipe, ready: !installing, installing, missing: [], adapters: ['soft'], installable: true,
@@ -5945,12 +5946,53 @@ describe('optional HOT-Step Flash hiss reduction', () => {
     }));
   });
 
+  it('routes only the explicit streamed Create to Flash, not continuous repeats', async () => {
+    const onGenerateFlashStream = vi.fn();
+    renderFlash(model, 1, { onGenerateFlashStream, activeJobCount: 2 });
+    await flush();
+    click(host.querySelector('button[aria-label="More: create without stopping"]')!);
+    click(document.querySelector('[role="switch"][aria-label="Create without stopping"]')!);
+    click(buttonNamed('create')!);
+    expect(onGenerateFlashStream).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      parameters: expect.objectContaining({ stream: true }), music_source: { kind: 'native', engine: 'hotstep', model },
+    }));
+    expect(sent).toHaveLength(0);
+    renderFlash(model, 1, { onGenerateFlashStream, activeJobCount: 0 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].parameters?.stream).toBe(true);
+    expect(onGenerateFlashStream).toHaveBeenCalledOnce();
+  });
+
+  it.each(['disabled', 'offline'])('uses ordinary Create when Flash is %s', async mode => {
+    const onGenerateFlashStream = vi.fn();
+    renderFlash(model, 1, { onGenerateFlashStream });
+    await flush();
+    if (mode === 'offline') chooseOption('Adapter', 'soft');
+    else click(host.querySelector('[role="switch"][aria-label="Stream"]')!);
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    expect(onGenerateFlashStream).not.toHaveBeenCalled();
+  });
+
+  it('does not claim streaming audio.cpp recipes from other families', async () => {
+    nightCatalogues();
+    const onGenerateFlashStream = vi.fn();
+    act(() => root.render(panel({ musicEngine: 'audio.cpp', onGenerateFlashStream })));
+    await flush();
+    type(field('textarea[data-create-field="style"]')!, 'indie');
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].parameters?.stream).toBe(true);
+    expect(onGenerateFlashStream).not.toHaveBeenCalled();
+  });
+
   it('generates without the filter, downloads it separately and uses the returned slider', async () => {
     renderFlash();
     await vi.waitFor(async () => { await flush(); expect(buttonNamed('Hiss reduction')).toBeDefined(); });
     click(buttonNamed('create')!);
     expect(sent).toHaveLength(1);
     expect(sent[0]).not.toHaveProperty('parameters.hissy_strength');
+    expect(sent[0].parameters?.stream).toBe(true);
     click(buttonNamed('Hiss reduction')!);
     const slider = 'input[type="range"][aria-label="Hiss strength"]';
     await vi.waitFor(async () => { await flush(); expect(field(slider)).toBeTruthy(); });

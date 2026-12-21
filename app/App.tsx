@@ -24,6 +24,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { libraryChanged, librarySongsNow, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
 import { preferredTakeStrings } from './i18n/preferredTake';
 import { useGenerations } from './services/generations';
+import { useFlashAudio } from './services/useFlashAudio';
+import { FlashPlayback, FlashPreviewBar } from './components/FlashPreviewBar';
 import { observeTrayPlayerActions, publishTrayPlayback } from './services/runtimeTray';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
 import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
@@ -736,10 +738,14 @@ function AppContent() {
   const [reuseData, setReuseData] = useState<{ song: Song, timestamp: number, seedMode?: ReuseSeedMode } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const flash = useFlashAudio({
+    player: audioRef, playing: isPlaying, volume, blocked: () => winampOn() || djModeOn(),
+  });
   const pausePlayer = useCallback(() => {
+    flash.preview.stop();
     audioRef.current?.pause();
     setIsPlaying(false);
-  }, []);
+  }, [flash.preview]);
   useEffect(() => {
     const openCompare = (event: Event) => {
       const request = (event as CustomEvent<CompareRequest>).detail;
@@ -1443,9 +1449,15 @@ function AppContent() {
   // Spacebar play/pause
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || winampOn() || djModeOn()) return;
+      if (e.defaultPrevented || e.code !== 'Space' || winampOn() || djModeOn()) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) return;
+      if (flash.active) {
+        if (e.target instanceof Element && e.target.closest('button, [role="button"], [contenteditable="true"]')) return;
+        e.preventDefault();
+        if (!e.repeat) flash.toggle();
+        return;
+      }
       e.preventDefault();
       if (currentSong) {
         if (currentSong.audioUrl) {
@@ -1461,7 +1473,7 @@ function AppContent() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentSong, librarySongs]);
+  }, [currentSong, librarySongs, flash.active, flash.toggle]);
 
 
   const togglePlay = () => {
@@ -2281,6 +2293,7 @@ function AppContent() {
                   setShowSettingsModal(true);
                 }}
                 onGenerate={generations.generate}
+                onGenerateFlashStream={request => void generations.generate(request, flash.preview)}
                 onCancelJob={generations.cancel}
                 onCancelAll={() => void generations.cancelAll()}
                 isGenerating={generations.isGenerating}
@@ -2407,6 +2420,9 @@ function AppContent() {
 
   return (
     <SongActionsProvider value={songActions}>
+    <FlashPlayback.Provider value={flash.active ? {
+      jobId: flash.active.jobId, paused: flash.active.paused, toggle: flash.toggle, stop: () => flash.preview.stop(),
+    } : null}>
     <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-zinc-200 bg-white pr-3 dark:border-white/5 dark:bg-suno-sidebar md:hidden">
         <button type="button" onClick={() => setShowLeftSidebar(true)} aria-label={t('expandSidebar')} title={t('expandSidebar')}
@@ -2496,7 +2512,7 @@ function AppContent() {
         </Activity>
       </div>
 
-      {playerSong && <Player
+      {flash.active ? <FlashPreviewBar /> : playerSong && <Player
         currentSong={playerSong}
         isPlaying={isPlaying}
         onTogglePlay={togglePlay}
@@ -2692,6 +2708,7 @@ function AppContent() {
         onCancel={() => setConfirmDialog(null)}
       />
     </div>
+    </FlashPlayback.Provider>
     </SongActionsProvider>
   );
 }

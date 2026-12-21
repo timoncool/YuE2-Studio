@@ -148,6 +148,7 @@ export type CreateRequest =
 
 interface CreatePanelProps {
   onGenerate: (request: YueRequest) => void;
+  onGenerateFlashStream?: (request: YueRequest) => void;
   onCancelJob?: (jobId: string) => Promise<void>;
   onCancelAll?: () => void;
   musicEngine?: MusicEngine;
@@ -630,7 +631,7 @@ function goToField(field?: string): boolean {
   return true;
 }
 
-export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, onCancelAll, musicEngine = 'local', onMusicEngineChange, onPairBadge, onOpenEngines, isGenerating, generationPaused = false, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, onScoreEditorOpened, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
+export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerateFlashStream, onCancelJob, onCancelAll, musicEngine = 'local', onMusicEngineChange, onPairBadge, onOpenEngines, isGenerating, generationPaused = false, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, onScoreEditorOpened, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
   const createLocale = createTextStrings[language];
   const cfgScaleLabel = language === 'en' ? t('cfgScale') : createLocale.createCfgScale;
@@ -3198,7 +3199,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       foreverRequest.current = { ...snapshot };
       setForeverStarted(true);
     }
-    onGenerate(snapshot);
+    const source = snapshot.music_source?.kind;
+    if (onGenerateFlashStream && recipe?.family === 'ace_music' && !offlineAdapter
+      && snapshot.parameters?.stream === true && (source === 'native' || source === 'audio_cpp')) {
+      onGenerateFlashStream(snapshot);
+    } else {
+      onGenerate(snapshot);
+    }
     if (nameFilled) { setName(''); setNameFilled(false); }
   };
   const repeat = useEffectEvent((snapshot: YueRequest) => {

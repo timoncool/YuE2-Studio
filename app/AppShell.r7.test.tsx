@@ -11,10 +11,19 @@ import { toolsPageStrings } from './i18n/toolsPage';
 import { translations } from './i18n/translations';
 import { mapNativeLibrarySong } from './services/nativeLibrary';
 import { librarySongsNow, queryClient } from './services/studioQueries';
-import type { NativeLibrarySong } from './types';
+import type { NativeLibrarySong, YueRequest } from './types';
+import { recipeText } from './i18n/musicRecipes';
 
 vi.mock('./components/NewsPage', () => ({ NewsPage: () => null }));
-vi.mock('./components/CreatePanel', () => ({ CreatePanel: () => null }));
+let showFlashCreate = false;
+const flashRequest: YueRequest = {
+  style: 'funk', lyrics: 'Sunrise', parameters: { stream: true },
+  music_source: { kind: 'native', engine: 'hotstep', model: 'ace-flash' },
+};
+vi.mock('./components/CreatePanel', () => ({
+  CreatePanel: ({ onGenerateFlashStream }: { onGenerateFlashStream: (request: YueRequest) => void }) =>
+    showFlashCreate ? <button onClick={() => onGenerateFlashStream(flashRequest)}>Create Flash</button> : null,
+}));
 vi.mock('./components/AudioWaveform', () => ({ AudioWaveform: () => null }));
 
 const track: NativeLibrarySong = {
@@ -43,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  showFlashCreate = false;
   act(() => root.unmount());
   host.remove();
   queryClient.clear();
@@ -86,6 +96,123 @@ const showResult = () => act(async () => {
 });
 
 describe('r7 app shell', () => {
+  async function flashStudio(path: '/create' | '/library') {
+    showFlashCreate = true;
+    window.history.replaceState({}, '', path);
+    const elements: HTMLAudioElement[] = [];
+    vi.stubGlobal('Audio', class {
+      constructor() {
+        const audio = document.createElement('audio');
+        // Keep media readiness under test control: the DOM shim emits canplay on src assignment.
+        let source = '';
+        vi.spyOn(audio, 'src', 'set').mockImplementation(value => { source = new URL(value, document.baseURI).href; });
+        vi.spyOn(audio, 'src', 'get').mockImplementation(() => source);
+        const removeAttribute = audio.removeAttribute.bind(audio);
+        vi.spyOn(audio, 'removeAttribute').mockImplementation(name => {
+          if (name === 'src') source = '';
+          else removeAttribute(name);
+        });
+        let paused = true;
+        vi.spyOn(audio, 'paused', 'get').mockImplementation(() => paused);
+        vi.spyOn(audio, 'load').mockImplementation(() => {});
+        vi.spyOn(audio, 'play').mockImplementation(async () => {
+          paused = false;
+          audio.dispatchEvent(new Event('play'));
+        });
+        vi.spyOn(audio, 'pause').mockImplementation(() => {
+          paused = true;
+          audio.dispatchEvent(new Event('pause'));
+        });
+        elements.push(audio);
+        return audio;
+      }
+    });
+    const job = { ...flashRequest, id: 'flash-new', submitted_at: Date.now(), engine_id: 'hotstep',
+      status: 'running', generation_settings: { recipe: { family: 'ace_music' }, parameters: flashRequest.parameters } };
+    const other = { ...job, id: 'restored' };
+    const request = studioRequests((url, init) => {
+      if (url === '/v1/library/songs') return Response.json([track]);
+      if (url === '/v1/music/jobs') return init?.method === 'POST'
+        ? Response.json({ ...job, status: 'queued' }) : Response.json([other]);
+    });
+    await renderStudio();
+    await act(async () => vi.waitFor(() => expect(librarySongsNow()?.[0]?.id).toBe(track.id)));
+    const submit = async () => {
+      await click('button', 'Create Flash');
+      const posts = request.mock.calls.filter(([url, init]) => url === '/v1/music/jobs' && init?.method === 'POST');
+      expect(posts).toHaveLength(1);
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ ...flashRequest, client_ref: expect.any(String) });
+      expect(elements).toHaveLength(1);
+    };
+    const running = () => act(async () => {
+      queryClient.setQueryData(['music', 'jobs'], [other, job]);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    return { elements, submit, running };
+  }
+
+  it('plays only the matching Flash preview and keeps Space and close off the library player', async () => {
+    const { elements, submit, running } = await flashStudio('/create');
+    await submit();
+    await running();
+    expect(elements).toHaveLength(2);
+    const [main, preview] = elements;
+    expect(new URL(preview.src).pathname).toBe('/v1/music/jobs/flash-new/preview');
+    expect(preview.play).not.toHaveBeenCalled();
+    const ready = () => act(async () => { preview.dispatchEvent(new Event('canplay')); });
+    await ready();
+    const bar = () => host.querySelector(`div[title="${recipeText.en.listen}"]`)!.parentElement!.parentElement!;
+    const control = (label: string) => bar().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    await act(async () => control(en.pause).click());
+    await ready();
+    expect(preview.paused).toBe(true);
+    const space = (target: Element, prevented = false) => act(async () => {
+      const event = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
+      if (prevented) event.preventDefault();
+      target.dispatchEvent(event);
+    });
+    await space(control(en.play));
+    await space(document.body, true);
+    expect(preview.play).toHaveBeenCalledOnce();
+    await space(document.body);
+    expect(preview.play).toHaveBeenCalledTimes(2);
+    expect(preview.paused).toBe(false);
+    await act(async () => control(en.close).click());
+    expect(preview.src).toBe('');
+    await ready();
+    expect(preview.play).toHaveBeenCalledTimes(2);
+    expect(main.play).not.toHaveBeenCalled();
+  });
+
+  it('does not arm Flash during library playback even if the track ends before running', async () => {
+    const previousRepeat = localStorage.getItem('player.repeat');
+    try {
+      localStorage.setItem('player.repeat', 'stop');
+      const { elements, submit, running } = await flashStudio('/library');
+      const start = `button[aria-label="${en.play}: ${track.title}"]`;
+      await act(async () => vi.waitFor(() => expect(host.querySelector(start)).not.toBeNull()));
+      await click(start);
+      await click(`aside nav button[title="${en.create}"]`);
+      const [main] = elements;
+      expect(main.play).toHaveBeenCalledOnce();
+      await submit();
+      expect(main.paused).toBe(false);
+      await act(async () => {
+        main.pause();
+        main.dispatchEvent(new Event('ended'));
+      });
+      expect(main.paused).toBe(true);
+      expect(main.play).toHaveBeenCalledOnce();
+      await running();
+      expect(elements).toHaveLength(1);
+      expect(main.play).toHaveBeenCalledOnce();
+      expect(new URL(main.src).pathname).toBe(`/v1/library/media/${track.id}`);
+    } finally {
+      if (previousRepeat === null) localStorage.removeItem('player.repeat');
+      else localStorage.setItem('player.repeat', previousRepeat);
+    }
+  });
+
   it('shows the community library label in the studio navigation', async () => {
     window.history.replaceState({}, '', '/library');
     const library = 'My recording collection';
