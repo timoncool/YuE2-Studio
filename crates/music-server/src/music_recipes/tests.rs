@@ -100,7 +100,7 @@ fn hot_flash_score_profile() -> Profile {
 fn flash_runtime_fixtures_keep_legacy_requests_after_catalogue_repin() {
     let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
     for (engine, package, old, next) in [
-        (audio_cpp_music::ENGINE, "acpp", "a6aca20a", "ae9df7c0"),
+        (audio_cpp_music::ENGINE, "acpp", "a6aca20a", "88c47bd1"),
         (hotstep_cover::ENGINE, "hotstep", "d8a79c3e", "b31997c1"),
         (ACEMUSIC, "acemusic-cpp", "8f5717dc", "bec15d1a"),
     ] {
@@ -875,7 +875,7 @@ fn flash_audio_cpp_uses_one_server_and_the_matching_nvidia_libraries() {
             assert_eq!(servers[0].id, runtime.as_str());
             let revision = runtime.strip_prefix("recipe-acpp-").unwrap()
                 .strip_suffix(&format!("-windows-x86_64-{suffix}")).unwrap();
-            assert!(matches!(revision, "a6aca20a" | "ae9df7c0"));
+            assert!(matches!(revision, "a6aca20a" | "88c47bd1"));
             assert!(servers[0].url.ends_with(&format!("/server-{revision}/audiocpp-server-win-{suffix}-x64.zip")));
             assert_eq!(servers[0].pick.iter().filter(|name| name.starts_with("ggml-cpu-")).count(), 9);
             let tools = crate::acpp::assets(build)[0];
