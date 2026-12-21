@@ -797,6 +797,13 @@ impl InstallProgress {
     fn base_ready(&self, missing: &[&str]) -> bool {
         missing.is_empty() && (!self.installing() || self.flash_extra)
     }
+
+    fn flash_extra_status(&self, id: &str, missing_bytes: u64) -> Value {
+        json!({
+            "id":id, "ready":missing_bytes == 0, "missing_bytes":missing_bytes,
+            "installing":self.flash_extra && self.installing()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1025,6 +1032,16 @@ impl Profile {
         Json(json!({"cancelled":cancelled}))
     }
 
+    async fn cancel_flash_extra(
+        &self, dl: &Downloader, extra: &str,
+    ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+        if self.flash_extra().is_none_or(|package| package.id != extra) {
+            return Err(api_error(StatusCode::BAD_REQUEST, "Unknown Flash extra for this profile.".into()));
+        }
+        let cancelled = dl.cancel_for(&self.extra_scope()).await;
+        Ok(Json(json!({"cancelled":cancelled})))
+    }
+
     async fn progress(&self, shared: &Downloader, dl: &Downloader) -> InstallProgress {
         let scope = self.scope();
         let shared = shared.active_for(&scope).await;
@@ -1036,7 +1053,7 @@ impl Profile {
         if base.as_ref().is_none_or(|d| d.done)
             && let Some(mut extra) = dl.active_for(&self.extra_scope()).await
         {
-            // The queue distinguishes packages, but clients still track and cancel by model.
+            // Keep the public model scope while retaining the package source for flash_extra.
             extra.scope = Some(scope);
             return InstallProgress { download: Some(extra), flash_extra: true };
         }
@@ -1176,11 +1193,15 @@ pub(super) async fn install_native(
 pub(super) async fn cancel_native(
     State(state): State<AppState>,
     Path(engine): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<NativeInstall>,
     Json(body): Json<audio_cpp_music::InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let profile = find(managed_engine(&engine)?, &body.model)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?;
-    Ok(profile.cancel(&state).await)
+    match query.extra.as_deref() {
+        Some(extra) => profile.cancel_flash_extra(profile.downloader(&state), extra).await,
+        None => Ok(profile.cancel(&state).await),
+    }
 }
 
 pub(super) async fn install_named(
@@ -1268,10 +1289,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
                 BTreeMap::new()
             };
             let filter_bytes = filter.map(|files| optional_missing_bytes(&check, &files));
-            let flash_extra = extra.map(|(id, files)| {
-                let missing_bytes = optional_missing_bytes(&check, &files);
-                json!({"id":id, "ready":missing_bytes == 0, "missing_bytes":missing_bytes})
-            });
+            let flash_extra = extra.map(|(id, files)| (id, optional_missing_bytes(&check, &files)));
             (plan, missing, bytes, names, runtime_installed, weights_installed, filter_bytes, flash_extra)
         }).await;
         let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed, filter_bytes, flash_extra)) = status else {
@@ -1306,8 +1324,8 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
             "vram_gb":p.set.vram_gb, "recommended":p.recipe.recommended, "advanced":p.set.advanced,
             "catalogue_sequence":p.snapshot.sequence(),"download":progress.download,"installing":installing
         });
-        if let Some(extra) = flash_extra {
-            profile["flash_extra"] = extra;
+        if let Some((id, missing_bytes)) = flash_extra {
+            profile["flash_extra"] = progress.flash_extra_status(id, missing_bytes);
         }
         profiles.push(profile);
     }
@@ -1484,18 +1502,28 @@ mod flash_extra_tests {
         let root = tempfile::tempdir().unwrap();
         let dl = Downloader::new(root.path().join("models"));
         let shared = Downloader::new(root.path().join("shared"));
-        for (engine, id) in [(audio_cpp_music::ENGINE, "hoppou_v3"), (ACEMUSIC, "tokenizer")] {
+        for (engine, id, other) in [
+            (audio_cpp_music::ENGINE, "hoppou_v3", "tokenizer"),
+            (ACEMUSIC, "tokenizer", "hoppou_v3"),
+        ] {
             let p = profile(engine, with_extras());
             let plan = p.resolve(&dl, Build::Cpu).unwrap();
             assert_eq!(plan.runtime_key, machine(Build::Cpu));
             let files = p.flash_extra_assets(&dl, &plan, id).unwrap();
-            assert!(p.progress(&shared, &dl).await.base_ready(&[]));
+            let bytes = optional_missing_bytes(&dl, &files);
+            let idle = p.progress(&shared, &dl).await;
+            assert!(idle.base_ready(&[]));
+            assert_eq!(idle.flash_extra_status(id, bytes)["installing"], false);
 
             // Registration is synchronous; leaving the futures unpolled keeps both checks offline.
             let reinstall = dl.queue_set(p.scope(), plan.assets);
             let base = p.progress(&shared, &dl).await;
             assert!(base.installing());
             assert!(!base.base_ready(&[]));
+            assert_eq!(base.flash_extra_status(id, bytes)["installing"], false);
+            assert!(matches!(p.cancel_flash_extra(&dl, id).await,
+                Ok(Json(result)) if result == json!({"cancelled":false})));
+            assert!(dl.active_for(&p.scope()).await.is_some_and(|d| !d.done));
             drop(reinstall);
 
             let install = dl.queue_set(p.extra_scope(), files);
@@ -1503,10 +1531,22 @@ mod flash_extra_tests {
             assert!(extra.installing());
             assert!(extra.base_ready(&[]));
             assert!(!extra.base_ready(&["Missing weight"]));
+            assert_eq!(extra.flash_extra_status(id, bytes),
+                json!({"id":id, "ready":false, "missing_bytes":bytes, "installing":true}));
+            assert_eq!(extra.flash_extra_status(id, 0)["installing"], true);
             assert_eq!(extra.download.unwrap().scope, Some(p.scope()));
-            assert!(dl.cancel_for(&p.extra_scope()).await);
+            for invalid in ["", "unknown", other] {
+                assert!(matches!(p.cancel_flash_extra(&dl, invalid).await,
+                    Err((StatusCode::BAD_REQUEST, _))));
+                assert!(dl.active_for(&p.extra_scope()).await.is_some_and(|d| !d.done));
+            }
+            assert!(matches!(p.cancel_flash_extra(&dl, id).await,
+                Ok(Json(result)) if result == json!({"cancelled":true})));
             drop(install);
-            assert!(!p.progress(&shared, &dl).await.installing());
+            let finished = p.progress(&shared, &dl).await;
+            assert!(finished.download.as_ref().is_some_and(|d| d.done));
+            assert!(!finished.installing());
+            assert_eq!(finished.flash_extra_status(id, bytes)["installing"], false);
         }
     }
 
@@ -1567,6 +1607,7 @@ mod flash_extra_tests {
             }
             p.recipe.family = "other".into();
             assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+            assert!(matches!(p.cancel_flash_extra(&dl, id).await, Err((StatusCode::BAD_REQUEST, _))));
             p.recipe.family = "ace_music".into();
             plan.exe = None;
             assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
