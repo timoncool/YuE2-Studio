@@ -278,7 +278,8 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
       const number = (key: Control, raw: unknown) => {
         if (typeof raw === 'number' && Number.isFinite(raw)) controls[key] = String(raw);
       };
-      number('duration_seconds', savedSongDuration(saved));
+      const duration = savedSongDuration(saved);
+      number('duration_seconds', duration);
       number('steps', saved.steps ?? saved.inference_steps);
       const seed = typeof saved.seed === 'string' || (typeof saved.seed === 'number' && Number.isFinite(saved.seed))
         ? generationSeedText(saved.seed) : '';
@@ -297,6 +298,11 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
         }
         if (source === 'audio.cpp' && id === audioCppYueProfile) {
           number('lyrics_guidance_scale', controls.parameters?.lyrics_guidance_scale ?? saved.lyrics_guidance_scale);
+          // A complete render can be shorter than the one-second minimum for a new performance.
+          if (controls.parameters?.semantic_mode === 'complete' && duration !== undefined && duration < 1
+            && !(typeof saved.semantic_tokens === 'string' && saved.semantic_tokens.trim())) {
+            delete controls.duration_seconds;
+          }
         }
         controls.output_format = miniMaxOutputFormat(saved.output_format);
       }

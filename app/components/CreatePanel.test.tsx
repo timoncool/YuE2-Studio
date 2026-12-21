@@ -5965,7 +5965,7 @@ it('only renders complete audio.cpp YuE2 codes when supplied, otherwise reuses a
   const parameters = { semantic_mode: 'complete', lyrics_guidance_scale: 0 };
   const song = {
     title: 'Take', ditModel: 'audio.cpp', style: 'piano', lyrics: 'Morning',
-    generationParams: { music_source, cot: 'off', parameters },
+    generationParams: { music_source, cot: 'off', parameters, duration_seconds: 0.08 },
   } as Song;
   const supplied = { ...song, generationParams: { ...song.generationParams,
     semantic_tokens: '0,32767', abc_sampling: { top_k: 2 }, semantic_sampling: { top_k: 4 } } } as Song;
@@ -5974,7 +5974,7 @@ it('only renders complete audio.cpp YuE2 codes when supplied, otherwise reuses a
   expect(listField('Score variety')).toBeNull();
   expect(listField('Performance')).toBeNull();
   click(buttonNamed('create')!);
-  expect(sent[0]).toMatchObject({ music_source, cot: 'off', semantic_tokens: '0,32767', parameters });
+  expect(sent[0]).toMatchObject({ music_source, cot: 'off', semantic_tokens: '0,32767', parameters, duration_seconds: 0.08 });
   expect(sent[0]).not.toHaveProperty('abc_sampling');
   expect(sent[0]).not.toHaveProperty('semantic_sampling');
 
@@ -5983,7 +5983,16 @@ it('only renders complete audio.cpp YuE2 codes when supplied, otherwise reuses a
   expect(listField('Performance')?.value).toBe('Model default');
   click(buttonNamed('create')!);
   expect(sent[1]).not.toHaveProperty('semantic_tokens');
+  expect(sent[1]).not.toHaveProperty('duration_seconds');
   expect(sent[1].parameters).toEqual({ lyrics_guidance_scale: 0 });
+
+  const oneSecond = { ...song, generationParams: { ...song.generationParams, duration_seconds: 1 } } as Song;
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song: oneSecond, timestamp: 3 } })));
+  await flush();
+  click(buttonNamed('create')!);
+  expect(sent[2]).not.toHaveProperty('semantic_tokens');
+  expect(sent[2].duration_seconds).toBe(1);
+  expect(sent[2].parameters).toEqual({ lyrics_guidance_scale: 0 });
 });
 
 it('keeps audio.cpp YuE2 sampling on engine switches but clears it on reuse from HOT-Step', async () => {
