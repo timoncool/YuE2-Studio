@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import {
-  applyFlashRecordingPreset, defaultsForFlashRecordings, flashRecordingSettings,
+  applyFlashRecordingPreset, defaultsForFlashRecordings, flashRecordingDataset, flashRecordingSettings,
 } from './flashRecordingSettings';
+import type { DatasetItem } from './training';
 
 const lm = defaultsForFlashRecordings('lm');
 const dit = defaultsForFlashRecordings('dit');
@@ -70,7 +71,7 @@ test.each([0, -1, 1.5, NaN, Infinity, max + 1])('invalid track count %s', tracks
 
 test.each([
   ['rank', 1, max], ['steps', 1, max], ['save_every', 1, max], ['warmup', 0, max],
-  ['stats_every', 0, max], ['seed', 0, Number.MAX_SAFE_INTEGER], ['window', 2, max],
+  ['stats_every', 0, max], ['seed', 0, 4294967295], ['window', 2, max],
   ['chunk', 1, max], ['depth', 1, 3], ['score_window', 2, max], ['score_every', 2, max],
   ['accum', 1, max], ['lokr_dim', 0, 65536], ['lokr_factor', 1, 65536],
 ] as const)('integer bounds for %s', (field, min, limit) => {
@@ -108,6 +109,66 @@ test.each(['lr', 'alpha', 'wd'])('float32 range for %s', field => {
   expect(flashRecordingSettings({ ...lm, [field]: 0 }, 1).ok).toBe(field === 'wd');
   expect(flashRecordingSettings({ ...lm, [field]: 2 ** -149 }, 1).ok).toBe(true);
 });
+
+const limits = { max_seconds: 120, frames_per_second: 10, dit_min_frames: 8 };
+const recording: DatasetItem = Object.freeze({
+  id: '1', title: 'River', artist: 'Singer', lyrics_source: '', style: 'slow Folk song',
+  lyrics: 'By the river', instrumental: false, file: 'River.WaV', seconds: 51.2,
+  source: 'River.mp3', lyrics_state: 'done', style_state: 'done',
+} as const);
+
+test('LM counts exact caption matches and sums floored lengths before holdout in dataset order', () => {
+  const items = [
+    recording,
+    { ...recording, id: '2', style: 'slow folk song', seconds: NaN },
+    { ...recording, id: '3', style: 'Folk song', seconds: 0 },
+    { ...recording, id: '4', seconds: 60.19 },
+    { ...recording, id: '5', seconds: limits.max_seconds },
+  ];
+  const draft = { ...lm, caption_filter: ' Folk ' };
+  expect(flashRecordingDataset(items, limits, draft)).toEqual({ tracks: 3, tokens: 2313, invalid: null });
+  expect(flashRecordingDataset(items, limits, { ...draft, holdout: 1 }))
+    .toEqual({ tracks: 3, tokens: 1113, invalid: null });
+  expect(flashRecordingDataset(items, limits, { ...draft, caption_filter: 'rock' }))
+    .toEqual({ tracks: 0, tokens: 0, invalid: null });
+});
+
+test.each([-1, 0.5, NaN, 1, 2])('invalid holdout %s leaves no token budget', holdout => {
+  expect(flashRecordingDataset([recording], limits, { ...lm, holdout }))
+    .toEqual({ tracks: 1, tokens: 0, invalid: null });
+});
+
+test('reports the first invalid recording even in holdout and counts all matches', () => {
+  const blank = { ...recording, id: '2', lyrics: ' \n ' };
+  const items = [recording, blank, { ...recording, id: '3', seconds: -1 }];
+  const result = flashRecordingDataset(items, limits, { ...lm, holdout: 2 });
+  expect(result).toEqual({ tracks: 3, tokens: 0, invalid: blank });
+  expect(result.invalid).toBe(blank);
+  expect(flashRecordingDataset([{ ...blank, instrumental: true }], limits, lm))
+    .toEqual({ tracks: 1, tokens: 512, invalid: null });
+});
+
+test.each([NaN, Infinity, -1, 0, 51.199, 120.001])('rejects LM duration %s without clipping', seconds => {
+  const item = { ...recording, seconds };
+  expect(flashRecordingDataset([item], limits, lm)).toEqual({ tracks: 1, tokens: 0, invalid: item });
+});
+
+test('DiT uses its own frame minimum, ignores LM holdout and never budgets tokens', () => {
+  const item = { ...recording, seconds: 0.8 };
+  expect(flashRecordingDataset([item], limits, { ...dit, holdout: 1 }))
+    .toEqual({ tracks: 1, tokens: 0, invalid: null });
+  const short = { ...item, seconds: 0.799 };
+  expect(flashRecordingDataset([short], limits, dit).invalid).toBe(short);
+  const blank = { ...recording, style: ' \t ', instrumental: true };
+  expect(flashRecordingDataset([blank], limits, dit).invalid).toBe(blank);
+});
+
+test.each(['', '.wav', 'song.mp3', 'x.wav.txt', 'a/b.wav', 'a\\b.wav', 'c:x.wav', 'a\0b.wav'])(
+  'rejects invalid recording name %s', file => {
+    const item = { ...recording, file };
+    expect(flashRecordingDataset([item], limits, lm).invalid).toBe(item);
+  },
+);
 
 test('LM presets use current budget and leave unrelated settings intact', () => {
   const draft = Object.freeze({ ...lokr, window: 256, score_every: 2, lr: 0.001 });

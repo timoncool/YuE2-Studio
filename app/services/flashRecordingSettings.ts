@@ -1,4 +1,5 @@
 import { flashPresetEdits, type FlashPresetId } from './flashTrainingPresets';
+import type { DatasetItem, TrainingState } from './training';
 
 type Target = 'lm' | 'dit';
 type Adapter = 'lora' | 'dora' | 'lokr';
@@ -54,6 +55,27 @@ function positiveFloat(value: number): boolean {
   return Number.isFinite(value) && Math.fround(value) > 0 && Number.isFinite(Math.fround(value));
 }
 
+export function flashRecordingDataset(
+  items: DatasetItem[], limits: NonNullable<TrainingState['flash_limits']>, draft: FlashRecordingDraft,
+): { tracks: number; tokens: number; invalid: DatasetItem | null } {
+  const selected = items.filter(item => item.style.includes(draft.caption_filter));
+  const tracks = selected.length;
+  const minimum = draft.target === 'lm' ? draft.window : limits.dit_min_frames;
+  const trainingTracks = draft.target === 'lm' && integer(draft.holdout) && draft.holdout < tracks
+    ? tracks - draft.holdout : 0;
+  let tokens = 0;
+  for (const [index, item] of selected.entries()) {
+    const frames = Math.floor(item.seconds * limits.frames_per_second);
+    if (!item.style.trim() || (!item.instrumental && !item.lyrics.trim())
+      || !Number.isFinite(item.seconds) || item.seconds <= 0 || item.seconds > limits.max_seconds
+      || !(frames >= minimum) || !/^[^/\\:\0]+\.wav$/i.test(item.file)) {
+      return { tracks, tokens: 0, invalid: item };
+    }
+    if (index < trainingTracks) tokens += frames;
+  }
+  return { tracks, tokens, invalid: null };
+}
+
 export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: number) {
   const {
     target, adapter_type, rank, alpha, lr, wd, steps, save_every, warmup, window,
@@ -73,7 +95,7 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
   if (!integer(save_every, 1)) fields.push('save_every');
   if (!integer(warmup)) fields.push('warmup');
   if (!integer(window, target === 'lm' ? 2 : 8)) fields.push('window');
-  if (!integer(seed, 0, Number.MAX_SAFE_INTEGER)) fields.push('seed');
+  if (!integer(seed, 0, 4294967295)) fields.push('seed');
   if (!integer(stats_every)) fields.push('stats_every');
   if (typeof caption_filter !== 'string' || caption_filter.includes('\0')) fields.push('caption_filter');
 
