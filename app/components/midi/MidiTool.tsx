@@ -10,13 +10,13 @@ import { mapNativeLibrarySong } from '../../services/nativeLibrary';
 import type { NativeLibrarySong } from '../../types';
 import { MidiEditor } from './MidiEditor';
 import { MidiPlayer, type HeardNote } from './MidiPlayer';
+import { MuscriptorFields, muscriptorOptions, type MuscriptorDraft } from './MuscriptorFields';
 import { WorkProgress } from '../WorkProgress';
 import { ManualRuntimeArchive, type RuntimeArchive } from '../ManualDownloads';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { PrimaryButton, SecondaryButton } from '../kit/Buttons';
 import { Notice } from '../kit/Notice';
 import { ActionReason, ActionRow, ToolCard, ToolState } from '../kit/ToolCard';
-import { FieldLabel } from '../kit/FieldLabel';
 import { ToolModelPicker } from '../ToolModelPicker';
 import { errorNoteStrings } from '../../i18n/errorNote';
 import { toolsPageStrings } from '../../i18n/toolsPage';
@@ -83,6 +83,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const statusRevision = useRef(0);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
+  const [draft, setDraft] = useState<MuscriptorDraft>({});
   const [loadedMidi, setLoadedMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
   const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
   const [statusError, setStatusError] = useState<Failure | null>(null);
@@ -131,6 +132,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
 
   useEffect(() => {
     activeSongId.current = songId;
+    setDraft({});
     setLoadedMidi(null);
     setDeleteSongId(null);
     setEditingSongId(null);
@@ -204,11 +206,6 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
     }
   };
 
-  const transcribe = () => {
-    setLiveNotes([]);
-    void post('/v1/midi/transcribe', { song_id: songId, size: chosen });
-  };
-
   const remove = async (targetSongId: string) => {
     setRemoveError(null);
     try {
@@ -263,6 +260,15 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const missingSize = missingBytes && missingBytes > 0 ? formatSize(missingBytes, language) : undefined;
   const sizeName = tt(`midiSize_${chosen}`);
   const sung = chosen === 'vocal';
+  const locked = running || busy || batchActive;
+  const ready = runtimeAvailable && chosenInstalled && !download;
+  const muscriptor = ready && !sung ? muscriptorOptions(draft) : undefined;
+  const canTranscribe = ready && Boolean(songId) && !locked && muscriptor !== null;
+  const transcribe = () => {
+    if (!canTranscribe) return;
+    setLiveNotes([]);
+    void post('/v1/midi/transcribe', { song_id: songId, size: chosen, muscriptor });
+  };
   const modelName = sung ? 'ROSVOT' : `MuScriptor (${sizeName.toLowerCase()})`;
   const bytesText = (bytes: number) => formatSize(bytes, language);
   const reason = !songId ? page.chooseTrack : null;
@@ -295,7 +301,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
       <ActionRow>
         {reason && <ActionReason>{reason}</ActionReason>}
         {running && <SecondaryButton onClick={() => void post('/v1/midi/cancel', {})}><Square size={12} /> {t('midiStop')}</SecondaryButton>}
-        <PrimaryButton onClick={transcribe} disabled={!runtimeAvailable || Boolean(reason) || running || busy || batchActive}>
+        <PrimaryButton onClick={transcribe} disabled={!canTranscribe}>
           {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
           {songMidi ? t('midiAgain') : t('midiStart')}
         </PrimaryButton>
@@ -380,6 +386,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               <SecondaryButton disabled={running} onClick={() => setSize('vocal')}>{tt('midiPickVocalAction')}</SecondaryButton>
             </p>
           )} />
+        {ready && !sung && <MuscriptorFields value={draft} onChange={setDraft} disabled={locked} />}
       </ToolCard>
       {deleteSongId !== null && deleteSongId === songMidi?.songId && (
         <ConfirmDialog isOpen title={page.midiDeleteTitle} message={page.midiDeleteMessage} confirmLabel={page.midiDelete}
