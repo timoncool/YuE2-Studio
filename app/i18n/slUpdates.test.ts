@@ -6,8 +6,10 @@ import { updateHintStrings, updateRuntimeLabel } from './updateHints';
 
 describe('Slovenian settings and component updates', () => {
   it('covers every English key and preserves placeholders', () => {
+    const { separatorHint: hintsEn, ...en } = settingsTails.en;
+    const { separatorHint: hintsSl, ...sl } = settingsTails.sl;
     const tables: Record<'en' | 'sl', Record<string, string>>[] = [
-      settingsTails, ruFixSettings, signedUpdateStrings, updateHintStrings,
+      { en, sl }, { en: hintsEn, sl: hintsSl }, ruFixSettings, signedUpdateStrings, updateHintStrings,
     ];
     for (const { en, sl } of tables) {
       expect(Object.keys(sl).sort()).toEqual(Object.keys(en).sort());

@@ -49,6 +49,7 @@ export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; r
   }
   if (url.username || url.password) return null;
 
+  const { url: address, path } = archive;
   const model = manualModel[language];
   const hint = archive.kind === 'model' ? model.hint : t('manualRuntimeHint');
   const instructions = hint.replace('{retry}', () => retryLabel ?? t('download'));
@@ -56,11 +57,11 @@ export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; r
     return (
       <div className="min-w-0 space-y-3 rounded-lg border border-zinc-200 p-3 text-xs leading-5 text-zinc-700 [overflow-wrap:anywhere] dark:border-white/10 dark:text-zinc-200">
         <p>{instructions}</p>
-        <ModelDetail kit={kit} label={url.hostname} copyLabel={model.copyUrl} value={archive.url}>
-          <a href={archive.url} className="block break-all font-mono text-pink-700 hover:underline dark:text-pink-400">{archive.url}</a>
+        <ModelDetail kit={kit} label={url.hostname} copyLabel={model.copyUrl} value={address}>
+          <a href={address} className="block break-all font-mono text-pink-700 hover:underline dark:text-pink-400">{address}</a>
         </ModelDetail>
-        <ModelDetail kit={kit} label={model.path} copyLabel={model.copyPath} value={archive.path}>
-          <code className="block whitespace-pre-wrap break-all">{archive.path}</code>
+        <ModelDetail kit={kit} label={model.path} copyLabel={model.copyPath} value={path}>
+          <code className="block whitespace-pre-wrap break-all">{path}</code>
         </ModelDetail>
         <ModelDetail kit={kit} label={t('manualSize').replace('{bytes}', archive.bytes.toLocaleString())} copyLabel={model.copySize} value={String(archive.bytes)} />
         <ModelDetail kit={kit} label="SHA-256" copyLabel={model.copyHash} value={archive.sha256}>
@@ -72,11 +73,11 @@ export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; r
   return (
     <div className="space-y-1 rounded-lg border border-zinc-200 p-3 text-[11px] leading-5 dark:border-white/10">
       <p className="text-zinc-700 dark:text-zinc-200">{instructions}</p>
-      <Address kit={kit} label={url.hostname} url={archive.url} />
+      <Address kit={kit} label={url.hostname} url={address} />
       <div className="flex items-start gap-2">
         <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">{t('manualFolder')}</span>
-        <code className="min-w-0 flex-1 break-all">{archive.path}</code>
-        <CopyButton kit={kit} value={archive.path} />
+        <code className="min-w-0 flex-1 break-all">{path}</code>
+        <CopyButton kit={kit} value={path} />
       </div>
     </div>
   );
