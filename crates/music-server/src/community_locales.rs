@@ -126,7 +126,24 @@ fn open_locale(directory: &FsPath, language: &str) -> Option<File> {
         options.custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK);
     }
     let file = options.open(path).ok()?;
-    valid_file(&file.metadata().ok()?).then_some(file)
+    if !valid_file(&file.metadata().ok()?) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file keeps the handle live and info is a valid writable output buffer.
+        let result = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        if result == 0 || info.nNumberOfLinks != 1 {
+            return None;
+        }
+    }
+    Some(file)
 }
 
 fn read_strings(root: &FsPath, language: &str) -> Option<BTreeMap<String, String>> {
@@ -301,7 +318,7 @@ mod tests {
         assert_eq!(response(&root, "ru"), json!({"language":"ru","strings":{}}));
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn refuses_a_hard_linked_file() {
         let (root, path) = locale_path();
