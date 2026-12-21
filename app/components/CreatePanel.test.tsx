@@ -5817,6 +5817,154 @@ it('restores HOT-Step ACE-Step Turbo with text generation and its saved settings
   expect(sent.at(-1)?.cover_of).toBeUndefined();
 });
 
+describe('optional HOT-Step Flash hiss reduction', () => {
+  const catalogue = '/v1/music/native/hotstep/profiles';
+  const model = 'ace-flash';
+  const install = `/v1/music/native/hotstep/${model}/install`;
+  const writes: string[] = [];
+  let nativeReads: number;
+  let pendingInstall: Promise<Response> | undefined;
+  let state: 'missing' | 'failed' | 'installing' | 'ready';
+
+  function renderFlash(id = model, timestamp = 1) {
+    const song = { title: 'Take', ditModel: 'hotstep', style: 'funk', lyrics: 'Sunrise',
+      generationParams: { music_source: { kind: 'native', engine: 'hotstep', model: id }, parameters: { hissy_strength: 0.3 } },
+    } as Song;
+    act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp } })));
+  }
+
+  beforeEach(() => {
+    queryClient.clear();
+    writes.length = 0;
+    nativeReads = 0;
+    pendingInstall = undefined;
+    state = 'missing';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' || init?.method === 'DELETE') {
+        writes.push(`${init.method} ${url} ${init.body}`);
+        if (init.method === 'POST' && pendingInstall) return pendingInstall;
+        if (state === 'failed') return Response.json({ error: 'No space' }, { status: 409 });
+        state = init.method === 'DELETE' ? 'missing' : 'ready';
+        return Response.json({ ready: true });
+      }
+      if (url !== catalogue) return Response.json({});
+      if (!new Headers(init?.headers).has('x-hub-skip')) nativeReads++;
+      const installing = state === 'installing';
+      const ready = state === 'ready';
+      const recipe = { ...nightNative, family: 'ace_music', title: 'ACE Flash', abc: false, adapter_runtime: 'flash-corpus',
+        fields: [...nightNative.fields, ...(ready ? [{ key: 'hissy_strength', type: 'number', control: 'slider',
+          min: 0, max: 1, step: 0.1, default: 0, label: { en: 'Hiss strength' } }] : [])] };
+      return Response.json({ engine: 'hotstep', engine_installed: true, profiles: [
+        { id: model, recipe, ready: !installing, installing, missing: [], adapters: ['soft'], installable: true,
+          install_path: install, hissyfilter: { ready, missing_bytes: ready ? 0 : 100000000 } },
+        { id: 'legacy', recipe: { ...recipe, variant: 'Legacy' }, ready: true, missing: [], installable: true,
+          install_path: '/v1/music/native/hotstep/legacy/install' },
+      ] });
+    }));
+  });
+
+  it('generates without the filter, downloads it separately and uses the returned slider', async () => {
+    renderFlash();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('Hiss reduction')).toBeDefined(); });
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty('parameters.hissy_strength');
+    click(buttonNamed('Hiss reduction')!);
+    const slider = 'input[type="range"][aria-label="Hiss strength"]';
+    await vi.waitFor(async () => { await flush(); expect(field(slider)).toBeTruthy(); });
+    expect(writes).toEqual([`POST ${install}?hissyfilter=true ${JSON.stringify({ model })}`]);
+    expect(sent).toHaveLength(1);
+    type(field(slider)!, '0.7');
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)?.parameters).toMatchObject({ hissy_strength: 0.7 });
+  });
+
+  it('keeps generation available on rejection and hides the offer for LoRA and legacy profiles', async () => {
+    state = 'failed';
+    renderFlash();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('Hiss reduction')).toBeDefined(); });
+    click(buttonNamed('Hiss reduction')!);
+    await flush();
+    expect(writes).toHaveLength(1);
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    chooseOption('Adapter', 'soft');
+    expect(buttonNamed('Hiss reduction')).toBeUndefined();
+    renderFlash('legacy', 2);
+    await flush();
+    expect(buttonNamed('Hiss reduction')).toBeUndefined();
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)?.music_source).toMatchObject({ model: 'legacy' });
+  });
+
+  it('keeps cancellation when LoRA is selected before the install request returns', async () => {
+    let confirmInstall!: (response: Response) => void;
+    pendingInstall = new Promise(resolve => { confirmInstall = resolve; });
+    renderFlash();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('Hiss reduction')).toBeDefined(); });
+    click(buttonNamed('Hiss reduction')!);
+    chooseOption('Adapter', 'soft');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    state = 'installing';
+    confirmInstall(Response.json({ installing: true }));
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')).toBeDefined(); });
+    click(buttonNamed('cancelDownload')!);
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')).toBeUndefined(); });
+    expect(writes).toEqual([
+      `POST ${install}?hissyfilter=true ${JSON.stringify({ model })}`,
+      `DELETE /v1/music/native/hotstep/install ${JSON.stringify({ model })}`,
+    ]);
+    expect(buttonNamed('Hiss reduction')).toBeUndefined();
+  });
+
+  it('does not refresh an active profile from a stale idle catalogue while settings are folded', async () => {
+    localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
+    queryClient.setQueryData(['catalogue', catalogue], { models: [
+      { id: model, ready: true, installing: false, hissyfilter: { ready: false, missing_bytes: 100000000 } },
+    ] });
+    state = 'installing';
+    renderFlash();
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
+    expect(nativeReads).toBe(1);
+  });
+
+  it.each(['ready', 'missing'] as const)('restores generation when a folded filter download ends: %s', async terminal => {
+    state = 'installing';
+    renderFlash();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')).toBeDefined(); });
+    const card = host.querySelector('[data-create-field="parameters"]')!.parentElement!.parentElement!;
+    click(card.querySelector('button[aria-expanded="true"]')!);
+    expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
+    state = terminal;
+    await vi.waitFor(async () => {
+      await flush();
+      expect(nativeReads).toBe(2);
+      expect(buttonNamed('create')?.disabled).toBe(false);
+      expect(createHeld()).toBe(false);
+    }, { timeout: 3000 });
+    expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    if (terminal === 'ready') expect(sent[0].parameters).toMatchObject({ hissy_strength: 0.3 });
+    else expect(sent[0]).not.toHaveProperty('parameters.hissy_strength');
+  });
+
+  it('shows one cancellation during a filter download even with LoRA and restores generation', async () => {
+    state = 'installing';
+    renderFlash();
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')).toBeDefined(); });
+    chooseOption('Adapter', 'soft');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    click(buttonNamed('cancelDownload')!);
+    await vi.waitFor(async () => { await flush(); expect(buttonNamed('cancelDownload')).toBeUndefined(); });
+    expect(writes).toEqual([`DELETE /v1/music/native/hotstep/install ${JSON.stringify({ model })}`]);
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)?.parameters).toMatchObject({ adapter: 'soft' });
+  });
+});
+
 it('restores HOT-Step cover source and lead sheet from a saved take', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/native/hotstep/profiles' ? {
     engine: 'hotstep', engine_installed: true,

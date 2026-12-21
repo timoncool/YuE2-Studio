@@ -43,6 +43,7 @@ export interface SetDownload {
 }
 
 export interface NativeProfile {
+  hissyfilter?: { ready: boolean; missing_bytes: number } | null;
   lyrics_guidance?: boolean;
   recipe?: MusicRecipe;
   install_path?: string | null;

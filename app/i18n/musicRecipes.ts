@@ -63,6 +63,18 @@ export const offlineAdapterHint: Record<Language | 'sl', string> = {
   sl: 'LoRA potrebuje CUDA in orodja Flash pod Treniranje. Namestitev ne začne treniranja.',
 };
 
+export const hissReduction: Record<Language | 'sl', string> = {
+  en: 'Hiss reduction',
+  ru: 'Подавление шипения',
+  de: 'Rauschminderung',
+  ja: 'ヒスノイズ低減',
+  zh: '嘶声抑制',
+  ko: '히스 노이즈 감소',
+  pt: 'Redução de chiado',
+  hu: 'Sziszegéscsökkentés',
+  sl: 'Zmanjšanje šuma',
+};
+
 export const offlineHissHint: Record<Language | 'sl', string> = {
   en: 'Hiss reduction is unavailable with LoRA.',
   ru: 'С LoRA очистка шипения недоступна.',

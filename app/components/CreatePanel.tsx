@@ -10,7 +10,7 @@ import { rvcApplyStrings } from '../i18n/rvcApply';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
+import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry, type CatalogueModel } from '../services/studioQueries';
 import { hasSungLines, karaokeReason, recogniseLyricsFrom } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
 import { enginePauseStrings } from '../i18n/enginePause';
@@ -116,7 +116,7 @@ import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
-import { recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
+import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
 import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
 import { modelInstallPath } from './ModelRows';
@@ -459,8 +459,9 @@ const Card: React.FC<{
   fold?: string;
   foldedByDefault?: boolean;
   foldState?: [boolean, React.Dispatch<React.SetStateAction<boolean>>];
+  keepMounted?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, icon, actions, fold, foldedByDefault, foldState, children }) => {
+}> = ({ title, icon, actions, fold, foldedByDefault, foldState, keepMounted, children }) => {
   // a card folded by default is kept open by an "!id" entry in the same list, any other card is kept folded by its id
   const keptState = () => (fold ? (foldedByDefault ? !keptFolded().includes(`!${fold}`) : keptFolded().includes(fold)) : false);
   const localFoldState = useState(keptState);
@@ -498,6 +499,7 @@ const Card: React.FC<{
         )}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
+      {keepMounted && <div hidden={folded} className="px-3 pt-3 empty:hidden">{keepMounted}</div>}
       {!folded && <div className="p-3">{children}</div>}
     </div>
   );
@@ -696,6 +698,25 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const recipeAutoDuration = parameters?.auto_duration === true;
   const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
+  const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
+  const filter = nativeEngine === 'hotstep' && recipe?.family === 'ace_music' && native.profile?.installable === true
+    && recipeInstall === `/v1/music/native/hotstep/${native.profile.id}/install` ? native.profile.hissyfilter : undefined;
+  const filterMissing = filter?.ready === false && Number.isSafeInteger(filter.missing_bytes) && filter.missing_bytes >= 0;
+  const filterInstalling = filterMissing && native.profile?.installing === true && native.profile.missing?.length === 0;
+  const offlineAdapter = recipe?.adapter_runtime === 'flash-corpus' && Boolean(parameters?.adapter);
+  const refreshAfterFilter = useEffectEvent(native.refresh);
+  useEffect(() => {
+    if (!filterInstalling) return;
+    // Only a new catalogue read can confirm cancellation or failure, not a cached idle row.
+    const cache = queryClient.getQueryCache();
+    const queryKey = ['catalogue', hotstepCatalogue];
+    return cache.subscribe(event => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
+        event.query !== cache.find({ queryKey, exact: true })) return;
+      const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === native.selectedId);
+      if (row?.ready && !row.installing && row.hissyfilter?.ready === false) refreshAfterFilter();
+    });
+  }, [filterInstalling, native.selectedId]);
   const nativeSets = musicEngine === 'acestep-cpp' || musicEngine === 'minimaxmusic-cpp';
   const audioCppYue = audioCpp && native.profile?.id === audioCppYueProfile;
   const audioCppAce = audioCpp && native.profile?.id === audioCppAceProfile;
@@ -4214,7 +4235,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {native.profile?.status === 'experimental' && <p className="text-xs">{nativeStrings.experimental}</p>}
                     {native.profile && !native.ready && !nativeSets && !native.profile.installable &&
                       <p role="status" className="text-xs">{nativeStrings.unavailable}</p>}
-                    {recipeInstall && native.profile?.installable && !native.ready &&
+                    {recipeInstall && native.profile?.installable && !native.ready && !filterInstalling &&
                       <AudioCppModelInstall key={native.profile.id} model={native.profile.id} bytes={native.profile.missing_bytes ?? native.profile.total_bytes}
                         target={{ catalogue: managedRecipe(nativeEngine) ? recipeCatalogue(nativeEngine) : '/v1/music/native/hotstep/profiles', installPath: recipeInstall, label: `${recipe.title} · ${recipe.variant}` }}
                         language={language} onInstalled={refreshNativeChoice} />}
@@ -4378,7 +4399,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 adapters={native.profile?.adapters ?? []} control={CONTROL} language={language} />}
               {(nativeEngine && native.profile && !packedYue && !recipe?.abc && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
               {nativeEngine && (native.profile || native.originalModels) && (
-                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover}>
+                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover}
+                  keepMounted={recipeInstall && native.profile && filterMissing && (filterInstalling || native.ready) &&
+                    <AudioCppModelInstall key={`hissyfilter:${native.profile.id}`} secondary model={native.profile.id}
+                      canInstall={!offlineAdapter} bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
+                      target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   <div data-create-field="parameters">
                   {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile?.adapters ?? []}
                     adapterSlots={native.profile?.adapter_slots}
