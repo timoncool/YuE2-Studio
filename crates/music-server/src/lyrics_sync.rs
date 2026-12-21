@@ -604,6 +604,7 @@ pub struct SyncStatus {
 
 pub struct LyricsSync {
     downloader: Downloader,
+    catalogue: fn() -> Vec<&'static Asset>,
     /// Where the music engine's CUDA libraries are, which transcribe.cpp's CUDA builds import: its cuBLAS folder, and
     /// its own folder with CUDA 12's runtime.
     cuda_libraries: std::sync::OnceLock<Vec<PathBuf>>,
@@ -613,7 +614,12 @@ pub struct LyricsSync {
 
 impl LyricsSync {
     pub fn new(data_root: &Path) -> Self {
-        Self { downloader: Downloader::new(data_root.join("karaoke")), cuda_libraries: std::sync::OnceLock::new(), acpp: std::sync::OnceLock::new() }
+        Self {
+            downloader: Downloader::new(data_root.join("karaoke")),
+            catalogue: assets,
+            cuda_libraries: std::sync::OnceLock::new(),
+            acpp: std::sync::OnceLock::new(),
+        }
     }
 
     /// The folders of the CUDA libraries the music engine runs on: transcribe.cpp's CUDA builds take links to them.
@@ -759,7 +765,7 @@ impl LyricsSync {
     }
 
     pub fn installed_models(&self) -> Vec<&'static Asset> {
-        assets()
+        (self.catalogue)()
             .into_iter()
             .filter(|asset| asset.kind == AssetKind::Model && self.downloader.is_installed(asset))
             .collect()
@@ -825,7 +831,10 @@ impl LyricsSync {
 
     /// Whether every one of these downloads is installed at today's pin.
     fn pinned(&self, ids: &[&str]) -> bool {
-        ids.iter().all(|id| asset(id).is_some_and(|asset| self.downloader.is_installed(asset)))
+        let catalogue = (self.catalogue)();
+        ids.iter().all(|id| {
+            catalogue.iter().copied().find(|asset| asset.id == *id).is_some_and(|asset| self.downloader.is_installed(asset))
+        })
     }
 
     /// Binds `ort` to the studio's processor runtime - once per process, before
@@ -866,7 +875,7 @@ impl LyricsSync {
             whisper_model: config.whisper_model.clone(),
             openrouter_model: config.openrouter_model.clone(),
             installed_models: self.installed_models().iter().map(|asset| asset.id.to_string()).collect(),
-            assets: self.downloader.status_of(&assets().into_iter().copied().collect::<Vec<Asset>>()),
+            assets: self.downloader.status_of(&(self.catalogue)().into_iter().copied().collect::<Vec<Asset>>()),
             active_download: self.downloader.active_for("karaoke").await,
             restart_to_apply: self.restart_to_apply(),
         }
@@ -1839,6 +1848,26 @@ mod tests {
 
     #[tokio::test]
     async fn qwen_incomplete_pair_cannot_start_single_or_batch_recognition() {
+        const ASR: Asset = Asset {
+            id: QWEN_ASR,
+            label: "Qwen3 ASR",
+            kind: AssetKind::Model,
+            url: "https://example.invalid/asr.gguf",
+            relative_path: QWEN_ASR_PATH,
+            bytes: 4,
+            unzip_into: None,
+            marker: "",
+            pick: &[],
+            vram_gb: None,
+            note: "",
+        };
+        const ALIGNER: Asset = Asset {
+            id: QWEN_ALIGNER,
+            label: "Qwen3 Forced Aligner",
+            url: "https://example.invalid/aligner.gguf",
+            relative_path: QWEN_ALIGNER_PATH,
+            ..ASR
+        };
         let config = LyricsSyncConfig {
             enabled: true,
             provider: AsrProvider::Whisper,
@@ -1847,16 +1876,25 @@ mod tests {
             ..Default::default()
         };
         let model = config.whisper_model.as_deref();
-        for present in [QWEN_ASR_PATH, QWEN_ALIGNER_PATH] {
+        for (missing, present) in [(&ASR, &ALIGNER), (&ALIGNER, &ASR)] {
             let root = tempfile::tempdir().unwrap();
-            let sync = LyricsSync::new(root.path());
-            let path = sync.downloader().root().join(present);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, b"gguf").unwrap();
-            assert!(!sync.whisper_model_ready(model));
+            let mut sync = LyricsSync::new(root.path());
+            sync.catalogue = || vec![&ASR, &ALIGNER];
+            for asset in (sync.catalogue)() {
+                let path = sync.downloader().path_of(asset);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"gguf").unwrap();
+                assert!(sync.downloader().is_installed(asset));
+            }
+            assert!(sync.whisper_model_ready(model));
+            fs::remove_file(sync.downloader().path_of(missing)).unwrap();
+            assert!(sync.downloader().is_installed(present));
+            assert!(!sync.downloader().is_installed(missing));
+            assert!(!sync.whisper_model_ready(model), "missing {}", missing.id);
             assert!(!sync.whisper_ready(config.runtime, model));
             let status = sync.status(&config).await;
             assert_eq!(status.whisper_model.as_deref(), model);
+            assert_eq!(status.installed_models, [present.id]);
             assert!(!status.ready);
             let tracks = [root.path().join("one.wav"), root.path().join("two.wav")];
             let error = sync.whisper_words(config.runtime, model, &tracks[0], Some("ko")).unwrap_err().to_string();
