@@ -5029,6 +5029,26 @@ fn account_flash_recording_runtime(limits: &mut Value, missing: impl Iterator<It
     }
 }
 
+fn is_flash_recording_run(run: &training::Run) -> bool {
+    run.engine == hotstep_cover::ENGINE
+        && run.flash_settings.as_ref().is_some_and(|flash| flash.uses_recordings())
+}
+
+fn add_training_resume(training: &training::Training, run: &training::Run, value: &mut Value) {
+    if run.status == training::RunStatus::Running {
+        return;
+    }
+    let point = if is_flash_recording_run(run) {
+        training.flash_resume_step(run).map_err(|_| "no_checkpoint")
+    } else {
+        training.resume_point(&run.id).map(|(step, _)| step)
+    };
+    match point {
+        Ok(step) => value["resume_step"] = serde_json::json!(step),
+        Err(reason) => value["resume_refused"] = serde_json::json!(reason),
+    }
+}
+
 /// The training page: what is installed, the datasets, the runs, and what the
 /// run in progress is doing.
 async fn read_training(State(state): State<AppState>) -> Json<Value> {
@@ -5050,13 +5070,7 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
                 value["rvc_best_checkpoint"] = serde_json::json!(training.rvc_burn_best(&run.id));
             }
             value["checkpoints"] = serde_json::json!(checkpoints.iter().map(|checkpoint| checkpoint.step).collect::<Vec<_>>());
-            // where "train further" starts, or why it cannot; a run going now has neither
-            if run.status != training::RunStatus::Running {
-                match training.resume_point(&run.id) {
-                    Ok((step, _)) => value["resume_step"] = serde_json::json!(step),
-                    Err(reason) => value["resume_refused"] = serde_json::json!(reason),
-                }
-            }
+            add_training_resume(training, &run, &mut value);
             let going = active.as_deref() == Some(run.id.as_str());
             if going || run.status == training::RunStatus::Failed {
                 let (log, device) = training.log_view(&run.id, 12);
@@ -6042,6 +6056,114 @@ fn trainer_ready(state: &AppState) -> Result<(), String> {
 
 const TRAINING_NEEDS_CUDA: &str = "training runs on an NVIDIA card with CUDA only, and this machine has none";
 
+#[cfg(test)]
+fn flash_resume_api_run(target: training::flash::Target) -> training::Run {
+    serde_json::from_value(serde_json::json!({
+        "id": "flash-test", "engine": "hotstep", "dataset_id": "demo", "dataset_name": "Demo",
+        "name": "Recordings", "trigger": "jazz", "recipe": training::Recipe::default(),
+        "status": "done", "stages": [], "created_at": "2026-01-01",
+        "flash_settings": {"profile": "flash", "settings": {"target": target}, "source": "recordings"}
+    })).unwrap()
+}
+
+#[test]
+fn flash_resume_api_recordings_show_only_inactive_paired_steps_without_yue() -> anyhow::Result<()> {
+    use serde_json::json;
+    use training::flash::Target;
+
+    for (target, identity) in [
+        (Target::Lm, "flash-lm-train v2 lm=0123456789abcdef rank=16"),
+        (Target::Dit, "flash-dit-train v1 dit=0123456789abcdef rank=16"),
+    ] {
+        let temp = tempfile::tempdir()?;
+        let training = training::Training::new(temp.path(), PRIMARY_MUSIC_ENGINE_ID);
+        let mut run = flash_resume_api_run(target);
+        let output = temp.path().join("training/runs").join(&run.id).join("flash-output");
+        fs::create_dir_all(&output)?;
+        let mut state = b"FLMTRS1\0".to_vec();
+        state.extend((identity.len() as u64).to_le_bytes());
+        state.extend(identity.as_bytes());
+        state.extend(250i32.to_le_bytes());
+        state.extend(0.5f64.to_le_bytes());
+        for data in [b"rng", b"abc"] {
+            state.extend(3u64.to_le_bytes());
+            state.extend(data);
+        }
+        fs::write(output.join("state-step000250.bin"), state)?;
+        let resume = |run: &training::Run| {
+            let mut value = json!({});
+            add_training_resume(&training, run, &mut value);
+            value
+        };
+        assert!(is_flash_recording_run(&run));
+        assert_eq!(training.resume_point(&run.id), Err("prepared_gone"));
+        assert_eq!(resume(&run), json!({"resume_refused": "no_checkpoint"}));
+        fs::write(output.join("adapter-step000250.safetensors"), b"adapter")?;
+        assert_eq!(resume(&run), json!({"resume_step": 250}));
+        run.status = training::RunStatus::Running;
+        assert_eq!(resume(&run), json!({}));
+        run.status = training::RunStatus::Cancelled;
+        assert_eq!(resume(&run), json!({"resume_step": 250}));
+    }
+    Ok(())
+}
+
+#[test]
+fn flash_resume_api_no_yue_fallback_and_legacy_runs_keep_their_route() -> anyhow::Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let training = training::Training::new(temp.path(), PRIMARY_MUSIC_ENGINE_ID);
+    let mut run = flash_resume_api_run(training::flash::Target::Lm);
+    let dir = temp.path().join("training/runs").join(&run.id);
+    let checkpoint = dir.join("output/checkpoint-step500");
+    fs::create_dir_all(&checkpoint)?;
+    fs::write(checkpoint.join("optimizer.resume"), include_bytes!("../../music-engine/tests/fixtures/optimizer-v1.resume"))?;
+    fs::create_dir(dir.join("prepared"))?;
+    fs::write(dir.join("prepared/dataset.json"), b"{}")?;
+    let mut value = json!({});
+    add_training_resume(&training, &run, &mut value);
+    assert_eq!(value, json!({"resume_refused": "no_checkpoint"}));
+
+    let check_legacy = |run: &training::Run| {
+        assert!(!is_flash_recording_run(run));
+        let mut value = json!({});
+        add_training_resume(&training, run, &mut value);
+        assert_eq!(value, json!({"resume_step": 500}));
+    };
+    let mut prompts = run.clone();
+    prompts.flash_settings = Some(serde_json::from_value(json!({"profile": "flash", "settings": {}}))?);
+    check_legacy(&prompts);
+    run.engine = PRIMARY_MUSIC_ENGINE_ID.into();
+    check_legacy(&run);
+    run.flash_settings = None;
+    check_legacy(&run);
+    Ok(())
+}
+
+#[tokio::test]
+async fn flash_resume_api_continuation_never_falls_through_on_conflict() -> anyhow::Result<()> {
+    let mut run = flash_resume_api_run(training::flash::Target::Dit);
+    let success = continue_flash_if_recording(&run, async { Ok(run.clone()) }).await;
+    let Json(resumed) = success.unwrap().unwrap();
+    assert_eq!(resumed.id, run.id);
+
+    let error = anyhow::anyhow!(r"cannot open C:\Users\private\state.bin").context("dump: /home/private/models");
+    let failure = continue_flash_if_recording(&run, async { Err(error) }).await;
+    let (status, Json(body)) = failure.unwrap().unwrap_err();
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body.error, "Could not resume Flash recording training");
+
+    run.flash_settings = Some(serde_json::from_value(serde_json::json!({
+        "profile": "flash", "settings": {}, "source": "prompts"
+    }))?);
+    assert!(continue_flash_if_recording(&run, async { panic!("prompt run selected recordings") }).await.is_none());
+    run.engine = PRIMARY_MUSIC_ENGINE_ID.into();
+    run.flash_settings = None;
+    assert!(continue_flash_if_recording(&run, async { panic!("YuE2 run selected recordings") }).await.is_none());
+    Ok(())
+}
+
 #[test]
 fn flash_recording_install_queue_error_hides_local_paths() {
     let error = anyhow::anyhow!(r"unexpected link C:\Users\private\tools").context("invalid Flash archive");
@@ -6173,13 +6295,31 @@ struct ContinueTraining {
     steps: u32,
 }
 
+async fn continue_flash_if_recording(
+    run: &training::Run,
+    resume: impl std::future::Future<Output = anyhow::Result<training::Run>>,
+) -> Option<Result<Json<training::Run>, (StatusCode, Json<ApiError>)>> {
+    if !is_flash_recording_run(run) {
+        return None;
+    }
+    Some(resume.await.map(Json).map_err(|_| {
+        api_error(StatusCode::CONFLICT, "Could not resume Flash recording training".into())
+    }))
+}
+
 /// Trains a finished or stopped run further from its latest checkpoint.
 async fn continue_training(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<ContinueTraining>) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
     let _exclusive = state.engine_use.try_write().map_err(|_| api_error(StatusCode::CONFLICT, "the engine is in use; continue training once it is idle".into()))?;
     card_free_for_training(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
+    let saved = state.training.run(&id).map_err(training_error)?;
+    if let Some(result) = continue_flash_if_recording(
+        &saved, state.training.continue_flash(&state, &id, input.steps),
+    ).await {
+        return result;
+    }
     // Community GGUF / FTW runs never used a 3B decoder. Resuming one must
     // not depend on which generation set is selected or installed today.
-    let saved_base = state.training.run(&id).map_err(training_error)?.training_base;
+    let saved_base = saved.training_base;
     let companion = if let Some(path) = saved_base.as_ref().and_then(|base| state.training.resume_companion(base)) {
         path
     } else {
