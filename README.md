@@ -140,7 +140,7 @@ Which card runs which part, Linux and AMD details: [Get started](guides/en/getti
 
 ### Train
 
-- **HOT-Step-CPP Flash training** — [train LM or supported DiT adapters on CUDA](guides/en/creating-music.md#hot-step-flash-lora). Studio generates training examples from styles and lyrics, not the original audio.
+- **HOT-Step-CPP Flash training** — [train a LoRA on your own recordings](guides/en/creating-music.md#hot-step-flash-lora) by default with NVIDIA CUDA. Choose LM or, if your profile supports it, DiT. Training on music generated from prompts is a separate option.
 - **LoRA on supported models** — a catalogue of ready ones with their authors credited, a search on Hugging Face, and
   training of your own from a folder of songs: lyrics from lyric databases or by ear, styles written
   by listening, a checkpoint in the library in one click.
