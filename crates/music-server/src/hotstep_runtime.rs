@@ -70,13 +70,195 @@ fn selected_flash_plugins(body: &serde_json::Value) -> Result<Vec<(&'static str,
 // when startup fails before the props endpoint responds.
 pub(super) struct ServerCommand {
     command: tokio::process::Command,
-    plugins: Option<tempfile::TempDir>,
+    plugins: Option<FlashDirectory>,
 }
 
 impl From<tokio::process::Command> for ServerCommand {
     fn from(command: tokio::process::Command) -> Self {
         Self { command, plugins: None }
     }
+}
+
+#[cfg(not(windows))]
+type FlashDirectory = tempfile::TempDir;
+
+#[cfg(windows)]
+struct FlashDirectory {
+    path: std::path::PathBuf,
+    // Release both non-delete-sharing handles before TempDir removes the tree.
+    _directory: std::fs::File,
+    _parent: std::fs::File,
+    _scratch: tempfile::TempDir,
+}
+
+#[cfg(windows)]
+impl FlashDirectory {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn new(scratch: tempfile::TempDir) -> Result<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{Security::*, Storage::FileSystem::*};
+
+        // Creating a subdirectory does not imply permission to remove it.
+        let parent = pin_flash_directory(scratch.path(), DELETE)
+            .context("Require deletion access to the HOT-Step Flash scratch directory")?;
+        let path = scratch.path().join(uuid::Uuid::now_v7().simple().to_string());
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut user = flash_user_sid()?;
+        let mut security = SECURITY_DESCRIPTOR::default();
+        let mut storage = [0u32; 64];
+        let acl = storage.as_mut_ptr().cast();
+        let inherit = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        // The protected DACL must be present at creation: changing an inherited
+        // ACL afterwards cannot revoke write handles already opened by others.
+        unsafe {
+            let owner = user.as_mut_ptr().cast();
+            if InitializeAcl(acl, std::mem::size_of_val(&storage) as u32, ACL_REVISION) == 0
+                || AddAccessAllowedAceEx(acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, owner) == 0
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            for kind in [WinLocalSystemSid, WinBuiltinAdministratorsSid] {
+                let mut buffer = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+                let mut length = SECURITY_MAX_SID_SIZE;
+                let sid = buffer.as_mut_ptr().cast();
+                if CreateWellKnownSid(kind, std::ptr::null_mut(), sid, &mut length) == 0
+                    || AddAccessAllowedAceEx(acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, sid) == 0
+                {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+            }
+            let descriptor = std::ptr::addr_of_mut!(security).cast();
+            if InitializeSecurityDescriptor(descriptor, 1) == 0
+                || SetSecurityDescriptorOwner(descriptor, owner, 0) == 0
+                || SetSecurityDescriptorDacl(descriptor, 1, acl, 0) == 0
+                || SetSecurityDescriptorControl(descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED) == 0
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            };
+            if CreateDirectoryW(name.as_ptr(), &attributes) == 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+        let directory = pin_flash_directory(&path, 0)?;
+        check_flash_access(&directory, true)?;
+        Ok(Self { path, _directory: directory, _parent: parent, _scratch: scratch })
+    }
+}
+
+#[cfg(windows)]
+fn flash_user_sid() -> Result<[u32; windows_sys::Win32::Security::SECURITY_MAX_SID_SIZE as usize / 4]> {
+    use windows_sys::Win32::Security::*;
+    const TOKEN_BYTES: usize = size_of::<TOKEN_USER>() + SECURITY_MAX_SID_SIZE as usize;
+    let mut token = [0usize; TOKEN_BYTES.div_ceil(size_of::<usize>())];
+    let mut user = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+    let mut written = 0;
+    unsafe {
+        if GetTokenInformation(
+            -4isize as *mut _, // GetCurrentProcessToken() pseudo-handle
+            TokenUser,
+            token.as_mut_ptr().cast(),
+            std::mem::size_of_val(&token) as u32,
+            &mut written,
+        ) == 0 || CopySid(
+            SECURITY_MAX_SID_SIZE,
+            user.as_mut_ptr().cast(),
+            (*token.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+        ) == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(user)
+}
+
+#[cfg(windows)]
+fn pin_flash_directory(path: &Path, extra_access: u32) -> Result<std::fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    let directory = std::fs::File::options()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | extra_access)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = directory.metadata()?;
+    ensure!(
+        metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "HOT-Step Flash requires a regular temporary directory."
+    );
+
+    Ok(directory)
+}
+
+#[cfg(windows)]
+fn check_flash_access(file: &std::fs::File, root: bool) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Security::*, Storage::FileSystem::FILE_ALL_ACCESS};
+
+    let mut user = flash_user_sid()?;
+    let descriptor_bytes = size_of::<SECURITY_DESCRIPTOR>() + SECURITY_MAX_SID_SIZE as usize
+        + u16::MAX as usize; // ACL.AclSize is a WORD.
+    let mut descriptor = vec![0u32; descriptor_bytes.div_ceil(size_of::<u32>())];
+    let mut control = 0;
+    let mut revision = 0;
+    let mut written = 0;
+    let mut owner = std::ptr::null_mut();
+    let mut acl = std::ptr::null_mut();
+    let mut present = 0;
+    let mut defaulted = 0;
+    // Read the actual descriptor from the pinned handle, not a second path lookup.
+    unsafe {
+        let security = descriptor.as_mut_ptr().cast();
+        if GetKernelObjectSecurity(
+            file.as_raw_handle(),
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            security,
+            std::mem::size_of_val(descriptor.as_slice()) as u32,
+            &mut written,
+        ) == 0
+            || GetSecurityDescriptorControl(security, &mut control, &mut revision) == 0
+            || GetSecurityDescriptorOwner(security, &mut owner, &mut defaulted) == 0
+            || GetSecurityDescriptorDacl(security, &mut present, &mut acl, &mut defaulted) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let user = user.as_mut_ptr().cast();
+        let trusted = |sid| {
+            EqualSid(sid, user) != 0
+                || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+                || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+        };
+        ensure!(!root || control & SE_DACL_PROTECTED != 0, "Unprotected Flash plugin directory.");
+        ensure!(!owner.is_null() && trusted(owner), "Untrusted temporary directory owner.");
+        ensure!(present != 0 && !acl.is_null(), "Missing temporary directory access controls.");
+        ensure!((*acl).AceCount == 3, "Unexpected Flash plugin access rules.");
+        for index in 0..(*acl).AceCount {
+            let mut entry = std::ptr::null_mut();
+            if GetAce(acl, index.into(), &mut entry) == 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let header = &*entry.cast::<ACE_HEADER>();
+            ensure!(header.AceType == 0, "Unsupported temporary directory access rule.");
+            let flags = u32::from(header.AceFlags);
+            ensure!(
+                !root || flags == (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE),
+                "Flash plugin permissions must propagate to files and directories."
+            );
+            let sid = std::ptr::addr_of_mut!((*entry.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast();
+            ensure!(
+                trusted(sid) && (*entry.cast::<ACCESS_ALLOWED_ACE>()).Mask == FILE_ALL_ACCESS,
+                "HOT-Step Flash requires a private temporary directory."
+            );
+        }
+    }
+    Ok(())
 }
 
 fn flash_plugin_command(exe: &Path, models: &Path, temp_root: &Path) -> Result<ServerCommand> {
@@ -87,7 +269,10 @@ fn flash_plugin_command(exe: &Path, models: &Path, temp_root: &Path) -> Result<S
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = builder.tempdir_in(std::path::absolute(temp_root)?)?;
+    let temp_root = std::path::absolute(temp_root)?;
+    let dir = builder.tempdir_in(temp_root)?;
+    #[cfg(windows)]
+    let dir = FlashDirectory::new(dir)?;
     FLASH_PLUGINS.extract(dir.path()).context("Extract bundled HOT-Step Flash plugins")?;
     let mut command = tokio::process::Command::new(exe);
     command.arg("--models").arg(models).arg("--user-plugins").arg(dir.path());
@@ -127,7 +312,7 @@ pub(super) async fn start_flash_with_plugins(
 pub(super) struct Server {
     child: Option<tokio::process::Child>,
     view: Option<tempfile::TempDir>,
-    plugins: Option<tempfile::TempDir>,
+    plugins: Option<FlashDirectory>,
     dit_backend: Arc<Mutex<Option<&'static str>>>,
 }
 
@@ -657,6 +842,93 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn flash_plugin_is_private_and_pinned_under_inheritable_shared_write() {
+        use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
+        use windows_sys::Win32::{Security::*, Storage::FileSystem::*};
+
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("shared");
+        let name: Vec<_> = shared.as_os_str().encode_wide().chain([0]).collect();
+        let mut security = SECURITY_DESCRIPTOR::default();
+        let mut storage = [0u32; 64];
+        let acl = storage.as_mut_ptr().cast();
+        let mut world = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut user = flash_user_sid().unwrap();
+        let mut length = SECURITY_MAX_SID_SIZE;
+        unsafe {
+            let owner = user.as_mut_ptr().cast();
+            let sid = world.as_mut_ptr().cast();
+            assert_ne!(CreateWellKnownSid(WinWorldSid, std::ptr::null_mut(), sid, &mut length), 0);
+            assert_ne!(InitializeAcl(acl, std::mem::size_of_val(&storage) as u32, ACL_REVISION), 0);
+            let inherit = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+            assert_ne!(AddAccessAllowedAceEx(acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, owner), 0);
+            assert_ne!(AddAccessAllowedAceEx(acl, ACL_REVISION, inherit, FILE_GENERIC_WRITE, sid), 0);
+            let descriptor = std::ptr::addr_of_mut!(security).cast();
+            assert_ne!(InitializeSecurityDescriptor(descriptor, 1), 0);
+            assert_ne!(SetSecurityDescriptorOwner(descriptor, owner, 0), 0);
+            assert_ne!(SetSecurityDescriptorDacl(descriptor, 1, acl, 0), 0);
+            assert_ne!(SetSecurityDescriptorControl(descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED), 0);
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            };
+            assert_ne!(CreateDirectoryW(name.as_ptr(), &attributes), 0);
+        }
+        let launch = flash_plugin_command(Path::new("flash"), Path::new("models"), &shared).unwrap();
+        let plugins = launch.plugins.as_ref().unwrap();
+        let path = plugins.path();
+        let parent = path.parent().unwrap();
+        assert!(check_flash_access(&plugins._parent, false).is_err());
+        let mut scratch_security = [0u32; 128];
+        let mut scratch_acl = std::ptr::null_mut();
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut written = 0;
+        unsafe {
+            let descriptor = scratch_security.as_mut_ptr().cast();
+            assert_ne!(GetKernelObjectSecurity(
+                plugins._parent.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                descriptor,
+                std::mem::size_of_val(&scratch_security) as u32,
+                &mut written,
+            ), 0);
+            assert_ne!(GetSecurityDescriptorDacl(
+                descriptor, &mut present, &mut scratch_acl, &mut defaulted,
+            ), 0);
+            assert!(present != 0 && !scratch_acl.is_null());
+            assert_eq!((*scratch_acl).AceCount, 2);
+            for (principal, mask) in [
+                (user.as_mut_ptr(), FILE_ALL_ACCESS),
+                (world.as_mut_ptr(), FILE_GENERIC_WRITE),
+            ] {
+                assert!((0..2).any(|index| {
+                    let mut entry = std::ptr::null_mut();
+                    assert_ne!(GetAce(scratch_acl, index, &mut entry), 0);
+                    let ace = entry.cast::<ACCESS_ALLOWED_ACE>();
+                    assert_eq!((*ace).Header.AceType, 0);
+                    let sid = std::ptr::addr_of_mut!((*ace).SidStart).cast();
+                    EqualSid(sid, principal.cast()) != 0 && (*ace).Mask == mask
+                }), "Missing scratch access mask {mask:#x}");
+            }
+        }
+        check_flash_access(&pin_flash_directory(path, 0).unwrap(), true).unwrap();
+        for group in ["solvers", "schedulers"] {
+            check_flash_access(&pin_flash_directory(&path.join(group), 0).unwrap(), false).unwrap();
+        }
+        for plugin in ["solvers/heun.lua", "schedulers/beta_math.lua"] {
+            let file = std::fs::File::open(path.join(plugin)).unwrap();
+            check_flash_access(&file, false).unwrap();
+        }
+        assert!(std::fs::rename(path, parent.join("replaced")).is_err());
+        assert!(std::fs::rename(parent, shared.join("replaced")).is_err());
+        drop(launch);
+        assert_eq!(shared.read_dir().unwrap().count(), 0);
+    }
+
     #[tokio::test]
     async fn flash_plugin_bundle_keeps_paths_intact_and_is_removed_after_child_exit() {
         let root = tempfile::Builder::new().prefix("Flash plugins ").tempdir().unwrap();
@@ -674,6 +946,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
+        #[cfg(windows)]
+        check_flash_access(&pin_flash_directory(&path, 0).unwrap(), true).unwrap();
 
         let mut directories = vec![path.clone()];
         let mut lua = Vec::new();
@@ -688,13 +962,46 @@ mod tests {
                 let bundled = FLASH_PLUGINS.get_file(relative).unwrap();
                 assert_eq!(std::fs::read(&file).unwrap(), bundled.contents());
                 if file.extension() == Some(OsStr::new("lua")) {
-                    lua.push(file);
+                    lua.push(relative.to_owned());
                 }
             }
         }
-        assert_eq!(lua.len(), 32);
-        assert!(lua.iter().any(|file| file.ends_with("beta_math.lua")));
-        assert!(lua.iter().any(|file| file.ends_with("stork4_constants.lua")));
+        let expected = [
+            "schedulers/beta57.lua",
+            "schedulers/beta_math.lua",
+            "schedulers/bong_tangent.lua",
+            "schedulers/cosine.lua",
+            "schedulers/ddim_uniform.lua",
+            "schedulers/linear.lua",
+            "schedulers/linear_quadratic.lua",
+            "schedulers/md_ht_scheduler_v5_1.lua",
+            "schedulers/power.lua",
+            "schedulers/sgm_uniform.lua",
+            "solvers/aflops.lua",
+            "solvers/aflops2.lua",
+            "solvers/dop853.lua",
+            "solvers/dopri5.lua",
+            "solvers/dpm2m.lua",
+            "solvers/dpm2m_ada.lua",
+            "solvers/dpm3m.lua",
+            "solvers/euler.lua",
+            "solvers/gl2s.lua",
+            "solvers/heun.lua",
+            "solvers/jkass_fast.lua",
+            "solvers/jkass_quality.lua",
+            "solvers/md_confluence_v3.lua",
+            "solvers/rfsolver.lua",
+            "solvers/rk4.lua",
+            "solvers/rk5.lua",
+            "solvers/sde.lua",
+            "solvers/stork2.lua",
+            "solvers/stork4.lua",
+            "solvers/stork4_constants.lua",
+            "solvers/unipc.lua",
+            "solvers/unipc_p.lua",
+        ];
+        lua.sort();
+        assert_eq!(lua, expected.map(std::path::PathBuf::from));
         assert!(path.join("LICENSE").is_file());
 
         let child = tokio::process::Command::new(exe)
