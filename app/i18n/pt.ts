@@ -2121,7 +2121,7 @@ export const pt = {
     scorePitchOnly: "Alterar apenas a altura das notas",
     scorePitchRejected: "Não foi possível confirmar que só a altura das notas mudou. A partitura não foi alterada.",
     scoreEditApply: 'Corrigir',
-    maxDurationHintYue: 'Um teto, não um objetivo: o modelo termina a música quando a música termina.',
+    maxDurationHintYue: 'Ao atingir este limite, a música para mesmo que ainda não tenha chegado ao fim. Ative o modo «Auto» para deixar o modelo escolher o final.',
     maxDurationAuto: 'Auto: o tempo que a música durar',
     maxDurationAutoHint: 'Não é enviado nenhum teto: o modelo planeia a música e termina-a onde o plano termina, dentro de todo o orçamento do motor. Desligue o Auto para definir um teto à mão.',
     maxDurationScoreWarning: 'Ao andamento indicado, a partitura dura cerca de {score}. O limite escolhido pode cortar o final.',

@@ -22,6 +22,12 @@ it('estimates the written length through trailing and multimeasure rests on para
   expect(scoreSeconds('not a score')).toBeUndefined();
 });
 
+it('measures a 123-bar instrumental with a silent vocal part at 120 bpm (#774)', () => {
+  const header = 'X:1\nM:4/4\nL:1/4\nQ:1/4=120\nV:Vocal\nV:Ins\nK:C\n';
+  const score = header + 'V:Vocal\nZ123|\nV:Ins\n' + 'C E G E|'.repeat(123);
+  expect(scoreSeconds(score)).toBe(246);
+});
+
 describe('Auto max duration', () => {
   it('is what a new studio starts with, and what Auto keeps', () => {
     expect(keptDurationText(null, 10, 600)).toBe(AUTO_DURATION);

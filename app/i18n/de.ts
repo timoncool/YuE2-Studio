@@ -1989,7 +1989,7 @@ export const de = {
   scorePitchOnly: "Nur Tonhöhen ändern",
   scorePitchRejected: "Es ist nicht sicher, dass nur die Tonhöhen geändert wurden. Die Partitur bleibt unverändert.",
   scoreEditApply: "Übernehmen",
-  maxDurationHintYue: "Eine Obergrenze, kein Ziel: Das Modell beendet den Song, wenn der Song zu Ende ist.",
+  maxDurationHintYue: "An dieser Stelle stoppt die Musik, auch wenn der Song noch nicht zu Ende ist. Schalte „Auto“ ein, damit das Modell das Ende bestimmt.",
   maxDurationAuto: "Auto: so lang wie der Song",
   maxDurationAutoHint: "Es wird keine Obergrenze gesendet: Das Modell plant den Song und beendet ihn, wo sein Plan endet, im Rahmen des gesamten Budgets der Engine. Schalte „Auto“ aus, um eine Obergrenze von Hand festzulegen.",
   maxDurationScoreWarning: "Diese Partitur dauert in ihrem notierten Tempo etwa {score}. Die gewählte Grenze kann das Ende abschneiden.",

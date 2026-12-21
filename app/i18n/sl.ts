@@ -2404,7 +2404,7 @@ export const sl = {
   scorePitchOnly: "Spremeni le višine not",
   scorePitchRejected: "Ni bilo mogoče preveriti, da popravek spreminja le višine. Notni zapis ni bil spremenjen.",
   scoreEditApply: "Popravi",
-  maxDurationHintYue: "Zgornja meja, ne cilj: model pesem konča, ko se pesem konča.",
+  maxDurationHintYue: "Ko je dosežena ta meja, se glasba ustavi, tudi če pesmi še ni konec. Vklopite »Samodejno«, da model sam izbere zaključek.",
   maxDurationAuto: "Samodejno: kolikor dolga je pesem",
   maxDurationAutoHint: "Meja se ne pošlje: model pesem načrtuje in jo konča, kjer se konča njegov načrt, znotraj celotnega proračuna pogona. Izklopite Samodejno, da mejo nastavite ročno.",
   maxDurationScoreWarning: "Ta notni zapis traja pri zapisanem tempu približno {score}. Izbrana meja lahko odreže konec.",
