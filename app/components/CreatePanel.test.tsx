@@ -3113,6 +3113,50 @@ it('opens the Re-back source in YuE2 instrumental mode with its existing score, 
   expect(sent).toHaveLength(0);
 });
 
+it.each([
+  { start: 17.5, end: 24, offset: 15.5, contextStart: 2, seconds: 28 },
+  { start: 15, end: 595, offset: 15, contextStart: 0, seconds: 600 },
+])('keeps YuE2 editing and seeds in the scroll body and confirms a $seconds second draft', async ({ start, end, offset, contextStart, seconds }) => {
+  librarySongs = [{ id: 'first', title: 'First take', audioUrl: '/song.wav', durationSeconds: end,
+    ditModel: 'yue2-cpp', nativeReplayAvailable: true } as Song];
+  vi.stubGlobal('AudioContext', class {
+    async decodeAudioData() { return { duration: end, getChannelData: () => new Float32Array(160) }; }
+    async close() {}
+  });
+  act(() => root.render(panel({})));
+  await flush();
+  const details = [...host.querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === 'Replace a phrase')!;
+  expect(details.open).toBe(false);
+  const body = details.closest('.overflow-y-auto')!;
+  expect(body.contains(details.previousElementSibling)).toBe(true);
+  expect(details.previousElementSibling?.textContent).toContain('Continue a YuE2 excerpt');
+  expect(details.nextElementSibling?.querySelector('[aria-label="randomizeSeed"]')).toBeTruthy();
+  expect(details.closest('footer')).toBeNull();
+  const lyrics = field('textarea[aria-label="lyrics"]')!;
+  type(lyrics, 'Old words');
+  type(field('textarea[aria-label="styleCardTitle"]')!, 'folk');
+  click(details.querySelector('summary')!);
+  await flush();
+  chooseOption('Original song', 'First take');
+  const buttons = (name: string) => [...details.querySelectorAll('button')].filter(button => button.textContent === name);
+  click(buttons('Select phrase')[0]);
+  await flush();
+  type(details.querySelector<HTMLInputElement>('input[type=range]')!, String(start));
+  click(buttons('Keep this piece')[0]);
+  expect(details.querySelector<HTMLInputElement>('input[type=number]')!.valueAsNumber).toBe(offset);
+  type(details.querySelector('textarea')!, 'New line');
+  click(buttons('Fill in form')[0]);
+  click(buttons('cancel')[0]);
+  expect(lyrics.value).toBe('Old words');
+  click(buttons('Fill in form')[0]);
+  click(buttons('Fill in form')[1]);
+  expect(lyrics.value).toBe('New line');
+  expect(sent).toHaveLength(0);
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ lyrics: 'New line', duration_seconds: seconds,
+    artist_reference: { song_id: 'first', start_seconds: contextStart, length_seconds: 15 } });
+});
+
 it('sends a local excerpt as a continuation without leaking its saved name or id', async () => {
   librarySongs = [{
     id: 'clip-source', title: 'First take', audioUrl: '/test.wav', durationSeconds: 12,

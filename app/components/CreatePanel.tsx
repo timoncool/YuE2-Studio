@@ -101,6 +101,7 @@ import { FIELD_CONTROL, FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } f
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { generationCount, generationSeedText, pinnedGenerationSeed, reuseGenerationSettings, savedSongDuration, validGenerationSeedInput, type ReuseSeedMode } from '../services/generationInputs';
 import { ArtistReferencePanel, canContinueSong } from './ArtistReferencePanel';
+import { LineTakePanel } from './LineTakePanel';
 import { recordingRange } from '../i18n/referenceRange';
 import type { YueArtistReference } from '../types';
 import { reuseSeedStrings } from '../i18n/songMenu';
@@ -5252,6 +5253,25 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
               </PickerPill>}
             </div>
           </Card>}
+          {yue && <ArtistReferencePanel setup={setupQuery.data} setupError={setupQuery.isError} setupUpdatedAt={setupQuery.dataUpdatedAt}
+            problem={referenceProblem()?.text} value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
+          {yue && <LineTakePanel setup={setupQuery.isError ? undefined : setupQuery.data} controlClassName={CONTROL}
+            onPrepare={(words, reference, seconds) => {
+              setLyrics(words);
+              setArtistReference(reference);
+              setDuration(String(seconds));
+            }} />}
+          {yue && <div className="mb-2 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Switch checked={randomizeSeed} onChange={setRandomizeSeed} label={t('randomizeSeed')} />
+              <span className="text-xs tabular-nums text-zinc-500">{t('renderCountPrefix')} {totalTracks}</span>
+              {totalTracks > 1 && <SecondaryButton onClick={() => { setLmBatch(''); setSynthBatch(''); }}>{reuseSeedStrings[language].single}</SecondaryButton>}
+            </div>
+            {!randomizeSeed && <div className="grid grid-cols-2 gap-2">
+              <Field label={tt('lmSeedYue')}><input aria-label={tt('lmSeedYue')} value={lmSeed} onChange={event => setLmSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
+              <Field label={tt('noiseSeed')}><input aria-label={tt('noiseSeed')} value={seed} onChange={event => setSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
+            </div>}
+          </div>}
           {error && <div ref={errorBox}><ErrorNote text={error.title} detail={error.detail} onClose={() => setError(null)} /></div>}
         </div>
       </div>
@@ -5273,19 +5293,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
-        {yue && <ArtistReferencePanel setup={setupQuery.data} setupError={setupQuery.isError} setupUpdatedAt={setupQuery.dataUpdatedAt}
-          problem={referenceProblem()?.text} value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
-        {yue && <div className="mb-2 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Switch checked={randomizeSeed} onChange={setRandomizeSeed} label={t('randomizeSeed')} />
-            <span className="text-xs tabular-nums text-zinc-500">{t('renderCountPrefix')} {totalTracks}</span>
-            {totalTracks > 1 && <SecondaryButton onClick={() => { setLmBatch(''); setSynthBatch(''); }}>{reuseSeedStrings[language].single}</SecondaryButton>}
-          </div>
-          {!randomizeSeed && <div className="grid grid-cols-2 gap-2">
-            <Field label={tt('lmSeedYue')}><input aria-label={tt('lmSeedYue')} value={lmSeed} onChange={event => setLmSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
-            <Field label={tt('noiseSeed')}><input aria-label={tt('noiseSeed')} value={seed} onChange={event => setSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
-          </div>}
-        </div>}
         {forever && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
           {queueBusy ? <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden /> : <Repeat size={13} className="shrink-0 text-pink-500" aria-hidden />}
           <span className="min-w-0 flex-1 truncate font-medium">{foreverStarted ? pauseText.foreverShort : reuseSeedStrings[language].armed}{pauseSeconds !== null && !queueBusy
