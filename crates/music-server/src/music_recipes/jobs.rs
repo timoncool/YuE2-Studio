@@ -699,14 +699,40 @@ impl Payload {
     ) -> anyhow::Result<(PathBuf, Option<tempfile::TempDir>)> {
         let name = self.body["adapter"].as_str().context("Invalid adapter")?;
         ensure!(identifier(name), "Invalid adapter name");
-        let dir = models.join("adapters");
-        let file = dir.join(format!("{name}.safetensors"));
+        let models = models.to_owned();
+        let filename = format!("{name}.safetensors");
         let allow_dit = recipe.dit_adapter_format.is_some();
         let kinds = recipe.adapter_kinds.clone();
         let offline = recipe.offline_flash_adapter();
         let native = recipe.uses_flash_server();
         let expected = self.adapter_slot.context("Missing Flash adapter slot")?;
         let (path, work) = tokio::task::spawn_blocking(move || {
+            // Studio relocates only the hotstep root. Keep every descendant subject to no-follow checks.
+            let relative = FsPath::new("models/recipes/hotstep-flash");
+            let models = if native && models.ends_with(relative)
+                && let Some(root) = models.ancestors().nth(relative.components().count())
+                && let Some(target) = crate::model_storage::link_target(root)
+            {
+                ensure!(root.ends_with("hotstep") && target.is_absolute(), "Unexpected HOT-Step storage link");
+                let metadata = target.symlink_metadata()?;
+                ensure!(metadata.is_dir() && !metadata.is_symlink(), "Invalid HOT-Step storage target");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                    ensure!(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+                        "Linked HOT-Step storage target");
+                }
+                let resolved = root.canonicalize()?;
+                let home = resolved.parent().context("Missing HOT-Step storage home")?;
+                ensure!(resolved.ends_with("hotstep") && crate::model_storage::home_in(home) == home
+                    && resolved == target.canonicalize()?, "Unexpected HOT-Step storage target");
+                resolved.join(relative)
+            } else {
+                models
+            };
+            let dir = models.join("adapters");
+            let file = dir.join(filename);
             ensure!(file.is_file() && !file.is_symlink() && !dir.is_symlink(),
                 "Flash adapter changed or disappeared");
             let (path, work) = if native {
@@ -1101,6 +1127,56 @@ mod native_adapter_tests {
             std::fs::create_dir(&dir).unwrap();
             std::os::unix::fs::symlink(moved.join("choice.safetensors"), &file).unwrap();
             assert!(open_native_adapter(&file).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn king_native_allows_only_managed_hotstep_relocation() {
+        let profile = king();
+        let build = if cfg!(target_os = "macos") { Build::Metal } else { Build::Cpu };
+        for (managed, linked_models) in [(true, false), (false, false), (true, true)] {
+            let temp = adapter_work_dir(&std::env::temp_dir()).unwrap();
+            let root = temp.path().join("data").join("hotstep");
+            let home = if managed {
+                crate::model_storage::home_in(temp.path())
+            } else {
+                temp.path().join("unmanaged")
+            };
+            let target = home.join("hotstep");
+            std::fs::create_dir_all(&target).unwrap();
+            std::fs::create_dir(root.parent().unwrap()).unwrap();
+            #[cfg(windows)]
+            junction::create(&target, &root).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, &root).unwrap();
+            let plan = profile.resolve(&Downloader::new(root.clone()), build).unwrap();
+            let file = write_adapter(&plan, "blk.0.attn_q", fixtures::LORA);
+            let mut payload = profile.payload(&mut request(json!({"adapter":"choice"})), &plan).unwrap();
+            let models = target.join("models");
+            if linked_models {
+                let moved = temp.path().join("other-models");
+                std::fs::rename(&models, &moved).unwrap();
+                #[cfg(windows)]
+                junction::create(&moved, &models).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&moved, &models).unwrap();
+            }
+            let prepared = payload.prepare_adapter(&profile.recipe, &plan.model_dir).await;
+            if managed && !linked_models {
+                let (snapshot, work) = prepared.unwrap();
+                assert_eq!(snapshot.parent(), Some(work.as_ref().unwrap().path()));
+                assert_eq!(std::fs::read(snapshot).unwrap(), std::fs::read(file).unwrap());
+                assert_eq!(payload.body["abc"], false);
+            } else {
+                assert!(prepared.is_err(), "managed={managed}, linked_models={linked_models}");
+            }
+            #[cfg(windows)]
+            {
+                if linked_models {
+                    std::fs::remove_dir(&models).unwrap();
+                }
+                std::fs::remove_dir(&root).unwrap();
+            }
         }
     }
 
