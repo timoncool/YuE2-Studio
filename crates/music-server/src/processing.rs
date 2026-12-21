@@ -21,6 +21,8 @@ use audio_post::{denoise, harmony, lifter, mastering, naturalize, Stereo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub(crate) mod master;
+
 /// Which of a song's own audio the stages run on.
 ///
 /// This is the choice that decides whether a stage can work at all. The
