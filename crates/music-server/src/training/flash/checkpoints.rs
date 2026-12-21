@@ -55,6 +55,11 @@ struct Directory {
 
 impl Directory {
     fn open(path: &Path) -> Result<Option<Self>> {
+        // A trailing slash or /. otherwise makes the last name intermediate for O_NOFOLLOW.
+        #[cfg(unix)]
+        let normalized: PathBuf = path.components().collect();
+        #[cfg(unix)]
+        let path = normalized.as_path();
         let file = match open_direct(path, true) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -65,7 +70,15 @@ impl Directory {
         #[cfg(target_os = "linux")]
         let anchor = {
             use std::os::fd::AsRawFd;
-            PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+            use std::os::unix::fs::MetadataExt;
+            let anchor = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+            let current = fs::metadata(&anchor).context("Cannot access Flash directory via /proc/self/fd")?;
+            let expected = file.metadata()?;
+            ensure!(
+                (current.dev(), current.ino()) == (expected.dev(), expected.ino()),
+                "Unexpected Flash directory via /proc/self/fd"
+            );
+            anchor
         };
         #[cfg(target_os = "macos")]
         let anchor = {
@@ -87,12 +100,85 @@ fn state_step(name: &str) -> Option<u32> {
 fn check_binding(path: &Path, opened: &File) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let expected = opened.metadata()?;
-    let current = fs::symlink_metadata(path)?;
+    let current = fs::symlink_metadata(path.components().collect::<PathBuf>())?;
     ensure!(
         (current.dev(), current.ino()) == (expected.dev(), expected.ino()),
         "Flash checkpoint replaced during validation"
     );
     Ok(())
+}
+
+#[derive(Debug)]
+pub(super) struct ResumeInputs {
+    pub(super) from: u32,
+    pub(super) state: PathBuf,
+    pub(super) settings: super::Settings,
+    pub(super) expected: usize,
+}
+
+pub(super) fn resume_inputs(
+    run_dir: &Path,
+    run: &crate::training::Run,
+    selected: &crate::training::TrainerIdentity,
+    steps: u32,
+) -> Result<ResumeInputs> {
+    ensure!(run.engine == "hotstep", "Expected a HOT-Step run");
+    ensure!(!matches!(run.status, super::RunStatus::Running), "Flash training is still running");
+    let flash = run.flash_settings.as_ref().context("Missing Flash run settings")?;
+    ensure!(flash.uses_recordings(), "Flash resume requires recordings");
+    ensure!(!flash.profile.trim().is_empty(), "Missing Flash model profile");
+    flash.settings.validate(super::Source::Recordings)?;
+    let mut settings = flash.settings.clone();
+    settings.steps = steps;
+    settings.validate(super::Source::Recordings)?;
+
+    let saved = run.trainer.as_ref().context("Missing Flash trainer identity")?;
+    for trainer in [saved, selected] {
+        ensure!(
+            trainer.id == super::pack::TRAINER_ID && trainer.version == "1"
+                && trainer.optimizer_format == "flash-state-v1"
+                && trainer.weights_revision == "ace-music-flash-v1",
+            "Incompatible Flash recording trainer or checkpoint format"
+        );
+    }
+    ensure!(
+        saved.generation.as_deref().is_some_and(|value| !value.trim().is_empty())
+            && saved.generation == selected.generation,
+        "Missing or mismatched Flash recording trainer generation"
+    );
+
+    let directory = Directory::open(run_dir)?.context("Missing Flash run directory")?;
+    let dataset_path = directory.anchor.join("dataset.json");
+    let file = open_direct(&dataset_path, false).context("Cannot open saved Flash recording dataset")?;
+    let dataset: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(&file))
+        .context("Invalid saved Flash recording dataset")?;
+    ensure!(
+        !run.trigger.contains('\0') && dataset["trigger"].as_str() == Some(run.trigger.as_str()),
+        "Invalid or mismatched Flash recording trigger"
+    );
+    let samples = dataset["samples"].as_array().context("Missing Flash recording samples")?;
+    let expected = samples.len();
+    ensure!(expected > settings.held_out() as usize, "Too few saved Flash recordings for holdout");
+    ensure!(
+        samples.iter().all(|sample| sample.as_object().is_some_and(|row| !row.is_empty())),
+        "Invalid saved Flash recording sample"
+    );
+
+    let (from, relative_state) = latest_in_directory(&directory, |file, step| {
+        validate(file, settings.target, step)
+    })
+        .context("Invalid latest Flash checkpoint pair")?
+        .context("Missing Flash checkpoint pair")?;
+    ensure!(
+        from < steps && steps < i32::MAX as u32,
+        "Flash step limit must exceed checkpoint step {from} and be below 2147483647"
+    );
+    #[cfg(unix)]
+    {
+        check_binding(&dataset_path, &file)?;
+        check_binding(run_dir, &directory._handle)?;
+    }
+    Ok(ResumeInputs { from, state: run_dir.join(relative_state), settings, expected })
 }
 
 /// The native trainer checks the full identity and tensor layout on --resume.
@@ -107,6 +193,18 @@ fn latest_with_validator(
     let Some(run) = Directory::open(run_dir)? else {
         return Ok(None);
     };
+    let Some((step, relative_state)) = latest_in_directory(&run, validate_state)? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    check_binding(run_dir, &run._handle)?;
+    Ok(Some((step, run_dir.join(relative_state))))
+}
+
+fn latest_in_directory(
+    run: &Directory,
+    validate_state: impl FnOnce(&File, u32) -> Result<()>,
+) -> Result<Option<(u32, PathBuf)>> {
     let Some(output) = Directory::open(&run.anchor.join("flash-output"))? else {
         return Ok(None);
     };
@@ -135,9 +233,8 @@ fn latest_with_validator(
         check_binding(&adapter_path, &_adapter)?;
         check_binding(&state_path, &state)?;
         check_binding(&run.anchor.join("flash-output"), &output._handle)?;
-        check_binding(run_dir, &run._handle)?;
     }
-    Ok(Some((step, run_dir.join("flash-output").join(name))))
+    Ok(Some((step, PathBuf::from("flash-output").join(name))))
 }
 
 fn read<const N: usize>(mut file: &File) -> Result<[u8; N]> {
@@ -191,6 +288,9 @@ fn validate(mut file: &File, target: Target, step: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::training::{Run, RunStatus, TrainerIdentity};
+    use crate::training::flash::{AdapterType, RunSettings, Settings, Source, pack};
+    use serde_json::json;
 
     const LM: &str = "flash-lm-train v2 lm=0123456789abcdef rank=16";
     const DIT: &str = "flash-dit-train v1 dit=0123456789ABCDEF rank=16";
@@ -206,6 +306,262 @@ mod tests {
         bytes.extend(4u64.to_le_bytes());
         bytes.extend([1, 2, 3, 4]);
         bytes
+    }
+
+    fn resume_fixture(root: &Path, target: Target) -> Result<(Run, TrainerIdentity)> {
+        let trainer = TrainerIdentity {
+            id: pack::TRAINER_ID.into(),
+            version: "1".into(),
+            generation: Some("a".repeat(64)),
+            optimizer_format: "flash-state-v1".into(),
+            weights_revision: "ace-music-flash-v1".into(),
+        };
+        let settings = Settings {
+            target,
+            steps: 500,
+            holdout: if target == Target::Lm { 1 } else { 3 },
+            adapter_type: AdapterType::Lokr,
+            lokr_factor: -1,
+            lokr_dim: 32,
+            soft: target == Target::Lm,
+            stats_every: 10,
+            seed: 42,
+            window: Some(128),
+            caption_filter: "jazz".into(),
+            ..Settings::default()
+        };
+        let run = Run {
+            id: "flash-test".into(),
+            engine: "hotstep".into(),
+            dataset_id: "demo".into(),
+            dataset_name: "Demo".into(),
+            name: "Recordings".into(),
+            trigger: "Звук".into(),
+            recipe: Default::default(),
+            trainer: Some(trainer.clone()),
+            training_base: None,
+            status: RunStatus::Done,
+            stage: None,
+            stages: vec!["flash-prepare".into(), settings.stage_id().into()],
+            steps: vec![],
+            error: None,
+            created_at: crate::training::now(),
+            finished_at: Some(crate::training::now()),
+            installed: vec![],
+            continuations: vec![],
+            output_adapter: None,
+            hotstep_sa3_settings: None,
+            hotstep_heartmula_settings: None,
+            flash_settings: Some(RunSettings {
+                profile: "flash".into(), settings, source: Source::Recordings,
+            }),
+            rvc_burn_settings: None,
+            rvc_voice_id: None,
+            install_error: None,
+            code: None,
+        };
+        let output = root.join("flash-output");
+        fs::create_dir(&output)?;
+        let identity = if target == Target::Lm { LM } else { DIT };
+        fs::write(output.join("state-step000250.bin"), state(identity, 250, 0.5))?;
+        fs::write(output.join("adapter-step000250.safetensors"), b"adapter")?;
+        let dataset = json!({"trigger": run.trigger, "samples": [
+            {"audio_path": root.join("deleted.wav"), "caption": "Звук, jazz"},
+            {"audio_path": root.join("missing.wav"), "caption": "Звук, jazz trio"}
+        ]});
+        fs::write(root.join("dataset.json"), dataset.to_string())?;
+        Ok((run, trainer))
+    }
+
+    #[test]
+    fn flash_resume_inputs_restore_both_targets_without_wavs() -> Result<()> {
+        for target in [Target::Lm, Target::Dit] {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path();
+            let (run, trainer) = resume_fixture(root, target)?;
+            let saved = &run.flash_settings.as_ref().unwrap().settings;
+            let mut expected = serde_json::to_value(saved)?;
+            for steps in [251, 500, i32::MAX as u32 - 1] {
+                let inputs = resume_inputs(root, &run, &trainer, steps)?;
+                assert_eq!((inputs.from, inputs.expected), (250, 2));
+                assert_eq!(inputs.state, root.join("flash-output/state-step000250.bin"));
+                expected["steps"] = steps.into();
+                assert_eq!(serde_json::to_value(inputs.settings)?, expected);
+                assert_eq!(saved.steps, 500);
+            }
+            for steps in [0, 249, 250, i32::MAX as u32, u32::MAX] {
+                assert!(resume_inputs(root, &run, &trainer, steps).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_inputs_require_recording_run_and_valid_saved_settings() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let (mut run, trainer) = resume_fixture(root, Target::Lm)?;
+        let reject = |run: &Run| assert!(resume_inputs(root, run, &trainer, 501).is_err());
+        run.status = RunStatus::Running;
+        reject(&run);
+        run.status = RunStatus::Failed;
+        resume_inputs(root, &run, &trainer, 501)?;
+        run.engine = "other".into();
+        reject(&run);
+        run.engine = "hotstep".into();
+        let mut flash = run.flash_settings.take().unwrap();
+        reject(&run);
+        flash.settings.steps = 0;
+        run.flash_settings = Some(flash.clone());
+        reject(&run);
+        flash.settings = Settings { holdout: 0, ..Settings::default() };
+        flash.source = Source::Prompts;
+        run.flash_settings = Some(flash.clone());
+        reject(&run);
+        flash.source = Source::Recordings;
+        flash.profile = " ".into();
+        run.flash_settings = Some(flash);
+        reject(&run);
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_inputs_require_matching_verified_identities() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let (mut run, trainer) = resume_fixture(root, Target::Lm)?;
+        run.trainer = None;
+        assert!(resume_inputs(root, &run, &trainer, 501).is_err());
+        for change in 0..7 {
+            let mut other = trainer.clone();
+            match change {
+                0 => other.id = "other".into(),
+                1 => other.version = "2".into(),
+                2 => other.optimizer_format = "flash-state-v2".into(),
+                3 => other.weights_revision = "other".into(),
+                4 => other.generation = None,
+                5 => other.generation = Some(String::new()),
+                _ => other.generation = Some("b".repeat(64)),
+            }
+            run.trainer = Some(trainer.clone());
+            assert!(resume_inputs(root, &run, &other, 501).is_err());
+            run.trainer = Some(other.clone());
+            assert!(resume_inputs(root, &run, &trainer, 501).is_err());
+            if change != 6 {
+                assert!(resume_inputs(root, &run, &other, 501).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_inputs_reject_bad_dataset_and_trigger() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let (mut run, trainer) = resume_fixture(root, Target::Lm)?;
+        let path = root.join("dataset.json");
+        let reject = |run: &Run| assert!(resume_inputs(root, run, &trainer, 501).is_err());
+        for samples in [
+            json!(null), json!({}), json!([]), json!([{"caption":"one"}]),
+            json!([{"caption":"one"}, {}]), json!([null, {"caption":"two"}]),
+        ] {
+            fs::write(&path, json!({"trigger":run.trigger,"samples":samples}).to_string())?;
+            reject(&run);
+        }
+        run.trigger = "bad\0trigger".into();
+        fs::write(&path, json!({"trigger":run.trigger,"samples":[{"a":1},{"b":2}]}).to_string())?;
+        reject(&run);
+        run.trigger = "other".into();
+        reject(&run);
+        fs::write(&path, "{")?;
+        reject(&run);
+        fs::remove_file(&path)?;
+        reject(&run);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn flash_resume_inputs_keep_dataset_and_pair_together_during_run_swap() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("run");
+        let moved = temp.path().join("moved");
+        let replacement = temp.path().join("replacement");
+        fs::create_dir(&root)?;
+        resume_fixture(&root, Target::Lm)?;
+        let directory = Directory::open(&root)?.unwrap();
+        let dataset_path = directory.anchor.join("dataset.json");
+        let dataset = open_direct(&dataset_path, false)?;
+
+        let output = replacement.join("flash-output");
+        fs::create_dir_all(&output)?;
+        fs::write(output.join("state-step000500.bin"), state(LM, 500, 1.))?;
+        fs::write(output.join("adapter-step000500.safetensors"), b"other")?;
+        fs::rename(&root, &moved)?;
+        fs::rename(&replacement, &root)?;
+        assert!(check_binding(&root, &directory._handle).is_err());
+        assert_eq!(latest(&root, Target::Lm)?.unwrap().0, 500);
+        let (step, relative_state) = latest_in_directory(&directory, |file, step| {
+            validate(file, Target::Lm, step)
+        })?.unwrap();
+        fs::rename(&root, &replacement)?;
+        fs::rename(&moved, &root)?;
+        check_binding(&dataset_path, &dataset)?;
+        check_binding(&root, &directory._handle)?;
+        assert_eq!(step, 250);
+        assert_eq!(latest(&root, Target::Lm)?, Some((step, root.join(relative_state))));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn flash_resume_inputs_reject_redirected_run_and_dataset() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let (run, trainer) = resume_fixture(root, Target::Lm)?;
+        let alias = root.join("alias");
+        symlink(root, &alias)?;
+        for path in [alias.clone(), alias.join(""), alias.join(".")] {
+            assert!(resume_inputs(&path, &run, &trainer, 501).is_err());
+        }
+        let dataset = root.join("dataset.json");
+        fs::rename(&dataset, root.join("other"))?;
+        symlink("other", dataset)?;
+        assert!(resume_inputs(root, &run, &trainer, 501).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flash_resume_inputs_reject_redirected_run() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("run");
+        fs::create_dir(&root)?;
+        let (run, trainer) = resume_fixture(&root, Target::Dit)?;
+        let alias = temp.path().join("alias");
+        junction::create(&root, &alias)?;
+        assert!(resume_inputs(&alias, &run, &trainer, 501).is_err());
+        junction::delete(&alias)?;
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_inputs_never_roll_back_a_broken_newest_pair() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let (run, trainer) = resume_fixture(root, Target::Dit)?;
+        let output = root.join("flash-output");
+        let newest = output.join("state-step000500.bin");
+        fs::write(&newest, state(DIT, 500, 1.))?;
+        assert!(resume_inputs(root, &run, &trainer, 501).is_err());
+        fs::write(output.join("adapter-step000500.safetensors"), b"adapter")?;
+        assert_eq!(resume_inputs(root, &run, &trainer, 501)?.from, 500);
+        for invalid in [state(LM, 500, 1.), state(DIT, 499, 1.), vec![0]] {
+            fs::write(&newest, invalid)?;
+            assert!(resume_inputs(root, &run, &trainer, 501).is_err());
+        }
+        Ok(())
     }
 
     #[test]
