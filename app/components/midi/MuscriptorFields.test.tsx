@@ -29,6 +29,9 @@ it('matches the decoder float range, server counters and signed seed', () => {
   for (const key of ['temperature', 'guidance_scale']) {
     expect(muscriptorOptions({ [key]: '1e40' })).toBeNull();
     expect(muscriptorOptions({ [key]: '1e-60' })).toBeNull();
+    expect(muscriptorOptions({ [key]: '-1e-400' })).toBeNull();
+    expect(muscriptorOptions({ [key]: '1e-400' })).toBeNull();
+    expect(muscriptorOptions({ [key]: '0.00e-400' })).toEqual({ [key]: 0 });
   }
   for (const seed of [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) {
     expect(muscriptorOptions({ seed: String(seed) })).toEqual({ seed });

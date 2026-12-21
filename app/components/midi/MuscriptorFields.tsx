@@ -43,7 +43,8 @@ function validate(value: MuscriptorDraft) {
     if (!syntax.test(raw) || !Number.isFinite(parsed) ||
         (integer && !Number.isSafeInteger(parsed)) ||
         (format === 'positive' && (parsed < 1 || parsed > 2147483647)) ||
-        (!integer && (!Number.isFinite(Math.fround(parsed)) || (parsed !== 0 && Math.fround(parsed) === 0))) ||
+        (!integer && (!Number.isFinite(Math.fround(parsed)) ||
+          (Math.fround(parsed) === 0 && /[1-9]/.test(raw.split(/e/i, 1)[0])))) ||
         (format === 'temperature' && parsed < 0)) {
       invalid.push(key);
     } else if (parsed !== initial) {

@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use super::Size;
@@ -30,12 +31,22 @@ pub struct MuscriptorOptions {
     pub prelude_forcing: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub do_sample: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "decoder_number", skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "decoder_number", skip_serializing_if = "Option::is_none")]
     pub guidance_scale: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
+}
+
+// Preserve the literal until we can distinguish 0e-400 from 1e-400.
+fn decoder_number<'de, D: Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+    let Some(raw) = Option::<Box<RawValue>>::deserialize(input)? else { return Ok(None) };
+    let value: f64 = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+    if value == 0.0 && raw.get().bytes().take_while(|b| !matches!(b, b'e' | b'E')).any(|b| matches!(b, b'1'..=b'9')) {
+        return Err(D::Error::custom("MuScriptor number too small"));
+    }
+    Ok(Some(value))
 }
 
 // The decoder parses these values as float, not a JSON double.
@@ -45,6 +56,15 @@ fn fits_decoder(value: f64) -> bool {
 }
 
 impl MuscriptorOptions {
+    pub(crate) fn from_request<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Self>, D::Error> {
+        let Some(raw) = Option::<Box<RawValue>>::deserialize(input)? else { return Ok(None) };
+        // Derived struct deserializers also accept arrays in declaration order.
+        if !raw.get().starts_with('{') {
+            return Err(D::Error::custom("muscriptor must be an object"));
+        }
+        serde_json::from_str(raw.get()).map(Some).map_err(D::Error::custom)
+    }
+
     pub(crate) fn for_size(options: Option<Self>, size: &Size) -> Result<Option<Self>, String> {
         let Some(options) = options.filter(|options| options != &Self::default()) else {
             return Ok(None);
@@ -201,6 +221,20 @@ mod tests {
         ] {
             assert!(MuscriptorOptions::for_size(Some(options), size("small").unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_positional_options_and_underflow_before_float_conversion() {
+        for input in [
+            r#"{"muscriptor":[["drums"],100,1,1,true,false,1,1,7]}"#,
+            r#"{"muscriptor":{"temperature":-1e-400}}"#,
+            r#"{"muscriptor":{"guidance_scale":1e-400}}"#,
+        ] {
+            assert!(serde_json::from_str::<MidiRequest>(input).is_err(), "{input}");
+        }
+        let req: MidiRequest = serde_json::from_str(r#"{"muscriptor":{"temperature":0.00e-400}}"#).unwrap();
+        assert_eq!(req.muscriptor.unwrap().temperature, Some(0.0));
+        assert!(serde_json::from_str::<MidiRequest>(r#"{"muscriptor":null}"#).unwrap().muscriptor.is_none());
     }
 
     #[test]

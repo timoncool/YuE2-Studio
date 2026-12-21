@@ -14163,7 +14163,7 @@ struct MidiRequest {
     song_ids: Option<Vec<String>>,
     #[serde(default)]
     size: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "midi::MuscriptorOptions::from_request")]
     muscriptor: Option<midi::MuscriptorOptions>,
 }
 
