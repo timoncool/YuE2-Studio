@@ -327,9 +327,9 @@ impl Profile {
                         if text.is_empty() {
                             continue;
                         }
-                        let lower = text.to_ascii_lowercase();
-                        ensure!(!lower.contains("<|") && !lower.contains("<abc>") && !lower.contains("</abc>"),
+                        ensure!(!text.contains("<think>") && !text.contains("</think>") && !text.contains("<|"),
                             "Model markers are not allowed in {wire}");
+                        let lower = text.to_ascii_lowercase();
                         match wire.as_str() {
                             "plan_caption" => {
                                 ensure!(text.chars().count() <= 2048
@@ -1239,15 +1239,19 @@ mod native_adapter_tests {
         let profile = flash_profile(false, true);
         let (_, plan, _root) = render_fixture();
         let caption = "intro < 10 seconds, chorus > 30 seconds";
-        let mut song = request(json!({"plan_caption":caption,"plan_trigger_1":" <artist> ",
+        let mut song = request(json!({"plan_caption":caption,"plan_trigger_1":" <think>artist</think> ",
             "plan_trigger_2":"<|voice|>"}));
         let body = profile.payload(&mut song, &plan).unwrap().body;
         assert_eq!(body["plan_caption"], caption);
-        assert_eq!(body["plan_triggers"], json!(["<artist>", "<|voice|>"]));
+        assert_eq!(body["plan_triggers"], json!(["<think>artist</think>", "<|voice|>"]));
         for key in ["plan_caption", "keyscale", "timesignature"] {
-            for marker in ["<|end|>", "<ABC>", "</abc>"] {
+            let literal = "<abc>intro</abc> <THINK> <verse>";
+            let mut song = request(json!({}));
+            song.parameters.insert(key.into(), json!(literal));
+            assert_eq!(profile.payload(&mut song, &plan).unwrap().body[key], literal);
+            for marker in ["<|", "<think>", "</think>"] {
                 let mut song = request(json!({}));
-                song.parameters.insert(key.into(), json!(marker));
+                song.parameters.insert(key.into(), json!(format!("before {marker} after")));
                 assert!(profile.payload(&mut song, &plan).is_err(), "{key}: {marker}");
             }
         }
@@ -1275,7 +1279,7 @@ mod native_adapter_tests {
         for invalid in [
             json!({"bpm":0.079}), json!({"bpm":-0.5}), json!({"bpm":301}), json!({"language":"e1"}),
             json!({"language":"рус"}), json!({"timesignature":"3\n4"}), json!({"keyscale":"я".repeat(257)}),
-            json!({"keyscale":"<|end|>"}), json!({"plan_caption":"</abc>"}), json!({"plan_caption":" N/A "}),
+            json!({"keyscale":"<|end|>"}), json!({"plan_caption":"</think>"}), json!({"plan_caption":" N/A "}),
             json!({"plan_caption":"я".repeat(2049)}), json!({"plan_caption_prompt":true,"plan_caption":" "}),
             json!({"plan_trigger_2":"я".repeat(2049)}), json!({"plan_triggers":["bad"]}),
             json!({"adapter_plan":1.01}), json!({"adapter_late":2.01}), json!({"lora_scale_attn":0.5}),
@@ -1322,13 +1326,30 @@ mod native_adapter_tests {
     }
 
     #[test]
+    fn native_controls_survive_managed_runtime_repin() {
+        let profile = flash_profile(false, true);
+        let mut raw = profile.set.recipe.as_ref().unwrap().clone();
+        for ids in raw["runtimes"].as_object_mut().unwrap().values_mut() {
+            let next = ids[0].as_str().unwrap().replace("b31997c1", "1a2b3c4d");
+            ids[0] = json!(next);
+        }
+        let recipe = Recipe::decode(profile.engine, &profile.set, &raw).unwrap();
+        assert_ne!(recipe.runtimes, profile.recipe.runtimes);
+        assert!(recipe.runtimes.keys().eq(profile.recipe.runtimes.keys()));
+        assert!(recipe.hot_flash_native_v1 && recipe.uses_flash_server());
+        assert!(recipe.fields.iter().any(|field| field.key == "adapter_plan"));
+    }
+
+    #[test]
     fn native_controls_reject_malformed_extensions_and_wire_injection() {
         let profile = flash_profile(false, true);
         let raw = profile.set.recipe.as_ref().unwrap();
         let rejected = |raw: &Value| Recipe::decode(profile.engine, &profile.set, raw).is_err();
         assert!(Recipe::decode(ACEMUSIC, &profile.set, raw).is_err());
         for (key, value) in [("trainer", Value::Null), ("hot_flash_score_v1", json!(false)),
-            ("runtimes", json!({})), ("runtimes", json!({"linux-x86_64-cpu":["recipe-hotstep-12345678-linux-x86_64-cpu"]})),
+            ("runtimes", json!({})),
+            ("runtimes", json!({"linux-x86_64-cpu":["recipe-hotstep-12345678-windows-x86_64-cpu"]})),
+            ("runtimes", json!({"linux-x86_64-cpu":["recipe-hotstep-d8a79c3e-linux-x86_64-cpu"]})),
             ("route", json!("other")), ("adapter_runtime", json!("other"))] {
             let mut invalid = raw.clone();
             invalid[key] = value;

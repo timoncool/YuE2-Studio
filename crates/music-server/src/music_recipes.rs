@@ -225,8 +225,7 @@ impl Recipe {
     }
 
     fn add_flash_native_controls(&mut self, extension: &Value) -> anyhow::Result<()> {
-        ensure!(self.hot_flash_score_v1 && self.uses_flash_corpus() && self.dit_adapter_format.is_some()
-            && self.runtimes.values().flatten().all(|id| id.starts_with("recipe-hotstep-b31997c1-")),
+        ensure!(self.hot_flash_score_v1 && self.uses_flash_corpus() && self.dit_adapter_format.is_some(),
             "Native Flash controls require a managed HOT-Step Flash adapter profile");
         ensure!(extension.as_object().is_some_and(|object| object.len() == 2),
             "Invalid hot_flash_native_v1 extension");
