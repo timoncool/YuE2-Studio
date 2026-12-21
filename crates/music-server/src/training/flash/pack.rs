@@ -1393,22 +1393,42 @@ mod tests {
         let cuda = Some(CudaBuild::Cuda12);
         let select = || AdapterRuntime::select(&training, cuda, cuda, false, catalogue(files("a")));
         for asset in [legacy, cuda12_backend()] {
-            let program = downloader.picked_into(asset).join(asset.marker);
-            fs::create_dir_all(program.parent().unwrap())?;
-            let mut paths = vec![program];
+            let dir = downloader.picked_into(asset);
+            let mut paths = vec![dir.join(asset.marker)];
             if asset.id == legacy.id {
                 paths.push(corpus_program(&trainer));
             }
-            for path in &paths {
-                fs::write(path, b"x")?;
+            let basic_count = paths.len();
+            for &(name, _) in crate::pin_sha::runtime_libraries(asset.url) {
+                let path = dir.join(name);
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
             }
-            assert!(select().is_err());
             let record = downloader.record_of(asset);
             fs::create_dir_all(record.parent().unwrap())?;
-            install_record::write(
-                &record, asset.url, linux_trainer_sha256(asset).unwrap(),
-                &paths, downloader.root(),
-            )?;
+            let sha = linux_trainer_sha256(asset).unwrap();
+            let (basic, additional) = paths.split_at(basic_count);
+            for path in basic {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(path, b"x")?;
+            }
+            if !additional.is_empty() {
+                install_record::write(&record, asset.url, sha, basic, downloader.root())?;
+                assert_eq!(install_record::matches(&record, asset.url, downloader.root()), Some(true));
+                assert!(!downloader.is_verified_install(asset));
+                assert!(select().is_err());
+                fs::remove_file(&record)?;
+                for path in additional {
+                    fs::create_dir_all(path.parent().unwrap())?;
+                    fs::write(path, b"x")?;
+                }
+            }
+            assert!(!record.exists());
+            assert!(!downloader.is_verified_install(asset));
+            assert!(select().is_err());
+            install_record::write(&record, asset.url, sha, &paths, downloader.root())?;
+            assert!(downloader.is_verified_install(asset));
         }
         let old = select()?;
         assert!(!old.signed());
