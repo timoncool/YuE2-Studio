@@ -28,7 +28,7 @@ Először próbálj ki 30 másodpercet. A stílushoz írd be: „szintipop, 108 
 
 Az ABC bekapcsolásával először kotta készül, nélküle rögtön a zene. Ha a profil fogad ABC-kottát, illeszd be a kotta mezőjébe. Régi dalhoz használd fel újra a promptot, válts Flashre, majd készíts új változatot. Az újrarenderelés az eredeti motort használja.
 
-A HOT-Step-CPP-ben válaszd a **King Balance** modellt, ha az ének és a hangszerek részletei fontosak, vagy a **King Diverse** modellt, ha változatosabb hangszerelést szeretnél. A Flash nyelvi modell mindkét változata elérhető Q4_K_M, Q8_0 és BF16 formátumban. ABC-kottához vagy LoRA-hoz válassz normál Flash-profilt.
+A HOT-Step-CPP-ben válaszd a **King Balance** modellt, ha az ének és a hangszerek részletei fontosak, vagy a **King Diverse** modellt, ha változatosabb hangszerelést szeretnél. A Flash nyelvi modell mindkét változata elérhető Q4_K_M, Q8_0 és BF16 formátumban. Mindkettő támogatja a LoRA-t. Az ABC-kotta generálása alapból ki van kapcsolva. Bekapcsolhatod, vagy megadhatod a saját kottádat.
 
 A 6.0 újdonsága még a YuE2-höz készült Ruach FTW 4.6B v1 és v2, a teljes képernyős szövegszerkesztő, valamint a dinamika, a frekvenciaegyensúly és a sztereó szélesség helyi elemzése. [Flash útmutató (angol)](guides/en/creating-music.md#ace-music-v1-flash)
 

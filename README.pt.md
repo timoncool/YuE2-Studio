@@ -26,7 +26,7 @@ Experimente 30 segundos. Em Estilo, escreva «synth-pop, 108 BPM, baixo quente, 
 
 Ative ABC para compor primeiro a partitura ou desative para gerar diretamente o áudio. Se o perfil aceitar ABC, cole a notação no campo da partitura. Para experimentar uma música antiga com Flash, reutilize o prompt, mude o modelo e crie uma nova versão. Voltar a renderizar usa o motor original.
 
-No HOT-Step-CPP, experimente o **King Balance** para realçar os detalhes da voz e dos instrumentos ou o **King Diverse** para explorar arranjos diferentes. Ambas as variantes do modelo de linguagem do Flash estão disponíveis em Q4_K_M, Q8_0 e BF16. Para usar uma partitura ABC ou uma LoRA, escolha um perfil Flash normal.
+No HOT-Step-CPP, experimente o **King Balance** para realçar os detalhes da voz e dos instrumentos ou o **King Diverse** para explorar arranjos diferentes. Ambas as variantes do modelo de linguagem do Flash estão disponíveis em Q4_K_M, Q8_0 e BF16. Ambos aceitam LoRA. A geração de partituras ABC vem desativada. Você pode ativá-la ou inserir sua própria partitura.
 
 Também na versão 6.0: Ruach FTW 4.6B v1 e v2 para YuE2, edição da letra em ecrã inteiro e análise local da dinâmica, do equilíbrio de frequências e da largura estéreo. [Guia do Flash (EN)](guides/en/creating-music.md#ace-music-v1-flash)
 
