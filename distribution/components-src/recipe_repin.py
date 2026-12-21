@@ -3,7 +3,9 @@
 import re
 from collections.abc import Callable
 from copy import deepcopy
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from build_catalogue import file_destinations
 
 
 PACKAGES = {
@@ -13,6 +15,7 @@ PACKAGES = {
 }
 REVISION = re.compile(r"[0-9a-f]{8}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+LINUX_LIBRARY = re.compile(r"\.so(?:\.\d+)*$")
 GGML_BACKEND = re.compile(r"(?:lib)?ggml-(cuda|vulkan|metal)\.(?:dll|so(?:\.\d+)*|dylib)")
 CUDA_DLL = re.compile(r"(?:cudart|cublas|cublaslt)64_(\d+)\.dll")
 CUDA_SO = re.compile(r"lib(?:cudart|cublas|cublaslt)\.so(?:\.(\d+)(?:\.\d+)*)?")
@@ -38,7 +41,7 @@ def archive(package, revision, target):
     return name, f"{release}/{name}"
 
 
-def validate_pin(pin, marker, name, backend):
+def validate_pin(pin, marker, name, target):
     if not isinstance(pin, dict):
         raise ValueError(f"{name}: expected an archive pin")
     size = pin.get("bytes")
@@ -53,8 +56,13 @@ def validate_pin(pin, marker, name, backend):
             or set(pick) != contents.keys()
             or not all(isinstance(value, str) and SHA256.fullmatch(value) for value in contents.values())):
         raise ValueError(f"{name}: invalid pick or contents for {marker}")
+    platform, _, backend = target.split("-", 2)
     for item in pick:
         library = PureWindowsPath(item).name.lower()
+        if ((library.endswith(".dll") and platform != "windows")
+                or (LINUX_LIBRARY.search(library) and platform != "linux")
+                or (library.endswith(".dylib") and platform != "macos")):
+            raise ValueError(f"{name}: {item} conflicts with platform {platform}")
         if match := GGML_BACKEND.fullmatch(library):
             required_backend = match[1]
         elif match := CUDA_DLL.fullmatch(library) or CUDA_SO.fullmatch(library):
@@ -80,8 +88,7 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
     files = result["files"]
     qualified_ids = {key.partition("@")[0] for key in files if "@" in key}
     replacements = {}
-    archive_backends = {}
-    windows_destinations = set()
+    archive_targets = {}
     aliases = {}
     for package, (engine, executable, count) in PACKAGES.items():
         revision = revisions[package]
@@ -116,7 +123,7 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
                 raise ValueError(f"{file_id}: invalid unzip_into or marker")
             if (entry.get("path"), entry.get("url")) != archive(package, old, target):
                 raise ValueError(f"{file_id}: inconsistent archive path or URL")
-            validate_pin(entry, marker, file_id, backend)
+            validate_pin(entry, marker, file_id, target)
             label = entry.get("label")
             if not isinstance(label, str) or old not in label.split():
                 raise ValueError(f"{file_id}: missing revision in label")
@@ -124,10 +131,7 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
             entry["path"], entry["url"] = archive(package, revision, target)
             entry["unzip_into"] = new_id
             replacements[file_id] = new_id
-            archive_backends[file_id] = backend
-            if platform == "windows":
-                windows_destinations.add(PureWindowsPath(entry["path"]))
-                windows_destinations.add(PureWindowsPath("runtime", new_id))
+            archive_targets[file_id] = target
             if package == "acpp":
                 folder = "audiocpp" if backend == "cuda13" else f"audiocpp-{backend}"
                 aliases.setdefault(platform, {})[folder] = file_id
@@ -157,24 +161,31 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
         for folder, file_id in folders.items():
             folders[folder] = replacements[file_id]
 
-    paths = {files[file_id]["path"] for file_id in replacements}
-    folders = set(replacements.values())
-    for file_id, entry in files.items():
-        if file_id in replacements:
-            continue
-        path = entry.get("path")
-        folder = entry.get("unzip_into")
-        if path in paths or folder in folders:
-            raise ValueError(f"{file_id}: runtime destination already in use")
-        if file_id.partition("@")[2] in ("", "windows"):
-            if ((path and PureWindowsPath(path) in windows_destinations)
-                    or (folder and PureWindowsPath("runtime", folder) in windows_destinations)):
-                raise ValueError(f"{file_id}: Windows runtime destination already in use")
+    other_files = {key: entry for key, entry in files.items() if key not in replacements}
+    for file_id, target in archive_targets.items():
+        platform = target.partition("-")[0]
+        path_type = PureWindowsPath if platform == "windows" else PurePosixPath
+        destinations = list(file_destinations(files[file_id], path_type))
+        for other_id, other in other_files.items():
+            if other.get("path") == files[file_id]["path"]:
+                raise ValueError(f"{other_id}: archive path already in use")
+            if other_id.partition("@")[2] not in ("", platform):
+                continue
+            for field, foreign in file_destinations(other, path_type):
+                if ".." in foreign.parts:
+                    raise ValueError(f"{other_id}: unsafe parent component in {field}")
+                for _, current in destinations:
+                    if current == foreign or current in foreign.parents or foreign in current.parents:
+                        raise ValueError(f"{file_id} and {other_id}: destinations overlap on {platform}")
 
-    for file_id in replacements:
+    archive_digests = {}
+    for file_id, target in archive_targets.items():
         entry = files[file_id]
         pin = inventory(directory / entry["path"], entry["marker"], entry["pick"].copy())
-        validate_pin(pin, entry["marker"], entry["path"], archive_backends[file_id])
+        validate_pin(pin, entry["marker"], entry["path"], target)
+        previous = archive_digests.setdefault(pin["sha256"], entry["path"])
+        if previous != entry["path"]:
+            raise ValueError(f"{previous} and {entry['path']}: identical archive sha256")
         for field in ("bytes", "sha256", "pick", "contents"):
             entry[field] = deepcopy(pin[field])
     result["files"] = {replacements.get(key, key): entry for key, entry in files.items()}

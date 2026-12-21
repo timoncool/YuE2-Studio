@@ -199,6 +199,76 @@ class RecipeRepinTest(unittest.TestCase):
                 self.data["files"]["other@windows"] = {"kind": "runtime", field: value}
                 self.assert_invalid_source()
 
+    def test_archive_and_extraction_overlap(self):
+        linux_folder = f"recipe-hotstep-{REVISIONS['hotstep']}-{LINUX_CPU}"
+        windows_folder = f"recipe-acpp-{REVISIONS['acpp']}-{WINDOWS_CPU}"
+        macos_folder = f"recipe-acemusic-cpp-{REVISIONS['acemusic-cpp']}-macos-aarch64-metal"
+        for key, field, value in (
+            ("other", "path", f"runtime/{linux_folder}/ace-server"),
+            ("other@linux", "path", f"./runtime//{linux_folder}"),
+            ("other@linux", "unzip_into", f"{linux_folder}/nested"),
+            ("other@macos", "path", f"runtime/{macos_folder}/am-server"),
+            ("other@macos", "path", "runtime"),
+            ("other@windows", "path", f"Runtime\\{windows_folder.upper()}\\server.exe"),
+            ("other@windows", "path", self.cpu["path"].upper() + "/nested"),
+        ):
+            with self.subTest(key=key, field=field, value=value):
+                self.data["files"][key] = {"kind": "runtime" if field == "unzip_into" else "model",
+                                           field: value}
+                self.assert_invalid_source()
+                del self.data["files"][key]
+
+    def test_non_overlapping_destinations(self):
+        folder = f"recipe-hotstep-{REVISIONS['hotstep']}-{LINUX_CPU}"
+        self.data["files"]["other@linux"] = {"kind": "runtime", "unzip_into": folder + "-extra"}
+        self.data["files"]["other@macos"] = {"kind": "model", "path": f"runtime/{folder}/ace-server"}
+        result = repin(self.data, REVISIONS, DIRECTORY, fake_inventory)
+        for key in ("other@linux", "other@macos"):
+            self.assertEqual(result["files"][key], self.data["files"][key])
+
+    def test_cuda12_archive_copied_under_volta_name(self):
+        original = deepcopy(self.data)
+        cuda = self.data["files"][self.hot["linux-x86_64-cuda12"][0]]
+        volta = self.data["files"][self.hot[VOLTA][0]]
+        self.assertEqual(set(cuda["pick"]), set(volta["pick"]))
+        prefix = f"hotstep-server-{REVISIONS['hotstep']}-linux-x64-cuda12"
+
+        def copied(path, marker, required):
+            if path.name in (prefix + ".tar.gz", prefix + "-volta.tar.gz"):
+                return cuda
+            return fake_inventory(path, marker, required)
+
+        with self.assertRaisesRegex(ValueError, "identical archive sha256"):
+            repin(self.data, REVISIONS, DIRECTORY, copied)
+        self.assertEqual(self.data, original)
+
+    def test_linux_cpu_archive_under_macos_name(self):
+        linux = self.data["files"][self.audio[LINUX_CPU][0]]
+        macos = self.data["files"][self.audio["macos-aarch64-metal"][0]]
+        self.assertLess(set(macos["pick"]), set(linux["pick"]))
+
+        def swapped(path, marker, required):
+            if path.name == macos["path"]:
+                return linux
+            return fake_inventory(path, marker, required)
+
+        with self.assertRaisesRegex(ValueError, "conflicts with platform macos"):
+            repin(self.data, REVISIONS, DIRECTORY, swapped)
+
+    def test_foreign_shared_libraries(self):
+        for target, library in ((WINDOWS_CPU, "libgomp.so.1.0"), (LINUX_CPU, "nested/OTHER.DLL"),
+                                (LINUX_CPU, "libother.1.dylib"), ("macos-aarch64-metal", "libcpu.so")):
+            with self.subTest(target=target, library=library):
+                name = self.data["files"][self.audio[target][0]]["path"]
+
+                def mixed(path, marker, required):
+                    if path.name == name:
+                        required.append(library)
+                    return fake_inventory(path, marker, required)
+
+                with self.assertRaisesRegex(ValueError, "conflicts with platform"):
+                    repin(self.data, REVISIONS, DIRECTORY, mixed)
+
     def test_cuda_archive_under_cpu_name(self):
         original = deepcopy(self.data)
         cpu = self.data["files"][self.audio[LINUX_CPU][0]]
