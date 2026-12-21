@@ -331,8 +331,6 @@ export function invalidFields(recipe: MusicRecipe, parameters: RecipeParameters,
         const codes = value.trim().split(',');
         if (codes.length > 15000 || codes.some(code => !/^\+?\d+$/.test(code.trim()) || Number(code) >= 32768)) return true;
       }
-      if (field.key === 'plan' && typeof parameters.music_tokens === 'string'
-        && parameters.music_tokens.trim() && (typeof value !== 'string' || !value.trim())) return true;
     }
     if (field.key === 'adapter') return typeof value !== 'string' || !adapters.includes(value);
     switch (field.type) {

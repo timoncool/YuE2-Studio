@@ -97,6 +97,8 @@ test('Flash reuses auto_duration only between compatible variants and rejects co
   expect(invalidFields(automatic, recipeParameters(automatic, draft), []).map(field => field.key))
     .toEqual(['plan', 'music_tokens']);
   expect(invalidFields(automatic, { ...draft, auto_duration: false }, [])).toEqual([]);
+  expect(invalidFields(automatic, recipeParameters(automatic, { ...draft, plan: '' }), []).map(field => field.key))
+    .toEqual(['music_tokens']);
   expect(invalidFields(automatic, { auto_duration: true, plan: ' ', music_tokens: '\n' }, [])).toEqual([]);
   const variant = { ...automatic, variant: 'BF16' };
   expect(reuseRecipeInputs(variant, automatic, draft, '147', '0')).toEqual({
@@ -136,17 +138,28 @@ test('Flash transfers only active manual duration choices supported by both prof
   expect(recipeParameters(legacy, { duration_mode: 'limit' })).toEqual({ auto_duration: false });
 });
 
-test('Flash re-render requires a plan, valid codes and a nonzero tempo before submitting', () => {
+test('Flash re-render accepts recording codes with or without a plan and validates codes and tempo', () => {
   const { recipe } = profile('flash', 'acemusic-cpp', { family: 'ace_music', fields: [
     { key: 'bpm', type: 'integer', default: -1, min: -1, max: 300, label: {} },
     { key: 'music_tokens', type: 'multiline', default: '', label: {} },
     { key: 'plan', type: 'multiline', default: '', label: {} },
   ] });
-  const invalid = (bpm: number, music_tokens: string, plan: string) =>
-    invalidFields(recipe, { bpm, music_tokens, plan }, []).map(field => field.key);
-  expect(invalid(-1, '', '')).toEqual([]);
-  expect(invalid(120, '0, 32767', 'original')).toEqual([]);
-  expect(invalid(0, '32768', ' ')).toEqual(['bpm', 'music_tokens', 'plan']);
+  const defaults = recipeParameters(recipe);
+  expect(defaults).toEqual({ bpm: -1, music_tokens: '', plan: '' });
+  expect(invalidFields(recipe, defaults, [])).toEqual([]);
+  const saved = { bpm: '120', music_tokens: '0, 32767' };
+  for (const draft of [saved, { ...saved, plan: ' ' }, { ...saved, plan: 'Intro\nVerse' }]) {
+    const parameters = recipeParameters(recipe, draft);
+    expect(parameters).toEqual({ plan: '', ...draft, bpm: 120 });
+    expect(invalidFields(recipe, parameters, [])).toEqual([]);
+  }
+  const limit = '1,'.repeat(14999) + '1';
+  expect(invalidFields(recipe, { ...defaults, music_tokens: limit }, [])).toEqual([]);
+  for (const music_tokens of ['-1', '32768', '1,,2', '1,', '1.5', '1 2', limit + ',1']) {
+    expect(invalidFields(recipe, { ...defaults, music_tokens }, []).map(field => field.key)).toEqual(['music_tokens']);
+  }
+  expect(invalidFields(recipe, { ...defaults, bpm: 0, music_tokens: '32768' }, []).map(field => field.key))
+    .toEqual(['bpm', 'music_tokens']);
 });
 
 test('a reused track carries seed zero and duration across engines, not stale tokens or device settings', () => {
