@@ -96,6 +96,7 @@ export interface TrainingTrainer {
   installed: boolean;
   installed_version?: string | null;
   supports_native_bases?: boolean;
+  memory_recipe_fields?: RecipeField[];
   recipe_schema?: TrainerRecipeSchema;
   recipe_presets?: { id: string; label: CatalogueText; values: Recipe }[];
 }

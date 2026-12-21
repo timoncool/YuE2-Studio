@@ -145,6 +145,11 @@ const Choice = <T extends string>({ label, value, options, onChange, hintMore }:
 );
 
 /** Every setting of a run, as the engine lists them, starting from its recipe. */
+function plannerTimingConflict(recipe: Recipe) {
+  return recipe.preset === 'tuned' && Number(recipe.ar_crop_frames) > 0
+    && recipe.lyric_timing === true && Number(recipe.cursor_weight) > 0;
+}
+
 const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeField[]; onChange: (recipe: Recipe) => void; only?: string[]; except?: string[] }> = ({ recipe, defaults, fields, onChange, only, except }) => {
   const { t, tt } = useStrings();
   const holds = (condition?: FieldCondition) => condition !== undefined && condition.values.includes(String(recipe[condition.field]));
@@ -200,6 +205,7 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
     <div className="mt-3 space-y-4">
       {groups.map(group => {
         const shown = fields.filter(field => field.group === group && (field.shown_when ?? []).every(holds));
+        if (!shown.length) return null;
         const hints = shown.map(field => ({ key: field.key, text: tt(`trainingHint_${field.key}`) })).filter(entry => entry.text !== `trainingHint_${entry.key}`);
         return (
           <div key={group}>
@@ -512,10 +518,11 @@ const SongsStep: React.FC<{
   onNext: () => void;
   onTrainAfter: (on: boolean) => void;
   canTrainAfter: boolean;
+  timingConflict: boolean;
   onChanged: (dataset: Dataset) => void;
   onRefresh: () => void;
   onError: (message: string) => void;
-}> = ({ state, dataset, job, adding, onAdd, onAddLibrary, onPrepare, onNext, onTrainAfter, canTrainAfter, onChanged, onRefresh, onError }) => {
+}> = ({ state, dataset, job, adding, onAdd, onAddLibrary, onPrepare, onNext, onTrainAfter, canTrainAfter, timingConflict, onChanged, onRefresh, onError }) => {
   const { t, tt, songs } = useStrings();
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -749,10 +756,11 @@ const SongsStep: React.FC<{
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 rounded-2xl border border-zinc-200 bg-white/90 p-3 backdrop-blur-sm dark:border-white/10 dark:bg-zinc-950/90">
         {working && (
           <label className="mr-auto flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
-            <input type="checkbox" checked={Boolean(mine?.train_after)} disabled={!canTrainAfter} onChange={event => onTrainAfter(event.target.checked)} className="accent-pink-500" />
-            {canTrainAfter ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
+            <input type="checkbox" checked={Boolean(mine?.train_after)} disabled={!mine?.train_after && (!canTrainAfter || timingConflict)} onChange={event => onTrainAfter(event.target.checked)} className="accent-pink-500" />
+            {canTrainAfter || mine?.train_after ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
           </label>
         )}
+        {working && timingConflict && <p role="alert" className={HINT}>{tt('trainingPlannerTimingConflict')}</p>}
         <PrimaryButton type="button" onClick={onNext}>{t('trainingNextTrain')}<ChevronRight size={15} /></PrimaryButton>
       </div>
 
@@ -798,6 +806,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const trainers = state.trainers ?? [];
   const selectedTrainer = trainerId ? trainers.find(option => option.id === trainerId) : trainers[0];
   const versionedInstall = Boolean(selectedTrainer && selectedTrainer.id !== trainers[0]?.id);
+  const timingConflict = plannerTimingConflict(recipe);
   const availableBases = (state.training_bases ?? [])
     .filter(option => !option.requires_native_bases || selectedTrainer?.supports_native_bases)
     .sort((a, b) => Number(b.id === 'stock' || b.installed) - Number(a.id === 'stock' || a.installed));
@@ -955,12 +964,13 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
           <ChevronDown size={13} className={`transition-transform ${advanced ? 'rotate-180' : ''}`} />{t('trainingAdvanced')}
         </button>
         {advanced && <RecipeForm recipe={recipe} defaults={state.recipe_defaults} fields={state.recipe_fields} onChange={setRecipe} except={['stop']} />}
+        {timingConflict && <p role="alert" className={HINT}>{tt('trainingPlannerTimingConflict')}</p>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white/90 p-3 dark:border-white/10 dark:bg-zinc-950/90">
         <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>
         <div className="flex items-center gap-3">
           {blocker && <span className="text-xs text-zinc-500">{blocker}</span>}
-          <PrimaryButton type="button" onClick={() => void start()} disabled={Boolean(blocker) || !packReady || starting}>
+          <PrimaryButton type="button" onClick={() => void start()} disabled={timingConflict || Boolean(blocker) || !packReady || starting}>
             {starting ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}{t('trainingStart')}
           </PrimaryButton>
         </div>
@@ -1383,6 +1393,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const chosenTrainerId = dataset ? trainerIds[dataset.id] : undefined;
   const selectedTrainer = chosenTrainerId ? state?.trainers?.find(trainer => trainer.id === chosenTrainerId) : state?.trainers?.[0];
   const extensionKey = JSON.stringify([dataset?.id, selectedTrainer?.id]);
+  const recipeKey = JSON.stringify([dataset?.id, selectedTrainer?.id, selectedTrainer?.version]);
   const extension = trainerRecipeSubmission(selectedTrainer?.recipe_schema, extensionDrafts[extensionKey]);
   const replace = (next: Dataset) => setState(current => (current ? { ...current, datasets: current.datasets.map(entry => (entry.id === next.id ? next : entry)) } : current));
 
@@ -1453,9 +1464,9 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   };
 
   const trainAfter = async (on: boolean) => {
-    if (!dataset || !state) return;
+    if (!dataset || !state || (on && timingConflict)) return;
     try {
-      await setTrainAfter(on ? { name: dataset.name, recipe: recipes[dataset.id] ?? state.recipe_defaults,
+      await setTrainAfter(on ? { name: dataset.name, recipe,
         base_id: bases[dataset.id], trainer_id: chosenTrainerId } : null, extension);
       await refresh();
     } catch (problem) {
@@ -1487,6 +1498,21 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
     ? job.failures.filter(failure => !failure.item)
     : [];
   const selectedBase = dataset && bases[dataset.id];
+  const fields = state.recipe_fields.filter(field => field.key !== 'low_vram' && field.key !== 'ar_crop_frames');
+  const defaults = { ...state.recipe_defaults };
+  delete defaults.low_vram;
+  delete defaults.ar_crop_frames;
+  selectedTrainer?.memory_recipe_fields?.forEach(field => {
+    if (field.key !== 'low_vram' && field.key !== 'ar_crop_frames') return;
+    if (fields.some(existing => existing.key === field.key)) return;
+    fields.push(field);
+    defaults[field.key] = field.key === 'low_vram' ? false : 0;
+  });
+  const recipe = { ...defaults, ...recipes[recipeKey] };
+  if (!('low_vram' in defaults)) delete recipe.low_vram;
+  if (!('ar_crop_frames' in defaults)) delete recipe.ar_crop_frames;
+  else if (recipe.preset !== 'tuned') recipe.ar_crop_frames = 0;
+  const timingConflict = plannerTimingConflict(recipe);
   const canTrainAfter = !selectedBase || selectedBase === 'stock'
     ? (state.trainer_weights_ready ?? state.pack_ready) && (selectedTrainer?.installed ?? (!chosenTrainerId && !state.trainers?.length))
     : Boolean(state.training_shared_weights_ready && selectedTrainer?.installed
@@ -1593,13 +1619,14 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           onNext={() => setStep('train')}
           onTrainAfter={on => void trainAfter(on)}
           canTrainAfter={canTrainAfter}
+          timingConflict={timingConflict}
           onChanged={replace}
           onRefresh={() => void refresh()}
           onError={setError}
         />
       )}
-      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults}
-        setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))}
+      {dataset && step === 'train' && <TrainStep state={{ ...state, recipe_fields: fields, recipe_defaults: defaults }} recipe={recipe}
+        setRecipe={next => setRecipes(current => ({ ...current, [recipeKey]: next }))}
         extension={extension} setExtension={next => setExtensionDrafts(current => ({ ...current, [extensionKey]: next }))}
         trainerId={chosenTrainerId ?? ''} setTrainerId={id => setTrainerIds(current => ({ ...current, [dataset.id]: id }))}
         baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))}
