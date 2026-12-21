@@ -554,6 +554,29 @@ fn changed_ace_plugin_is_rejected_and_staging_is_removed() {
         !file.unwrap().file_name().to_string_lossy().starts_with("ace-plugins-")));
 }
 
+fn check_yue_tag_support(body: &Value, props: &Value) -> anyhow::Result<()> {
+    ensure!(
+        body["plan_follow_tags"] != true || props["plan_follow_tags"] == true,
+        "This HOT-Step YuE2 server does not support plan_follow_tags. Update the server or disable section planning from lyrics tags."
+    );
+    Ok(())
+}
+
+#[test]
+fn yue_tag_planning_requires_explicit_server_support_only_when_enabled() {
+    let old_server = serde_json::json!({"synth_ready":true});
+    check_yue_tag_support(&serde_json::json!({}), &old_server).unwrap();
+    check_yue_tag_support(&serde_json::json!({"plan_follow_tags":false}), &old_server).unwrap();
+
+    let body = serde_json::json!({"plan_follow_tags":true});
+    let error = check_yue_tag_support(&body, &old_server).unwrap_err();
+    assert!(error.to_string().contains("plan_follow_tags"));
+    for value in [Value::Bool(false), Value::from("true"), Value::from(1)] {
+        assert!(check_yue_tag_support(&body, &serde_json::json!({"plan_follow_tags":value})).is_err());
+    }
+    check_yue_tag_support(&body, &serde_json::json!({"plan_follow_tags":true})).unwrap();
+}
+
 async fn render(
     exe: &FsPath,
     models: &FsPath,
@@ -581,6 +604,9 @@ async fn render(
             props["synth_ready"] == true,
             "HOT-Step {} weights are incompatible.", family.name()
         );
+    }
+    if matches!(family, Family::Yue) {
+        check_yue_tag_support(&body, &props)?;
     }
     let accepted = hotstep_runtime::json_response(
         http.post(format!("{url}{prefix}/synth"))

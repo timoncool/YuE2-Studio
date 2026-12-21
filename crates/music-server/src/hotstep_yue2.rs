@@ -1,6 +1,6 @@
 //! YuE2's native HOT-Step request and its compatible published model files.
 use super::*;
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 
 pub(super) fn payload(request: &mut CreateMusicJobRequest) -> anyhow::Result<Value> {
     ensure!(!request.style.trim().is_empty(), "Enter a YuE2 style prompt.");
@@ -24,7 +24,16 @@ pub(super) fn payload(request: &mut CreateMusicJobRequest) -> anyhow::Result<Val
         "style": request.style, "lyrics": request.lyrics, "seed": seed, "ode_steps": steps,
         "cot": cot, "semantic_min_tokens": min, "semantic_max_tokens": max
     });
-    if let Some(abc) = request.abc.as_deref().filter(|abc| !abc.trim().is_empty()) {
+    let abc = request.abc.as_deref().filter(|abc| !abc.trim().is_empty());
+    if let Some(value) = request.parameters.get("plan_follow_tags") {
+        if value.as_bool().context("YuE2 plan_follow_tags must be a boolean.")? {
+            ensure!(cot != "off", "Choose melody or full mode to plan sections from lyrics tags.");
+            ensure!(request.semantic_tokens.is_none(), "Remove saved semantic tokens to plan sections from lyrics tags.");
+            ensure!(abc.is_none(), "Remove the ABC score to plan sections from lyrics tags.");
+            body["plan_follow_tags"] = Value::Bool(true);
+        }
+    }
+    if let Some(abc) = abc {
         ensure!(cot != "off", "ABC needs melody or full mode.");
         body["abc"] = Value::from(abc);
     }
@@ -63,6 +72,61 @@ pub(super) fn payload(request: &mut CreateMusicJobRequest) -> anyhow::Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_planning_preserves_lyrics_guidance_and_replay_parameters() {
+        for (cot, lyrics) in [("melody", "[Куплет]\nРассвет"), ("full", "Hold the light")] {
+            let mut request: CreateMusicJobRequest = serde_json::from_value(serde_json::json!({
+                "style":"piano", "lyrics":lyrics, "cot":cot, "abc":"  ", "cfg_scale":1.6,
+                "parameters":{"plan_follow_tags":true, "cfg_lyrics":2.0}
+            })).unwrap();
+            let body = payload(&mut request).unwrap();
+            assert_eq!(body["plan_follow_tags"], true);
+            assert_eq!(body["cot"], cot);
+            assert_eq!(body["lyrics"], lyrics);
+            assert!(body.get("abc").is_none());
+            assert_eq!(body["cfg_scale"], 1.6);
+            assert_eq!(body["cfg_lyrics"], 2.0);
+            assert_eq!(request.parameters["plan_follow_tags"], true);
+        }
+    }
+
+    #[test]
+    fn disabled_tag_planning_keeps_the_original_payload() {
+        let mut request: CreateMusicJobRequest = serde_json::from_value(serde_json::json!({
+            "style":"piano", "cot":"off", "semantic_tokens":"1,2"
+        })).unwrap();
+        let original = payload(&mut request).unwrap();
+        assert!(original.get("plan_follow_tags").is_none());
+        request.parameters.insert("plan_follow_tags".into(), Value::Bool(false));
+        assert_eq!(payload(&mut request).unwrap(), original);
+        assert_eq!(request.parameters["plan_follow_tags"], false);
+    }
+
+    #[test]
+    fn tag_planning_requires_a_boolean() {
+        let mut request: CreateMusicJobRequest = serde_json::from_value(serde_json::json!({
+            "style":"piano"
+        })).unwrap();
+        for value in serde_json::json!([null, 0, 1, "true", "false", [], {}]).as_array().unwrap() {
+            request.parameters.insert("plan_follow_tags".into(), value.clone());
+            assert!(payload(&mut request).unwrap_err().to_string().contains("boolean"));
+        }
+    }
+
+    #[test]
+    fn tag_planning_rejects_requests_that_bypass_planning() {
+        let mut request: CreateMusicJobRequest = serde_json::from_value(serde_json::json!({
+            "style":"piano", "cot":"off", "parameters":{"plan_follow_tags":true}
+        })).unwrap();
+        assert!(payload(&mut request).unwrap_err().to_string().contains("melody or full"));
+        request.cot = Some("melody".into());
+        request.semantic_tokens = Some("1,2".into());
+        assert!(payload(&mut request).unwrap_err().to_string().contains("semantic tokens"));
+        request.semantic_tokens = None;
+        request.abc = Some("X:1\nK:C\nCDEF|".into());
+        assert!(payload(&mut request).unwrap_err().to_string().contains("ABC"));
+    }
 
     #[test]
     fn dual_guidance_is_optional_and_does_not_replace_style_guidance() {
