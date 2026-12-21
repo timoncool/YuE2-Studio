@@ -754,7 +754,7 @@ const SongsStep: React.FC<{
         {working && (
           <label className="mr-auto flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
             <input type="checkbox" checked={Boolean(mine?.train_after)} disabled={!mine?.train_after && (!canTrainAfter || timingConflict)} onChange={event => onTrainAfter(event.target.checked)} className="accent-pink-500" />
-            {canTrainAfter || mine?.train_after ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
+            YuE2: {canTrainAfter || mine?.train_after ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
           </label>
         )}
         {working && timingConflict && <p role="alert" className={TIMING_CONFLICT}>{tt('trainingPlannerTimingConflict')}</p>}
@@ -791,7 +791,7 @@ const TrainerRecipeForm: React.FC<{ schema: TrainerRecipeSchema; draft: TrainerR
   </div>;
 };
 
-const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; extension?: TrainerRecipeSubmission; setExtension: (extension: TrainerRecipeSubmission) => void; trainerId: string; setTrainerId: (id: string) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; ownModelFile: string | null }> = ({ state, recipe, setRecipe, extension, setExtension, trainerId, setTrainerId, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError, ownModelFile }) => {
+const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; extension?: TrainerRecipeSubmission; setExtension: (extension: TrainerRecipeSubmission) => void; trainerId: string; setTrainerId: (id: string) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onTrainAfter: (on: boolean) => void; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; ownModelFile: string | null }> = ({ state, recipe, setRecipe, extension, setExtension, trainerId, setTrainerId, baseId, setBaseId, dataset, job, onTrainAfter, onBack, onStarted, onChanged, onRefresh, onError, ownModelFile }) => {
   const { t, tt, songs } = useStrings();
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -868,6 +868,12 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
           onChange={engine => setTrainingEngine(engine === 'heartmula' || engine === 'sa3' || engine === 'flash' ? engine : 'yue2')}
           options={[{ value: 'yue2', label: 'YuE2' }, { value: 'flash', label: 'ACE Music V1 Flash · HOT-Step' }, { value: 'heartmula', label: 'HeartMuLa 3B · HOT-Step' }, { value: 'sa3', label: 'Stable Audio 3 Medium · HOT-Step' }]} />
       </label>
+      {job && !job.finished && job.dataset === dataset.id && job.train_after && (
+        <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
+          <input type="checkbox" checked onChange={() => onTrainAfter(false)} className="accent-pink-500" />
+          YuE2: {t('trainingTrainWhenReady')}
+        </label>
+      )}
       {trainingEngine !== 'yue2' ? <>
         {trainingEngine === 'flash' ? <FlashTraining key={dataset.id} dataset={dataset} state={state} busy={Boolean(state.active || preparing)} language={language}
           labels={{ start: t('trainingStart'), steps: t('trainingSteps'), rank: t('loraRank'), alpha: t('loraAlpha'), lr: t('learningRate'), seed: t('seed') }}
@@ -1627,7 +1633,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           onError={setError}
         />
       )}
-      {dataset && step === 'train' && <TrainStep state={{ ...state, recipe_fields: fields, recipe_defaults: defaults }} recipe={recipe}
+      {dataset && step === 'train' && <TrainStep state={{ ...state, recipe_fields: fields, recipe_defaults: defaults }} recipe={recipe} onTrainAfter={trainAfter}
         setRecipe={next => setRecipes(current => ({ ...current, [recipeKey]: next }))}
         extension={extension} setExtension={next => setExtensionDrafts(current => ({ ...current, [extensionKey]: next }))}
         trainerId={chosenTrainerId ?? ''} setTrainerId={id => setTrainerIds(current => ({ ...current, [dataset.id]: id }))}

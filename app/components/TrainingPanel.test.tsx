@@ -81,6 +81,60 @@ it('keeps at least one matching Flash song for training without changing the req
   }
 });
 
+it.each(['scheduled', 'other dataset', 'finished', 'unscheduled', 'no job'])('keeps YuE2 auto-start separate from Flash: %s', async mode => {
+  const prepare = mode === 'no job' ? null : {
+    dataset: mode === 'other dataset' ? 'other' : 'set', finished: mode === 'finished',
+    train_after: mode !== 'unscheduled', stages: [], pending: [], failures: [], notices: [],
+  };
+  const state = {
+    prepare, pack: [], pack_ready: false, card_trains: true, flash_trainer_ready: true,
+    flash_limits: { max_seconds: 600, frames_per_second: 25, dit_min_frames: 8 },
+    listen: { ready: true }, runs: [], recipe_defaults: {}, recipe_fields: [],
+    datasets: [{ id: 'set', name: 'Test songs', items: [{
+      id: 'track', source: 'track.wav', title: 'Track', seconds: 120, style: 'pop', lyrics: 'Sing', lyrics_state: 'done', style_state: 'done',
+    }] }],
+  };
+  const posts = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts(url, init.body ? JSON.parse(String(init.body)) : null);
+      if (prepare && url === '/v1/training/prepare/train-after') prepare.train_after = false;
+      return Response.json({});
+    }
+    return Response.json(url === '/v1/training' ? state : {
+      engine: 'hotstep', profiles: [{ id: 'q8', label: 'Q8', ready: true, recipe: { trainer: 'flash-lm-train' } }],
+    });
+  });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.includes(text))!;
+  const schedule = () => [...host.querySelectorAll('label')].find(label => label.textContent?.includes('trainingTrainWhenReady'));
+  try {
+    await act(async () => root.render(<TrainingPanel />));
+    await act(async () => button('Test songs').click());
+    if (mode === 'unscheduled') expect(schedule()?.textContent).toBe('YuE2: trainingTrainWhenReadyNeedsPack');
+    await act(async () => button('2 · trainingStepTrain').click());
+    expect(schedule()?.textContent).toBe(mode === 'scheduled' ? 'YuE2: trainingTrainWhenReady' : undefined);
+    const flash = 'ACE Music V1 Flash · HOT-Step';
+    await pick(host, 'Training engine', flash);
+    expect(field(host, 'Training engine')?.value).toBe(flash);
+    expect(posts).not.toHaveBeenCalled();
+    if (mode === 'scheduled') {
+      expect(schedule()?.textContent).toBe('YuE2: trainingTrainWhenReady');
+      const checkbox = schedule()!.querySelector('input')!;
+      expect(checkbox.checked).toBe(true);
+      await act(async () => checkbox.click());
+      expect(posts.mock.calls).toEqual([['/v1/training/prepare/train-after', { train: null }]]);
+      expect(field(host, 'Training engine')?.value).toBe(flash);
+    }
+    expect(schedule()).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows a failed preparation download and retries that job', async () => {
   const error = 'download the speech recogniser: Hugging Face is unreachable';
   const state = {
@@ -258,7 +312,7 @@ it.each(['manual', 'automatic', 'legacy', 'fixed', 'cancel'])('scopes memory set
       await press('trainingBackSongs');
       expect(host.textContent).toContain('trainingPlannerTimingConflict');
       const schedule = input('trainingTrainWhenReady')!;
-      expect(schedule.closest('label')?.textContent).toBe('trainingTrainWhenReady');
+      expect(schedule.closest('label')?.textContent).toBe('YuE2: trainingTrainWhenReady');
       expect(schedule.disabled).toBe(mode !== 'cancel');
       await act(async () => schedule.click());
       if (mode === 'cancel') {
