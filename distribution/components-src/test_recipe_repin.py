@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock, call
 
-from recipe_repin import repin
+from recipe_repin import LINUX_LIBRARY, repin
 
 
 DIRECTORY = Path("local-archives")
@@ -245,15 +245,25 @@ class RecipeRepinTest(unittest.TestCase):
     def test_linux_cpu_archive_under_macos_name(self):
         linux = self.data["files"][self.audio[LINUX_CPU][0]]
         macos = self.data["files"][self.audio["macos-aarch64-metal"][0]]
-        self.assertLess(set(macos["pick"]), set(linux["pick"]))
+        superset = deepcopy(macos)
+        for name in linux["pick"]:
+            if LINUX_LIBRARY.search(name):
+                superset["pick"].append(name)
+                superset["contents"][name] = linux["contents"][name]
+        self.assertLess(set(macos["pick"]), set(superset["pick"]))
 
-        def swapped(path, marker, required):
-            if path.name == macos["path"]:
-                return linux
-            return fake_inventory(path, marker, required)
+        for scenario, archives in (
+            ("strict superset", {macos["path"]: superset}),
+            ("actual swap", {macos["path"]: linux, linux["path"]: macos}),
+        ):
+            with self.subTest(scenario=scenario):
+                def swapped(path, marker, required):
+                    if path.name in archives:
+                        return archives[path.name]
+                    return fake_inventory(path, marker, required)
 
-        with self.assertRaisesRegex(ValueError, "conflicts with platform macos"):
-            repin(self.data, REVISIONS, DIRECTORY, swapped)
+                with self.assertRaisesRegex(ValueError, "conflicts with platform macos"):
+                    repin(self.data, REVISIONS, DIRECTORY, swapped)
 
     def test_repacked_cuda_payload_does_not_make_a_volta_build(self):
         def repacked(path, marker, required):
