@@ -657,6 +657,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn yue_skips_unused_score_sampling_for_written_scores_and_disabled_planning() {
+        for (cot, abc) in [("full", Some("X:1")), ("off", None)] {
+            let request = CreateMusicJobRequest {
+                style: "rock".into(),
+                cot: Some(cot.into()),
+                abc: abc.map(str::to_owned),
+                abc_sampling: Some(SamplingPreset { top_k: Some(0), ..Default::default() }),
+                semantic_sampling: Some(SamplingPreset { top_k: Some(42), ..Default::default() }),
+                ..Default::default()
+            };
+            let body = audio_cpp_yue2::task(&request).unwrap();
+            let options = &body["options"];
+            assert_eq!(options["abc"].as_str(), abc);
+            assert!(options.get("abc_top_k").is_none());
+            assert_eq!(options["semantic_top_k"], "42");
+            assert_eq!(options["semantic_min_tokens"], "0");
+            assert_eq!(options["semantic_max_tokens"], "750");
+            let mut settings = serde_json::json!({});
+            assert!(yue_settings(&mut settings, &request, &body).is_none());
+            assert!(settings.get("abc_sampling").is_none());
+            assert_eq!(settings["abc"].as_str(), abc);
+            assert_eq!(settings["semantic_sampling"]["top_k"], 42);
+        }
+    }
+
+    #[test]
+    fn yue_replays_applied_score_sampling_and_separate_guidance_scales() {
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("songs.db"), root.path().join("media")).unwrap();
+        let request = CreateMusicJobRequest {
+            style: "rock".into(),
+            lyrics: "one line".into(),
+            cfg_scale: Some(2.5),
+            parameters: [
+                ("lyrics_guidance_scale".into(), Value::from(1.25)),
+                ("unrelated".into(), Value::from(42)),
+            ].into(),
+            abc_sampling: Some(SamplingPreset {
+                penalty_window: Some(1),
+                max_tokens: Some(4096),
+                ..Default::default()
+            }),
+            semantic_sampling: Some(SamplingPreset { max_tokens: Some(600), ..Default::default() }),
+            ..Default::default()
+        };
+        let body = audio_cpp_yue2::task(&request).unwrap();
+        assert_eq!(body["options"]["lyrics_guidance_scale"], "1.25");
+        assert_eq!(body["options"]["abc_max_tokens"], "4096");
+        assert!(body["options"].get("abc_min_tokens").is_none());
+        let mut settings = serde_json::json!({"family":audio_cpp_yue2::FAMILY,"output_format":"mp3"});
+        assert!(yue_settings(&mut settings, &request, &body).is_none());
+        assert_eq!(settings["parameters"], serde_json::json!({"lyrics_guidance_scale":1.25}));
+        assert_eq!(settings["abc_sampling"], serde_json::json!({"penalty_window":1,"max_tokens":4096}));
+        assert_eq!(settings["cfg_scale"], 2.5);
+        let mut job = failed_request_job(request, ENGINE.into(), String::new());
+        job.generation_settings = settings;
+        let output = native_music_jobs::ShapedOutput {
+            audio: b"ID3".to_vec(), extension: "mp3", duration: 24.0, fades: (0.0, 0.0),
+        };
+        let imported = save(&library, &job, audio_cpp_yue2::PROFILE, output, None).unwrap();
+        let mut song = library.get_song(&imported.song.id).unwrap().unwrap();
+        let options: ReplayMusicJobRequest = serde_json::from_str("{}").unwrap();
+        let replay = saved_replay_request(&song, options.clone(), Family::Yue).unwrap();
+        assert_eq!(audio_cpp_yue2::task(&replay).unwrap(), body);
+
+        song.generation_settings["guidance_scale"] = Value::from(4.5);
+        let replay = saved_replay_request(&song, options.clone(), Family::Yue).unwrap();
+        assert_eq!(replay.cfg_scale, Some(2.5));
+        song.generation_settings.as_object_mut().unwrap().remove("cfg_scale");
+        let replay = saved_replay_request(&song, options, Family::Yue).unwrap();
+        assert_eq!(replay.cfg_scale, Some(4.5));
+    }
+
+    #[test]
     fn complete_yue_replays_private_codes_with_the_exact_frame_duration() {
         let root = tempfile::tempdir().unwrap();
         let library = library::Library::open_at(root.path().join("songs.db"), root.path().join("media")).unwrap();
@@ -664,7 +738,10 @@ mod tests {
         let request = CreateMusicJobRequest {
             style: "rock".into(),
             lyrics: "one line".into(),
-            parameters: [("semantic_mode".into(), Value::from("complete"))].into(),
+            parameters: [
+                ("semantic_mode".into(), Value::from("complete")),
+                ("lyrics_guidance_scale".into(), Value::from(0)),
+            ].into(),
             semantic_tokens: Some(csv.clone()),
             duration_seconds: Some(1.0),
             cfg_scale: Some(2.5),
@@ -674,6 +751,7 @@ mod tests {
         };
         let body = audio_cpp_yue2::task(&request).unwrap();
         assert_eq!(body["options"]["semantic_codes"], format!("[{csv}]"));
+        assert_eq!(body["options"]["lyrics_guidance_scale"], "0");
         let mut settings = serde_json::json!({"family":audio_cpp_yue2::FAMILY,"output_format":"mp3"});
         let codes = yue_settings(&mut settings, &request, &body);
         assert!(!settings.to_string().contains("32767"));
@@ -687,7 +765,7 @@ mod tests {
         assert_eq!(song.audio_codes, Some(Value::String(csv)));
         let settings = &song.generation_settings;
         assert_eq!(settings["duration_seconds"], 30.04);
-        assert_eq!(settings["parameters"], serde_json::json!({"semantic_mode":"complete"}));
+        assert_eq!(settings["parameters"], serde_json::json!({"semantic_mode":"complete","lyrics_guidance_scale":0}));
         assert_eq!(settings["cot"], "off");
         assert!(settings.get("semantic_tokens").is_none());
         assert!(!settings.to_string().contains("32767"));
@@ -862,9 +940,14 @@ fn saved_replay_request(
     {
         return Err(format!("{} replay supports seed, steps and output overrides.", family.name()));
     }
-    let mut request: CreateMusicJobRequest =
-        serde_json::from_value(song.generation_settings.clone())
-            .map_err(|error| format!("Invalid saved {} settings: {error}", family.name()))?;
+    let mut settings = song.generation_settings.clone();
+    if matches!(family, Family::Yue) && settings.get("cfg_scale").is_none()
+        && let Some(scale) = settings.get("guidance_scale")
+    {
+        settings["cfg_scale"] = scale.clone();
+    }
+    let mut request: CreateMusicJobRequest = serde_json::from_value(settings)
+        .map_err(|error| format!("Invalid saved {} settings: {error}", family.name()))?;
     request.music_source = Some(MusicSource::AudioCpp { model: family.id().into() });
     request.style = song.caption.clone();
     request.lyrics = song.lyrics.clone();
@@ -913,14 +996,20 @@ fn yue_settings(settings: &mut Value, request: &CreateMusicJobRequest, body: &Va
     settings["steps"] = body["num_inference_steps"].clone();
     settings["seed"] = body["seed"].clone();
     settings["cfg_scale"] = body["guidance_scale"].clone();
+    if let Some(scale) = request.parameters.get("lyrics_guidance_scale") {
+        settings["parameters"]["lyrics_guidance_scale"] = scale.clone();
+    }
     if body["options"].get("semantic_codes").is_some() {
-        settings["parameters"] = serde_json::json!({"semantic_mode":"complete"});
+        settings["parameters"]["semantic_mode"] = Value::from("complete");
         settings["duration_seconds"] = body["duration_seconds"].clone();
         settings["cot"] = body["options"]["cot"].clone();
         request.semantic_tokens.clone()
     } else {
         settings["duration_seconds"] = Value::from(request.duration_seconds.unwrap_or(30.0));
         settings["abc"] = serde_json::json!(request.abc);
+        if body["options"].as_object().is_some_and(|options| options.keys().any(|key| key.starts_with("abc_"))) {
+            settings["abc_sampling"] = serde_json::json!(request.abc_sampling);
+        }
         settings["cot"] = serde_json::json!(request.cot);
         settings["semantic_sampling"] = serde_json::json!(request.semantic_sampling);
         settings["semantic_tokens"] = serde_json::json!(request.semantic_tokens);
