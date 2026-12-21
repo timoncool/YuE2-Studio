@@ -202,6 +202,7 @@ fn hot_flash_score_requires_explicit_opt_in_and_a_managed_flash_runtime() {
     let recipe = bypass.recipe.as_mut().unwrap();
     recipe["abc"] = json!(true);
     recipe["adapter_runtime"] = Value::Null;
+    recipe["adapter_kinds"] = json!([]);
     recipe["dit_adapter_format"] = Value::Null;
     assert!(validate_set(engine, &bypass).is_err());
 }
@@ -1043,10 +1044,54 @@ fn flash_local_checks_read_only_scalars_and_reject_truncation() {
 }
 
 #[test]
+fn flash_catalogue_adapters_accept_lm_and_dit_on_all_hotstep_profiles() {
+    use adapter::fixtures::*;
+    let engine = hotstep_cover::ENGINE;
+    let data = table();
+    for (other, sets) in data["sets"].as_object().unwrap() {
+        if other != engine {
+            for set in sets.as_array().unwrap() {
+                assert!(set["recipe"].get("adapter_kinds").is_none(), "{other} {}", set["id"]);
+            }
+        }
+    }
+    let sets = components::ModelSets::fixture(engine, data);
+    let ids = ["hotstep-flash-q4_k_m", "hotstep-flash-q8_0", "hotstep-flash-bf16"];
+    assert_eq!(sets.sets().unwrap().len(), ids.len());
+    for id in ids {
+        let set = sets.sets().unwrap().iter().find(|set| set.id == id).unwrap();
+        let p = profile(&sets, engine, set);
+        assert_eq!(p.recipe.adapter_kinds, ["dora", "lokr"], "{id}");
+        let root = tempfile::tempdir().unwrap();
+        let plan = p.resolve(&Downloader::new(root.path().to_owned()), Build::Cpu).unwrap();
+        let dir = plan.model_dir.join("adapters");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (base, slot) in [("blk.0.attn_q", "lm"), ("backbone.layer.1.gdn.qkv", "dit")] {
+            for (factors, kind) in [(LORA, "lora"), (DORA, "dora"), (LOKR, "lokr"), (SPLIT, "split")] {
+                std::fs::write(dir.join("choice.safetensors"), flash_bytes(base, factors, 1.0, 1.0)).unwrap();
+                let slots = plan.adapter_slots_with_runtime(
+                    p.recipe.dit_adapter_format.is_some(), &p.recipe.adapter_kinds, p.recipe.uses_flash_corpus(),
+                );
+                assert_eq!(slots.get("choice").copied(), Some(slot), "{id} {slot} {kind}");
+                let mut request = song();
+                request.parameters.insert("adapter".into(), json!("choice"));
+                let payload = p.payload(&mut request, &plan).unwrap();
+                assert!(!payload.stream);
+                assert_eq!(payload.body["adapter"], "choice");
+            }
+        }
+    }
+}
+
+#[test]
 fn flash_discovery_and_submission_require_catalogue_opt_in_for_each_kind_and_slot() {
     use adapter::fixtures::*;
     let engine = hotstep_cover::ENGINE;
-    let sets = components::ModelSets::fixture(engine, table());
+    let mut legacy = table();
+    for set in legacy["sets"][engine].as_array_mut().unwrap() {
+        set["recipe"].as_object_mut().unwrap().remove("adapter_kinds");
+    }
+    let sets = components::ModelSets::fixture(engine, legacy);
     let mut p = profile(&sets, engine, &sets.sets().unwrap()[0]);
     assert!(serde_json::to_value(&p.recipe).unwrap().get("adapter_kinds").is_none());
     let root = tempfile::tempdir().unwrap();
@@ -1461,6 +1506,7 @@ fn future_model_can_add_assets_and_controls_but_cannot_accept_arbitrary_options(
     next["recipe"]["family"] = json!("future");
     next["recipe"]["route"] = json!("future");
     next["recipe"]["adapter_runtime"] = Value::Null;
+    next["recipe"]["adapter_kinds"] = json!([]);
     next["recipe"]["dit_adapter_format"] = Value::Null;
     next["recipe"]["trainer"] = Value::Null;
     next["recipe"]["abc"] = json!(true);
@@ -1531,6 +1577,7 @@ fn another_engine_and_model_are_resolved_from_catalogue_data_only() {
     next["recipe"]["family"] = json!("new-model");
     next["recipe"]["route"] = json!("compose");
     next["recipe"]["adapter_runtime"] = Value::Null;
+    next["recipe"]["adapter_kinds"] = json!([]);
     next["recipe"]["dit_adapter_format"] = Value::Null;
     next["recipe"]["trainer"] = Value::Null;
     next["recipe"]["adapters"] = json!(false);
