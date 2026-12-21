@@ -732,6 +732,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const hotstepMiniMax = nativeEngine === 'hotstep' && native.profile?.id === hotStepMiniMaxProfile;
   const hotstepAce = nativeEngine === 'hotstep' && native.profile?.id === hotStepAceProfile;
   const hotstepYue = nativeEngine === 'hotstep' && native.profile?.id === hotStepYueProfile;
+  const [planFollowTags, setPlanFollowTags] = useState(false);
+  const tagChoice = yueTagChoice[language];
   const [semanticTokens, setSemanticTokens] = useState('');
   const dualGuidance = hotstepYue && native.profile?.lyrics_guidance === true && !semanticTokens.trim();
   const packedYue = audioCppYue || hotstepYue;
@@ -2067,6 +2069,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           setScoreCover(null);
           setSemanticTokens('');
         }
+        setPlanFollowTags(profile === hotStepYueProfile && !!settings.parameters
+          && typeof settings.parameters === 'object' && 'plan_follow_tags' in settings.parameters
+          && settings.parameters.plan_follow_tags === true);
         if (profile === audioCppYueProfile || profile === hotStepYueProfile) {
           composeRun.current?.abort();
           resetScoreVariants();
@@ -2255,6 +2260,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     setSkipRecipeVocals(false);
     setInactiveScore(null);
     setStyle(''); setLyrics(''); setAbc(''); setCot('');
+    setPlanFollowTags(false);
     setScoreOpening(false);
     setScoreCover(null);
     setMagentaOptions({});
@@ -3504,6 +3510,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         ...(vevo2 ? { vevo2: vevoReferences } : {}),
         ...(soulx ? { soulx: soulxConversion ? { reference_song_id: soulxInputs.reference_song_id, source_song_id: soulxInputs.source_song_id } : { reference_song_id: soulxInputs.reference_song_id, reference_metadata: soulxInputs.reference_metadata, target_metadata: soulxInputs.target_metadata, control: soulxInputs.control } } : {}),
         ...settings,
+        ...(hotstepYue && planFollowTags && !tagBlock ? {
+          parameters: { ...settings.parameters, plan_follow_tags: true },
+        } : {}),
         ...(miniMaxAdapterOptions.length || mmChosenComponents ? { minimax: { ...settings.minimax, ...(miniMaxAdapterOptions.length ? { adapters: miniMaxAdapterOptions } : {}), ...(mmChosenComponents ? { components: mmChosenComponents } : {}) } } : {}),
         ...(aceEngine && aceOptions ? {
           ace: { ...aceStudioFields(aceStudio, ditKind(effectiveAceDit), aceTask.task),
@@ -3755,6 +3764,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     text={modelCatalogueProblem.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : failureStrings[language].modelList}
     detail={modelCatalogueProblem.kind === 'request' ? modelCatalogueProblem.detail : undefined}
     action={{ label: createText.retry, run: retryModelCatalogue }} />;
+  const tagBlock = scoreDisabled ? 'off' : hasScore ? 'abc' : semanticTokens.trim() ? 'tokens'
+    : scoreEditsDisabled || compositionLocked ? 'locked' : null;
   const scoreCard = (
     <Card
       title={tt('scoreCardTitle')}
@@ -3797,6 +3808,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         <p className="mt-2 text-[11px] leading-4 text-zinc-500">
           {tt(effectiveCot === 'full' ? 'cotFullHint' : effectiveCot === 'melody' ? 'cotMelodyHint' : 'cotOffHint')}
         </p>
+        {hotstepYue && <div className="mt-2">
+          <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
+            <input type="checkbox" name="plan_follow_tags" checked={planFollowTags} disabled={!!tagBlock}
+              aria-describedby="yue-tag-hint" onChange={event => setPlanFollowTags(event.target.checked)} />
+            {tagChoice.label}
+          </label>
+          <p id="yue-tag-hint" className="mt-1 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">
+            {tagChoice[tagBlock || 'hint']}
+          </p>
+        </div>}
         </>}
         {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
           <>
@@ -5442,3 +5463,4 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     </section>
   );
 };
+import { yueTagChoice } from '../i18n/yueTagChoice';

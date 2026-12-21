@@ -6200,6 +6200,43 @@ it('restores HOT-Step cover source and lead sheet from a saved take', async () =
   });
 });
 
+it.each([
+  { mode: 'default', saved: false, bypass: {} },
+  { mode: 'replay', saved: true, bypass: {} },
+  { mode: 'off', saved: true, bypass: { cot: 'off' } },
+  { mode: 'ABC', saved: true, bypass: { abc: 'X:1\nK:C\nCDEF|' } },
+  { mode: 'tokens', saved: true, bypass: { semantic_tokens: '1 2 3' } },
+])('sends HOT-Step YuE2 tag planning only when active: $mode', async ({ mode, saved, bypass }) => {
+  const model = 'hotstep-yue2-q4-k-m';
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    engine: 'hotstep', engine_installed: true,
+    profiles: [{ id: model, label: 'YuE2 HOT-Step', ready: true, missing: [], lyrics_guidance: true }],
+  })));
+  const music_source = { kind: 'native', engine: 'hotstep', model };
+  const song = {
+    title: 'Tagged take', ditModel: 'hotstep', style: 'piano pop', lyrics: '[Verse]\nHold the light\n[Chorus]\nShine',
+    generationParams: { music_source, cot: 'full', ...bypass,
+      parameters: { cfg_lyrics: 3, ...(saved ? { plan_follow_tags: true } : {}) } },
+  } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp: 1 } })));
+  await flush();
+  const choice = () => document.querySelector<HTMLInputElement>('input[name="plan_follow_tags"]')!;
+  expect(choice().checked).toBe(saved);
+  expect(choice().disabled).toBe(Object.keys(bypass).length > 0);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ music_source, ...bypass });
+  expect(sent.at(-1)?.parameters).toEqual(mode === 'tokens' ? undefined
+    : mode === 'replay' ? { cfg_lyrics: 3, plan_follow_tags: true } : { cfg_lyrics: 3 });
+  if (mode === 'default') {
+    click(choice());
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)?.parameters).toEqual({ cfg_lyrics: 3, plan_follow_tags: true });
+    act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp: 2 } })));
+    await flush();
+    expect(choice().checked).toBe(false);
+  }
+});
+
 it('restores a HOT-Step YuE2 score with its own sampling and no cover source', async () => {
   const model = 'hotstep-yue2-q4-k-m';
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
