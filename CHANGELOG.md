@@ -7,6 +7,7 @@ Windows build.
 
 ### Added
 
+- **Customize interface labels** ([#652](https://github.com/timoncool/YuE2-Studio/issues/652)): add a [local translation file](https://github.com/timoncool/YuE2-Studio/blob/v6.1.0/guides/en/getting-started.md#customize-interface-text) for your selected language. Missing entries keep their built-in text.
 - **Train an ACE Flash LoRA on your own recordings**: add songs to a dataset in Training, check the lyrics and style that the studio filled in, then choose LM or DiT. Select the finished adapter in Create with ACE Flash on HOT-Step-CPP.
 - **Try King Balance and King Diverse on HOT-Step-CPP**: choose a Flash language model tuned for vocal and instrumental detail or for more varied arrangements. Both come in Q4_K_M, Q8_0 and BF16. Both support LoRA. ABC score generation is off by default; you can turn it on or supply your own score.
 - **Choose how ACE Flash ends a song** ([#729](https://github.com/timoncool/YuE2-Studio/issues/729), [#761](https://github.com/timoncool/YuE2-Studio/issues/761)): choose **Auto** to let the model decide. For a song around three minutes long, select **About** and set the slider to 180 seconds. The song can end earlier or play a little longer to finish a phrase. Use **At most** when the music must fit a fixed time slot. That limit can cut a phrase short.
