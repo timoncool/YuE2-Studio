@@ -887,20 +887,30 @@ describe('saving a model set from Settings', () => {
     expect(whisperPicker()!.value).toContain('CrisperWhisper');
   });
 
-  it('restores saved Qwen without a check for missing alignment and follows server null after a refused change', async () => {
-    let saved: string | null = asr.id;
+  it.each([
+    { provider: 'whisper', saved: null, expected: 'CrisperWhisper' },
+    { provider: 'parakeet', saved: null, expected: 'CrisperWhisper' },
+    { provider: 'parakeet', saved: undefined, expected: 'CrisperWhisper' },
+    { provider: 'whisper', saved: asr.id, expected: 'Qwen3-ASR + ForcedAligner' },
+  ])('restores incomplete Qwen and follows $provider / $saved after a refused change', async ({ provider, saved, expected }) => {
+    const writes: unknown[] = [];
     await mountSettings({ initialTarget: 'models:karaoke', karaokeStatus: init => {
       if (init?.method === 'PUT') {
-        saved = null;
+        writes.push(JSON.parse(String(init.body)));
         return response({ error: 'Rejected' }, 409);
       }
-      return response({ provider: 'whisper', whisper_model: saved, assets: [asr, { ...aligner, installed: false }, crisper] });
+      return response({
+        provider: writes.length ? provider : 'whisper',
+        whisper_model: writes.length ? saved : asr.id,
+        assets: [asr, { ...aligner, installed: false }, crisper],
+      });
     } });
     expect(whisperPicker()!.value).toContain('Qwen3-ASR + ForcedAligner');
     expect(whisperPicker()!.value).not.toContain('✓');
     const [first] = await whisperOptions();
     await act(async () => first.click());
-    expect(whisperPicker()!.value).toContain('CrisperWhisper');
+    expect(writes).toEqual([{ whisper_model: crisper.id }]);
+    expect(whisperPicker()!.value).toContain(expected);
   });
 
   it('opens the karaoke group of Models and scrolls to it for the models:karaoke target', async () => {

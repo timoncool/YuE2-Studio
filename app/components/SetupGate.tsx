@@ -144,6 +144,7 @@ const errorMessage = async (response: Response) => {
 type EngineChoice = { id: string; label: string; device?: boolean; byAddress?: boolean; devicePicker?: boolean };
 
 const assistantProviderChoice = { current: 0 };
+const QWEN_ASR_ID = 'qwen3-asr-06b-q8';
 let assistantProviderWrite = Promise.resolve<Response | undefined>(undefined);
 
 /**
@@ -193,7 +194,7 @@ export const OptionalGroup: React.FC<{
   const box = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<OptionalStatus | null>(null);
   const separation = settingsUrl?.endsWith('/separation/settings') === true;
-  const qwenAsr = status?.assets?.find(asset => asset.kind === 'model' && asset.id === 'qwen3-asr-06b-q8');
+  const qwenAsr = status?.assets?.find(asset => asset.kind === 'model' && asset.id === QWEN_ASR_ID);
   const qwenAligner = status?.assets?.find(asset => asset.kind === 'model' && asset.id === 'qwen3-align-06b-q8');
   const qwen = qwenAsr && qwenAligner && Number(qwenAsr.variant_bytes) > 0
     ? { ...qwenAsr, label: 'Qwen3-ASR + ForcedAligner', installed: qwenAsr.installed && qwenAligner.installed }
@@ -284,8 +285,9 @@ export const OptionalGroup: React.FC<{
         setEngine(savedEngine);
       }
       if (body.runtime) setDevice(body.runtime);
-      if (body.whisper_model || (engineIds.split('\n').includes('whisper') && savedEngine !== 'parakeet')) {
-        setModel(body.whisper_model ?? '');
+      if (body.whisper_model) setModel(body.whisper_model);
+      else if (engineIds.split('\n').includes('whisper')) {
+        setModel(current => current === QWEN_ASR_ID ? '' : current);
       }
       // read once like the provider: the polls of a running download put the pick back to what is installed
       if (!modelRead.current && body.chosen_model) {
