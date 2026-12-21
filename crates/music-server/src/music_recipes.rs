@@ -18,6 +18,7 @@ mod jobs;
 mod stream;
 #[cfg(test)]
 mod tests;
+pub(super) use acemusic::tokenize_recording;
 pub(super) use jobs::{replay, submit, supports_replay};
 pub(super) use stream::{Preview, preview};
 pub(super) const ACEMUSIC: &str = "acemusic-cpp";

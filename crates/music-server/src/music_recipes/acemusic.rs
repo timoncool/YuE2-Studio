@@ -458,6 +458,200 @@ pub(super) async fn tokenize(
     tokenize_audio(&url, audio, caption, lyrics, stop).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TokenizeRecording {
+    model: String,
+    song_id: String,
+    #[serde(default)]
+    caption: String,
+    #[serde(default)]
+    lyrics: String,
+}
+
+impl TokenizeRecording {
+    fn valid(&self) -> bool {
+        identifier(&self.model) && identifier(&self.song_id)
+            && self.caption.len() <= 4096 && !self.caption.contains('\0')
+            && self.lyrics.len() <= 16384 && !self.lyrics.contains('\0')
+    }
+}
+
+fn add_tokenizer_models(profile: &Profile, dl: &Downloader, plan: &mut Plan) -> anyhow::Result<()> {
+    let files = profile.flash_extra_assets(dl, plan, "tokenizer")?;
+    ensure!(ENCODE_MODELS.iter().all(|role| !plan.paths.contains_key(*role)), "Duplicate tokenizer role");
+    ensure!(files.iter().all(|asset| dl.is_installed(asset)), "Incomplete tokenizer package");
+    for (role, id) in [("encoder", "ace-flash-am-encoder-bf16"), ("tokenizer", "ace-flash-am-tokenizer-f32")] {
+        let asset = files.iter().find(|asset| asset.id == id).context("Missing tokenizer role")?;
+        plan.paths.insert(role.into(), dl.path_of(asset));
+    }
+    Ok(())
+}
+
+// Ten minutes of 48 kHz stereo PCM24 plus room for the container.
+const RECORDING_LIMIT: usize = 192 * 1024 * 1024;
+const RECORDING_SECONDS: u32 = 600;
+
+// Validate the same immutable bytes that engine_readable will consume. Container
+// sample counts and MP3 bitrate estimates cannot bound the decoded recording.
+fn check_compressed(
+    bytes: bytes::Bytes, extension: &str, seconds: u32, byte_limit: usize,
+) -> anyhow::Result<()> {
+    use symphonia::core::{
+        codecs::{CodecParameters, audio::{AudioDecoderOptions, well_known::CODEC_ID_MP3}},
+        formats::{FormatOptions, TrackType, probe::Hint},
+        io::MediaSourceStream,
+        meta::MetadataOptions,
+    };
+
+    let mut hint = Hint::new();
+    hint.with_extension(extension);
+    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, source, FormatOptions::default(), MetadataOptions::default())?;
+    let track = format.default_track(TrackType::Audio).context("Missing audio track")?;
+    let track_id = track.id;
+    let Some(CodecParameters::Audio(params)) = &track.codec_params else {
+        anyhow::bail!("Missing audio parameters");
+    };
+    // Symphonia can trim MP3 packets at a bitrate-estimated end time. Count
+    // every decoded frame and discount only explicit encoder delay and padding.
+    let mp3 = params.codec == CODEC_ID_MP3;
+    let encoder_frames = if mp3 {
+        u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0))
+    } else {
+        0
+    };
+    let options = AudioDecoderOptions::default().gapless(!mp3);
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(params, &options)?;
+    // PCM24 has a 68-byte extensible header. Budget for both the stereo
+    // output and every channel retained by the Studio's planar decoder.
+    let sample_limit = byte_limit.saturating_sub(68) / 3;
+    let mut frames = 0usize;
+    let mut samples = 0usize;
+    let mut rate = None;
+    let mut planes: Vec<Vec<f32>> = Vec::new();
+    while let Some(packet) = format.next_packet()? {
+        if packet.track_id != track_id {
+            continue;
+        }
+        let decoded = decoder.decode(&packet)?;
+        let hz = decoded.spec().rate();
+        ensure!(hz > 0 && *rate.get_or_insert(hz) == hz, "Invalid recording sample rate");
+        decoded.copy_to_vecs_planar(&mut planes);
+        let count = planes.first().context("Missing audio channels")?.len();
+        frames += count;
+        samples += planes.iter().map(Vec::len).sum::<usize>();
+        ensure!(frames as u64 <= u64::from(seconds) * u64::from(hz) + encoder_frames, "Recording too long");
+        ensure!(frames <= sample_limit / 2 && samples <= sample_limit, "Decoded recording too large");
+    }
+    ensure!(frames as u64 > encoder_frames, "Empty recording");
+    Ok(())
+}
+
+fn check_wav(audio: &[u8]) -> anyhow::Result<()> {
+    let mut payload = audio;
+    let (spec, frames) = {
+        let reader = hound::WavReader::new(&mut payload)?;
+        (reader.spec(), reader.duration())
+    };
+    // Hound stops at the data payload. Its length field includes container
+    // padding (e.g. 24 valid bits per 32-bit sample), unlike bits_per_sample.
+    let offset = audio.len() - payload.len();
+    let declared = u32::from_le_bytes(audio[offset - 4..offset].try_into()?);
+    ensure!(declared as usize <= payload.len(), "Truncated recording");
+    ensure!(frames > 0 && u64::from(frames) <= u64::from(RECORDING_SECONDS) * u64::from(spec.sample_rate),
+        "Invalid recording duration");
+    Ok(())
+}
+
+fn recording_audio(library: &library::Library, id: &str) -> Result<Vec<u8>, (StatusCode, Json<ApiError>)> {
+    use std::io::Read;
+
+    let missing = || api_error(StatusCode::NOT_FOUND, "Library recording unavailable.".into());
+    let invalid = || api_error(StatusCode::BAD_REQUEST, "Select valid audio up to 600 seconds long.".into());
+    let too_large = || api_error(StatusCode::PAYLOAD_TOO_LARGE, "Recording too large.".into());
+    let song = library.get_song(id)
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the library.".into()))?
+        .ok_or_else(missing)?;
+    refuse_trashed(&song)?;
+    let path = library.media_path_for_song(&song).ok_or_else(missing)?;
+    let extension = path.extension().and_then(|s| s.to_str())
+        .filter(|s| audio_pcm::reads_audio(s)).ok_or_else(invalid)?.to_ascii_lowercase();
+    let file = std::fs::File::open(&path).map_err(|_| missing())?;
+    let metadata = file.metadata().map_err(|_| missing())?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(invalid());
+    }
+    if metadata.len() > RECORDING_LIMIT as u64 {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(RECORDING_LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(|_| missing())?;
+    if bytes.len() > RECORDING_LIMIT {
+        return Err(too_large());
+    }
+    if !bytes.starts_with(b"RIFF") {
+        let source = bytes::Bytes::from(bytes);
+        check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
+            .map_err(|_| invalid())?;
+        bytes = source.into();
+    }
+    let (audio, _) = engine_readable(bytes, format!("audio.{extension}")).map_err(|_| invalid())?;
+    if audio.len() > RECORDING_LIMIT {
+        return Err(too_large());
+    }
+    if audio.starts_with(b"RIFF") {
+        check_wav(&audio).map_err(|_| invalid())?;
+    }
+    Ok(audio)
+}
+
+pub(crate) async fn tokenize_recording(
+    State(state): State<AppState>,
+    Json(body): Json<TokenizeRecording>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if !body.valid() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Invalid recording or text.".into()));
+    }
+    let profile = find(ACEMUSIC, &body.model)
+        .filter(|p| p.recipe.family == "ace_music" && p.recipe.route == "synth")
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown ACE Music profile.".into()))?;
+    if engine_is_paused(&state) {
+        return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
+    }
+    let Ok(_lease) = state.engine_use.clone().try_write_owned() else {
+        return Err(api_error(StatusCode::CONFLICT, "The local music engine is busy.".into()));
+    };
+    if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
+        return Err(api_error(StatusCode::CONFLICT, "Wait for active generation or training to finish.".into()));
+    }
+    let install = || api_error(StatusCode::CONFLICT, "Install the ACE Music profile, runtime and tokenizer first.".into());
+    let dl = profile.downloader(&state).clone();
+    let build = audio_cpp_music::engine_build(&state).await.map_err(|_| install())?;
+    let runtime = state.engine_runtime.clone();
+    let library = state.library.clone();
+    let (exe, paths, audio) = tokio::task::spawn_blocking(move || {
+        let mut plan = profile.resolve(&dl, build).map_err(|_| install())?;
+        let exe = plan.exe.as_ref().filter(|exe| exe.is_file()).cloned().ok_or_else(install)?;
+        if !runtime.missing(plan.shared_cuda).is_empty()
+            || !plan.assets.iter().all(|asset| dl.is_installed(asset))
+        {
+            return Err(install());
+        }
+        add_tokenizer_models(&profile, &dl, &mut plan).map_err(|_| install())?;
+        let audio = recording_audio(&library, &body.song_id)?;
+        Ok((exe, plan.paths, audio))
+    }).await.map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Recording preparation failed.".into()))??;
+
+    state.ace_runtime.stop().await.map_err(|_| api_error(StatusCode::CONFLICT, "ACE-Step is busy.".into()))?;
+    state.minimax.stop().await;
+    evict_kept_models(&state, "before tokenization").await;
+    let codes = tokenize(&exe, &paths, build, audio, &body.caption, &body.lyrics, &AtomicBool::new(false))
+        .await.map_err(|_| api_error(StatusCode::BAD_GATEWAY, "ACE Music tokenization failed.".into()))?;
+    Ok(Json(json!({"music_tokens":codes})))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,7 +665,151 @@ mod tests {
     const RECORDING: &[u8] = b"RIFF\x00\x00\x00\x00WAVE";
     const VAE_ID: &str = "0123456789abcdef";
 
+    #[test]
+    fn tokenization_accepts_only_profile_and_song_ids_and_optional_text() {
+        let request = json!({"model":"acemusic-flash-q8_0", "song_id":"song-1"});
+        let mut body: TokenizeRecording = serde_json::from_value(request.clone()).unwrap();
+        assert!(body.valid() && body.caption.is_empty() && body.lyrics.is_empty());
+        for key in ["path", "url", "audio", "engine", "music_tokens"] {
+            let mut other = request.clone();
+            other[key] = json!("injected");
+            assert!(serde_json::from_value::<TokenizeRecording>(other).is_err());
+        }
+        for key in ["model", "song_id"] {
+            let mut other = request.clone();
+            other.as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<TokenizeRecording>(other.clone()).is_err());
+            for invalid in ["", "  ", "../song", r"C:\music\song.wav", "song.wav"] {
+                other[key] = json!(invalid);
+                assert!(!serde_json::from_value::<TokenizeRecording>(other.clone()).unwrap().valid());
+            }
+        }
+        body.caption = "a\0b".into();
+        assert!(!body.valid());
+        body.caption.clear();
+        body.lyrics = "x".repeat(16385);
+        assert!(!body.valid());
+    }
+
+    #[test]
+    fn tokenizer_requires_the_whole_catalogue_package_but_adds_only_two_roles() {
+        let root = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(root.path().to_owned());
+        let mut table: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
+        let mut extras: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/flash-extras.json")).unwrap();
+        for &(id, _) in TOKENIZER.files {
+            extras["files"][id]["bytes"] = json!(3);
+            extras["files"][id]["sha256"] = json!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        }
+        table["files"].as_object_mut().unwrap().extend(extras["files"].as_object().unwrap().clone());
+        let snapshot = components::ModelSets::fixture(ACEMUSIC, table);
+        let set = snapshot.sets().unwrap()[0].clone();
+        let recipe = Recipe::decode(ACEMUSIC, &set, set.recipe.as_ref().unwrap()).unwrap();
+        let profile = Profile { engine: ACEMUSIC, set, recipe, snapshot };
+        let mut plan = profile.resolve(&dl, Build::Cpu).unwrap();
+        plan.exe = Some(std::env::current_exe().unwrap());
+        let mut expected = plan.paths.clone();
+        let files = profile.flash_extra_assets(&dl, &plan, "tokenizer").unwrap();
+        for file in files {
+            assert!(add_tokenizer_models(&profile, &dl, &mut plan).is_err());
+            assert_eq!(plan.paths, expected);
+            let path = dl.path_of(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"abc").unwrap();
+        }
+        add_tokenizer_models(&profile, &dl, &mut plan).unwrap();
+        expected.insert("encoder".into(), dl.path_of(profile.snapshot.asset("ace-flash-am-encoder-bf16").unwrap()));
+        expected.insert("tokenizer".into(), dl.path_of(profile.snapshot.asset("ace-flash-am-tokenizer-f32").unwrap()));
+        assert_eq!(plan.paths, expected);
+        assert!(add_tokenizer_models(&profile, &dl, &mut plan).is_err());
+    }
+
+    #[test]
+    fn flac_expansion_is_limited_by_decoded_packets_not_streaminfo() {
+        let audio = audio_post::Stereo::new(vec![0.25; 4800], vec![-0.25; 4800], 48000);
+        let mut flac = audio_post::encode::flac(&audio).unwrap();
+        assert_eq!(&flac[..4], b"fLaC");
+        let wav_size = 68 + 4800 * 6;
+        check_compressed(flac.clone().into(), "flac", RECORDING_SECONDS, wav_size).unwrap();
+        let error = check_compressed(flac.clone().into(), "flac", RECORDING_SECONDS, wav_size - 1).unwrap_err();
+        assert_eq!(error.to_string(), "Decoded recording too large");
+        // The low 36 bits of STREAMINFO's packed rate/channels/depth/count field.
+        flac[21] &= 0xf0;
+        flac[22..26].copy_from_slice(&1u32.to_be_bytes());
+        assert!(check_compressed(flac.into(), "flac", RECORDING_SECONDS, 68 + 6).is_err());
+    }
+
+    #[test]
+    fn variable_bitrate_mp3_counts_frames_without_a_seek_header() {
+        // MPEG-1 Layer III, 44.1 kHz, 1152 samples per silent frame.
+        let frame = |bitrate_index: u8, kbps: usize| {
+            let mut bytes = vec![0xff, 0xfb, bitrate_index << 4, 0];
+            bytes.resize(144000 * kbps / 44100, 0);
+            bytes
+        };
+        let mut mp3 = frame(14, 320);
+        let slow = frame(1, 32);
+        mp3.extend(slow.repeat(37));
+        check_compressed(mp3.clone().into(), "mp3", 1, RECORDING_LIMIT).unwrap();
+        mp3.extend(slow.repeat(4));
+        let error = check_compressed(mp3.into(), "mp3", 1, RECORDING_LIMIT).unwrap_err();
+        assert_eq!(error.to_string(), "Recording too long");
+    }
+
+    #[test]
+    fn extensible_wav_requires_the_complete_32_bit_containers() {
+        let mut wav = b"RIFF".to_vec();
+        wav.extend_from_slice(&76u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&40u32.to_le_bytes());
+        wav.extend_from_slice(&[0xfe, 0xff, 2, 0]);
+        wav.extend_from_slice(&48000u32.to_le_bytes());
+        wav.extend_from_slice(&384000u32.to_le_bytes());
+        wav.extend_from_slice(&[8, 0, 32, 0, 22, 0, 24, 0, 3, 0, 0, 0]);
+        wav.extend_from_slice(&[1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[0; 16]);
+        check_wav(&wav).unwrap();
+        assert!(check_wav(&wav[..wav.len() - 4]).is_err());
+    }
+
+    #[test]
+    fn refuses_missing_empty_invalid_overlong_and_trashed_recordings() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        let library = library::Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
+        let path = media.join("track.wav");
+        let song = library.create_song(serde_json::from_value(json!({
+            "title":"Recording", "engine_id":"manual", "audio_path":path
+        })).unwrap()).unwrap();
+        let read = || recording_audio(&library, &song.id);
+        assert_eq!(recording_audio(&library, "unknown").unwrap_err().0, StatusCode::NOT_FOUND);
+        assert_eq!(read().unwrap_err().0, StatusCode::NOT_FOUND);
+        std::fs::create_dir_all(&media).unwrap();
+        for bytes in [b"".as_slice(), b"not audio", RECORDING] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(read().unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        for frames in [601, 600] {
+            let audio = audio_post::Stereo::new(vec![0.25; frames], vec![-0.25; frames], 1);
+            let wav = audio_pcm::wav24_bytes(&audio).unwrap();
+            std::fs::write(&path, &wav).unwrap();
+            if frames > 600 {
+                assert_eq!(read().unwrap_err().0, StatusCode::BAD_REQUEST);
+            } else {
+                assert_eq!(read().unwrap(), wav);
+                std::fs::write(&path, &wav[..wav.len() - 1]).unwrap();
+                assert_eq!(read().unwrap_err().0, StatusCode::BAD_REQUEST);
+                std::fs::write(&path, &wav).unwrap();
+            }
+        }
+        library.set_song_trashed(&song.id, true, None).unwrap();
+        assert_eq!(read().unwrap_err().0, StatusCode::CONFLICT);
+    }
+
     struct Mock {
+        recording: Vec<u8>,
         vae_id: &'static str,
         vae_status: &'static str,
         latents: Vec<u8>,
@@ -494,7 +832,7 @@ mod tests {
                 }
                 if call == "POST /vae" {
                     assert_eq!(fields.len(), 1);
-                    assert!(fields["audio"].as_ref() == RECORDING);
+                    assert!(fields["audio"].as_ref() == mock.recording.as_slice());
                     Json(json!({"id":mock.vae_id})).into_response()
                 } else {
                     assert_eq!(fields.len(), 3);
@@ -519,9 +857,10 @@ mod tests {
     }
 
     async fn run_mock(
-        vae_id: &'static str, vae_status: &'static str, latents: Vec<u8>, codes: Value,
+        recording: &[u8], vae_id: &'static str, vae_status: &'static str, latents: Vec<u8>, codes: Value,
     ) -> (anyhow::Result<String>, Vec<String>) {
         let mock = Arc::new(Mock {
+            recording: recording.to_vec(),
             vae_id, vae_status, latents, codes,
             calls: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
@@ -531,7 +870,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let result = tokio::time::timeout(Duration::from_secs(5),
-            tokenize_audio(&url, RECORDING.to_vec(), "instrumental", "текст\nпесни", &mock.stop)
+            tokenize_audio(&url, recording.to_vec(), "instrumental", "текст\nпесни", &mock.stop)
         ).await.unwrap();
         server.abort();
         let calls = mock.calls.lock().unwrap().clone();
@@ -540,8 +879,21 @@ mod tests {
 
     #[tokio::test]
     async fn recording_passes_raw_latents_and_text_to_a_second_job() {
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
+        let audio = audio_post::Stereo::new(vec![0.25; 4800], vec![-0.25; 4800], 48000);
+        let imported = library.import_audio_song(library::AudioImportInput {
+            title: "Recording".into(), caption: String::new(), lyrics: String::new(),
+            metadata: json!({}), generation_settings: json!({}), engine_id: "manual".into(),
+            profile_id: None, source: "import".into(), audio_extension: "flac".into(),
+            audio: audio_post::encode::flac(&audio).unwrap(),
+        }).unwrap();
+        let recording = recording_audio(&library, &imported.song.id).unwrap();
+        assert!(recording.starts_with(b"RIFF"));
+        let decoded = audio_pcm::decode_stereo_bytes(recording.clone(), "wav").unwrap();
+        assert_eq!((decoded.rate, decoded.left.len()), (48000, 4800));
         let latents = (-0.25f32).to_le_bytes().repeat(256);
-        let (result, calls) = run_mock(VAE_ID, "done", latents, json!(" 0,123,32767 ")).await;
+        let (result, calls) = run_mock(&recording, VAE_ID, "done", latents, json!(" 0,123,32767 ")).await;
         assert_eq!(result.unwrap(), "0,123,32767");
         assert_eq!(calls, [
             "POST /vae", "GET /job?id=0123456789abcdef", "GET /job?id=0123456789abcdef&result=1",
@@ -551,10 +903,10 @@ mod tests {
 
     #[tokio::test]
     async fn failed_or_cancelled_vae_never_submits_tokenize() {
-        let (result, calls) = run_mock(VAE_ID, "failed", vec![], Value::Null).await;
+        let (result, calls) = run_mock(RECORDING, VAE_ID, "failed", vec![], Value::Null).await;
         assert!(result.is_err());
         assert_eq!(calls, ["POST /vae", "GET /job?id=0123456789abcdef"]);
-        let (result, calls) = run_mock(VAE_ID, "running", vec![], Value::Null).await;
+        let (result, calls) = run_mock(RECORDING, VAE_ID, "running", vec![], Value::Null).await;
         assert_eq!(result.unwrap_err().to_string(), "Stopped.");
         assert_eq!(calls, [
             "POST /vae", "GET /job?id=0123456789abcdef", "POST /job?id=0123456789abcdef&cancel=1",
@@ -564,7 +916,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_job_ids_and_latents_before_tokenize() {
         for id in ["", "1234", "0123456789abcdeG", "0123456789abcdef&result=1"] {
-            let (result, calls) = run_mock(id, "done", vec![], Value::Null).await;
+            let (result, calls) = run_mock(RECORDING, id, "done", vec![], Value::Null).await;
             assert!(result.is_err());
             assert_eq!(calls, ["POST /vae"]);
         }
@@ -572,7 +924,7 @@ mod tests {
             vec![], vec![0; FRAME_BYTES - 1], vec![0; 15001 * FRAME_BYTES],
             f32::NAN.to_le_bytes().repeat(128), f32::INFINITY.to_le_bytes().repeat(128),
         ] {
-            let (result, calls) = run_mock(VAE_ID, "done", latents, Value::Null).await;
+            let (result, calls) = run_mock(RECORDING, VAE_ID, "done", latents, Value::Null).await;
             assert!(result.is_err());
             assert_eq!(calls, ["POST /vae", "GET /job?id=0123456789abcdef", "GET /job?id=0123456789abcdef&result=1"]);
         }
@@ -581,7 +933,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_empty_or_invalid_tokenizer_codes() {
         for codes in [json!(""), json!("  "), json!("1,32768"), json!("1,,2"), json!([1,2])] {
-            let (result, calls) = run_mock(VAE_ID, "done", vec![0; FRAME_BYTES], codes).await;
+            let (result, calls) = run_mock(RECORDING, VAE_ID, "done", vec![0; FRAME_BYTES], codes).await;
             assert!(result.is_err());
             assert_eq!(calls.last().unwrap(), "GET /job?id=FEDCBA9876543210&result=1");
         }
