@@ -479,14 +479,19 @@ fn train_args(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, 
     train
 }
 
+/// Starts joint training on an already prepared dataset in a fresh output.
+pub fn prepared_training_stage(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, output: &Path) -> TrainingStage {
+    TrainingStage { id: "train", args: train_args(checkpoint, companion, run, recipe, output) }
+}
+
 /// A finished or stopped run trained further, up to `recipe.steps`: the
 /// trainer picks up the optimizer, the song order and the step count from
 /// `resume` and writes the new checkpoints into `output`. The recipe must be
 /// the one the run started with; the trainer refuses any other.
 pub fn continuation_stage(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, output: &Path, resume: &Path) -> TrainingStage {
-    let mut args = train_args(checkpoint, companion, run, recipe, output);
-    args.extend([OsString::from("--resume"), path(resume)]);
-    TrainingStage { id: "train", args }
+    let mut stage = prepared_training_stage(checkpoint, companion, run, recipe, output);
+    stage.args.extend([OsString::from("--resume"), path(resume)]);
+    stage
 }
 
 /// The checkpoint a run can be continued from: the latest one that kept its

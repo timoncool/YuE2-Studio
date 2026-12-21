@@ -2537,19 +2537,70 @@ impl Training {
         yue_train::resume_point(&dir).ok_or("no_checkpoint")
     }
 
+    pub fn low_vram_retry_ready(&self, run: &Run) -> bool {
+        run.training_base.is_some() && self.cached_retry_plan(run, BuiltinPackages::configured()).is_ok()
+    }
+
+    fn cached_retry_plan(&self, run: &Run, packages: BuiltinPackages) -> Result<(Recipe, Option<(u32, PathBuf)>)> {
+        anyhow::ensure!(
+            run.engine == self.engine && run.engine == crate::PRIMARY_MUSIC_ENGINE_ID
+                && run.flash_settings.is_none() && run.rvc_burn_settings.is_none() && run.rvc_voice_id.is_none()
+                && run.hotstep_sa3_settings.is_none() && run.hotstep_heartmula_settings.is_none()
+                && run.install_error.is_none() && run.status == RunStatus::Failed
+                && run.stage.as_deref() == Some("train") && !run.recipe.low_vram,
+            "Only a failed YuE2 training step can be retried in low VRAM mode."
+        );
+        let error = run.error.as_deref().context("Missing training failure.")?.to_ascii_lowercase();
+        anyhow::ensure!([
+            "cuda out of memory", "cuda_error_out_of_memory", "block workspace allocation failed",
+            "device tape backend allocation failed",
+        ].iter().any(|reason| error.contains(*reason)), "The trainer did not report a GPU memory shortage.");
+        let mut recipe = run.recipe.clone();
+        recipe.low_vram = true;
+        packages.check_planner_memory(run.trainer.as_ref().context("Missing trainer identity.")?, &recipe.base)?;
+        let dir = self.run_dir(&run.id)?;
+        let dataset = dir.join("prepared").join("dataset.json");
+        anyhow::ensure!(dataset.is_file(), refusal("prepared_gone"));
+        let manifest: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(dataset)?))?;
+        anyhow::ensure!(manifest.is_object(), "Invalid prepared dataset.");
+        let point = yue_train::resume_point(&dir);
+        anyhow::ensure!(
+            recipe.steps > 0 && run.steps.iter().all(|record| record.step < recipe.steps)
+                && point.as_ref().is_none_or(|(step, _)| *step < recipe.steps),
+            "The run has already reached its target."
+        );
+        Ok((recipe, point))
+    }
+
+    pub async fn retry_low_vram(self: &Arc<Self>, libraries: Option<PathBuf>, companion: PathBuf, run_id: &str, card: CardHooks) -> Result<Run> {
+        self.train_prepared(libraries, companion, run_id, None, card).await
+    }
+
     /// Trains a run further, up to `steps` in all, from its latest checkpoint:
     /// the same recipe, the same prepared songs, the steps and the chart go on
     /// where they stopped. Stops by steps only - a likeness target would be
     /// judged on a window the resumed trainer starts empty.
     pub async fn continue_run(self: &Arc<Self>, libraries: Option<PathBuf>, companion: PathBuf, run_id: &str, steps: u32, card: CardHooks) -> Result<Run> {
+        self.train_prepared(libraries, companion, run_id, Some(steps), card).await
+    }
+
+    async fn train_prepared(self: &Arc<Self>, libraries: Option<PathBuf>, companion: PathBuf, run_id: &str, steps: Option<u32>, card: CardHooks) -> Result<Run> {
         let saved = self.run(run_id)?;
+        if steps.is_none() {
+            anyhow::ensure!(saved.id == run_id && self.low_vram_retry_ready(&saved), "This run cannot be retried in low VRAM mode.");
+        }
         let (trainer, trainer_identity) = self.select_trainer(None, saved.trainer.as_ref(), true).await?;
         check_catalogue_trainer_abi(&trainer, libraries.as_deref(), &trainer_identity).await?;
         let (checkpoint, training_base) = self.resolve_training_base(None, saved.training_base.as_ref(), &companion, None, &trainer_identity).await?;
-        let (from, state) = self.resume_point(run_id).map_err(|code| anyhow::anyhow!(refusal(code)))?;
-        if steps <= from {
-            bail!("set the steps above {from}, the checkpoint the run goes on from");
-        }
+        let continuation = if let Some(steps) = steps {
+            let (from, state) = self.resume_point(run_id).map_err(|code| anyhow::anyhow!(refusal(code)))?;
+            if steps <= from {
+                bail!("set the steps above {from}, the checkpoint the run goes on from");
+            }
+            Some((steps, from, state))
+        } else {
+            None
+        };
         let mut active = self.active.write().await;
         if active.is_some() {
             bail!("a training run is already going");
@@ -2557,26 +2608,25 @@ impl Training {
         let run_dir = self.run_dir(run_id)?;
         let edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut run = self.run(run_id)?;
-        let mut recipe = run.recipe.clone();
-        resolve_recipe_extension(&mut recipe, &trainer_identity, true)?;
-        recipe.steps = steps;
-        recipe.target_kl = 0.0;
-        recipe.stop = "kl".into();
-        BuiltinPackages::configured().check_planner_memory(&trainer_identity, &recipe.base)?;
-        let output = run_dir.join(format!("output-{}", new_id()));
+        let point = if let Some((steps, from, state)) = continuation {
+            resolve_recipe_extension(&mut run.recipe, &trainer_identity, true)?;
+            run.recipe.steps = steps;
+            run.recipe.target_kl = 0.0;
+            run.recipe.stop = "kl".into();
+            Some((from, state))
+        } else {
+            // Trainer and base were resolved outside the locks for this exact run.
+            anyhow::ensure!(serde_json::to_value(&run)? == serde_json::to_value(&saved)?, "The run changed before retry.");
+            let (recipe, point) = self.cached_retry_plan(&run, BuiltinPackages::configured())?;
+            run.recipe = recipe;
+            resolve_recipe_extension(&mut run.recipe, &trainer_identity, true)?;
+            point
+        };
+        BuiltinPackages::configured().check_planner_memory(&trainer_identity, &run.recipe.base)?;
         let decoder = if training_base.needs_companion() { companion.as_path() } else { Path::new("") };
-        let stage = yue_train::continuation_stage(&checkpoint, decoder, &run_dir, &recipe, &output, &state);
-        run.recipe = recipe;
+        let stage = Self::prepared_stage(&mut run, &checkpoint, decoder, &run_dir, point);
         run.trainer = Some(trainer_identity);
         run.training_base = Some(training_base);
-        run.status = RunStatus::Running;
-        run.stage = None;
-        run.stages = vec![stage.id.to_string()];
-        run.error = None;
-        run.finished_at = None;
-        // steps past the checkpoint are trained again; the chart keeps the new ones
-        run.steps.retain(|record| record.step <= from);
-        run.continuations.push(Continuation { from, to: steps, at: now() });
         self.save_run(&run)?;
         drop(edit);
         let cancel = Arc::new(tokio::sync::Notify::new());
@@ -2591,6 +2641,23 @@ impl Training {
             training.settle(&run_id, outcome, (card.give_back)(), None).await;
         });
         Ok(run)
+    }
+
+    fn prepared_stage(run: &mut Run, checkpoint: &Path, decoder: &Path, run_dir: &Path, point: Option<(u32, PathBuf)>) -> yue_train::TrainingStage {
+        let output = run_dir.join(format!("output-{}", new_id()));
+        let (from, stage) = match point {
+            Some((from, state)) => (from, yue_train::continuation_stage(checkpoint, decoder, run_dir, &run.recipe, &output, &state)),
+            None => (0, yue_train::prepared_training_stage(checkpoint, decoder, run_dir, &run.recipe, &output)),
+        };
+        run.status = RunStatus::Running;
+        run.stage = None;
+        run.stages = vec![stage.id.to_string()];
+        run.error = None;
+        run.finished_at = None;
+        // Steps past the checkpoint are trained again; the chart keeps the new ones.
+        run.steps.retain(|record| record.step <= from);
+        run.continuations.push(Continuation { from, to: run.recipe.steps, at: now() });
+        stage
     }
 
     /// Records how a run ended and lets the next one start.
@@ -3369,6 +3436,119 @@ mod tests {
             optimizer_format: YUE2_STATE_FORMAT.into(),
             weights_revision: yue_train::WEIGHTS_REVISION.into(),
         }
+    }
+
+    fn cached_failure(training: &Training) -> (Run, PathBuf) {
+        let (mut run, dir, _) = rvc_run_for_removal(training);
+        run.engine = crate::PRIMARY_MUSIC_ENGINE_ID.into();
+        run.rvc_burn_settings = None;
+        run.rvc_voice_id = None;
+        run.trainer = Some(memory_identity(MEMORY_PACKAGES.current));
+        run.recipe.base = yue_train::Recipe {
+            preset: "tuned".into(), steps: 75, seed: 314, lyric_timing: false,
+            ar_crop_frames: 1500, ..Default::default()
+        }.for_songs(3);
+        run.status = RunStatus::Failed;
+        run.stage = Some("train".into());
+        run.error = Some("train stopped: CUDA out of memory".into());
+        fs::create_dir_all(dir.join("prepared")).unwrap();
+        fs::write(dir.join("prepared/dataset.json"), b"{}").unwrap();
+        (run, dir)
+    }
+
+    #[test]
+    fn cached_retry_trains_only_the_prepared_dataset_with_or_without_state() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (mut failed, dir) = cached_failure(&training);
+        failed.installed = vec![10];
+        failed.continuations.push(Continuation { from: 10, to: 75, at: now() });
+        let old = dir.join("output/checkpoint-step25");
+        fs::create_dir_all(&old).unwrap();
+        let state = old.join("optimizer.resume");
+        for from in [0, 25] {
+            if from != 0 {
+                fs::write(&state, include_bytes!("../../music-engine/tests/fixtures/optimizer-v1.resume")).unwrap();
+            }
+            let mut run = failed.clone();
+            let (recipe, point) = training.cached_retry_plan(&run, MEMORY_PACKAGES).unwrap();
+            let mut expected = run.recipe.clone();
+            expected.low_vram = true;
+            assert_eq!(serde_json::to_value(&recipe).unwrap(), serde_json::to_value(expected).unwrap());
+            run.recipe = recipe;
+            let stage = Training::prepared_stage(&mut run, Path::new("original.gguf"), Path::new(""), &dir, point);
+            assert_eq!(stage.id, "train");
+            assert_eq!(stage.args[0], "yue2-joint-train");
+            let value = |flag: &str| stage.args.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1].as_os_str());
+            for (flag, arg) in [("--checkpoint", "original.gguf"), ("--steps", "75"), ("--seed", "314"),
+                ("--target-kl", "1.4"), ("--ar-crop-frames", "1500")] {
+                assert_eq!(value(flag).unwrap(), arg);
+            }
+            assert_eq!(Path::new(value("--dataset").unwrap()), dir.join("prepared/dataset.json"));
+            assert_eq!(value("--resume").map(Path::new), (from != 0).then_some(state.as_path()));
+            assert!(value("--companion").is_none());
+            let output = Path::new(value("--output").unwrap());
+            assert_eq!(output.parent(), Some(dir.as_path()));
+            assert!(output.file_name().unwrap().to_str().unwrap().starts_with("output-"));
+            assert!(!output.exists());
+            assert_eq!(run.status, RunStatus::Running);
+            assert!(run.error.is_none() && run.finished_at.is_none() && run.stage.is_none());
+            assert_eq!(run.installed, failed.installed);
+            assert_eq!(run.continuations.len(), 2);
+            assert_eq!(run.continuations[0].from, 10);
+            let continuation = run.continuations.last().unwrap();
+            assert_eq!((continuation.from, continuation.to), (from, 75));
+        }
+    }
+
+    #[test]
+    fn cached_retry_requires_a_failed_native_train_and_device_memory_error() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (mut run, _) = cached_failure(&training);
+        let ready = |run: &Run| training.cached_retry_plan(run, MEMORY_PACKAGES).is_ok();
+        for error in ["out of memory", "host RAM allocation failed", "host tape backend allocation failed",
+            "CUDA driver error", "checkpoint write failed"] {
+            run.error = Some(error.into());
+            assert!(!ready(&run), "{error}");
+        }
+        for error in ["CUDA_ERROR_OUT_OF_MEMORY", "Block workspace allocation failed", "device tape backend allocation failed"] {
+            run.error = Some(error.into());
+            assert!(ready(&run), "{error}");
+        }
+        run.training_base = None;
+        assert!(!training.low_vram_retry_ready(&run));
+        assert!(!ready(&Run { engine: "flash".into(), ..run.clone() }));
+        assert!(!ready(&Run { engine: rvc_burn::STAGE.into(), ..run.clone() }));
+        assert!(!ready(&Run { stage: Some("prepare".into()), ..run.clone() }));
+        assert!(!ready(&Run { status: RunStatus::Cancelled, ..run.clone() }));
+        assert!(!ready(&Run { install_error: Some(VoiceInstallError { code: "install".into(), error: "CUDA out of memory".into() }), ..run.clone() }));
+        assert!(!ready(&Run { trainer: None, ..run.clone() }));
+        assert!(!ready(&Run { trainer: Some(memory_identity(NATIVE_TRAINER_VERSION)), ..run.clone() }));
+        run.recipe.low_vram = true;
+        assert!(!ready(&run));
+    }
+
+    #[test]
+    fn cached_retry_rechecks_the_dataset_and_original_step_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (mut run, dir) = cached_failure(&training);
+        let ready = |run: &Run| training.cached_retry_plan(run, MEMORY_PACKAGES).is_ok();
+        run.recipe.steps = 0;
+        assert!(!ready(&run));
+        let checkpoint = dir.join("output-2/checkpoint-step75");
+        fs::create_dir_all(&checkpoint).unwrap();
+        fs::write(checkpoint.join("optimizer.resume"), include_bytes!("../../music-engine/tests/fixtures/optimizer-v1.resume")).unwrap();
+        for steps in [74, 75, 76] {
+            run.recipe.steps = steps;
+            assert_eq!(ready(&run), steps > 75);
+        }
+        let dataset = dir.join("prepared/dataset.json");
+        fs::write(&dataset, b"{").unwrap();
+        assert!(!ready(&run));
+        fs::remove_file(dataset).unwrap();
+        assert!(!ready(&run));
     }
 
     #[test]
