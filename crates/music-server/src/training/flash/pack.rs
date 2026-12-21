@@ -542,8 +542,9 @@ impl Catalogue {
 #[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
-    use super::super::corpus_program;
+    use super::super::{RECORDING_SCOPE, corpus_program, queue_recording_assets};
     use crate::downloads::DownloadAsset;
+    use crate::training::SCOPE;
     use sha2::{Digest, Sha256};
     use std::io::{Cursor, Write};
 
@@ -1028,9 +1029,7 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn mixed_queue_publishes_staged_tools_and_checks_local_models() -> Result<()> {
-        let (_temp, downloader) = fixture()?;
+    fn staged_pack(downloader: &Downloader) -> Result<(Catalogue, Vec<&'static Asset>)> {
         let mut table = files("a");
         let runtime = &mut table[ID];
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1052,15 +1051,46 @@ mod tests {
         );
         fs::create_dir_all(staged.parent().unwrap())?;
         fs::write(&staged, bytes)?;
-        let assets = pack.install_assets(&downloader, Target::Dit)?;
+        let assets = pack.install_assets(downloader, Target::Dit)?;
         for model in assets.iter().filter(|asset| asset.kind == AssetKind::Model) {
             let path = downloader.path_of(model);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, payload(model.id))?;
         }
         assert!(!downloader.picked_into(asset).exists());
-        let (_, turn) = downloader.queue_flash_set_with_id(crate::training::SCOPE.into(), assets, verified)?;
+        downloader.fail_attempt(SCOPE, downloader.reserve_attempt(), "legacy failure".into());
+        Ok((pack, assets))
+    }
+
+    #[tokio::test]
+    async fn cancelling_recordings_removes_only_the_recording_queue() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let (pack, assets) = staged_pack(&downloader)?;
+        let (_, turn) = queue_recording_assets(&downloader, assets)?;
+        assert!(!downloader.cancel_for(SCOPE).await);
+        assert!(!downloader.active_for(RECORDING_SCOPE).await.unwrap().done);
+        assert!(downloader.cancel_for(RECORDING_SCOPE).await);
+        assert!(!downloader.cancel_for(RECORDING_SCOPE).await);
+        assert!(!turn.await);
+        let cancelled = downloader.active_for(RECORDING_SCOPE).await.unwrap();
+        assert!(cancelled.done);
+        assert_eq!(cancelled.error.as_deref(), Some("cancelled"));
+        assert_eq!(downloader.active_for(SCOPE).await.unwrap().error.as_deref(), Some("legacy failure"));
+        assert!(!downloader.picked_into(pack.runtime).exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mixed_queue_publishes_staged_tools_and_checks_local_models() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let (pack, assets) = staged_pack(&downloader)?;
+        let (_, turn) = queue_recording_assets(&downloader, assets)?;
+        assert!(!downloader.active_for(RECORDING_SCOPE).await.unwrap().done);
+        assert_eq!(downloader.active_for(SCOPE).await.unwrap().error.as_deref(), Some("legacy failure"));
         assert!(turn.await);
+        let finished = downloader.active_for(RECORDING_SCOPE).await.unwrap();
+        assert!(finished.done && finished.error.is_none());
+        assert_eq!(downloader.active_for(SCOPE).await.unwrap().error.as_deref(), Some("legacy failure"));
         let tools = pack.resolve(&downloader, Target::Dit)?;
         pack.verify_generation(&downloader, &tools.trainer, &tools.identity)?;
         assert_eq!(fs::read(corpus_program(&tools.trainer))?, b"x");

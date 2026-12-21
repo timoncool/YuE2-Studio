@@ -18,6 +18,7 @@ use std::{io::Write, path::PathBuf, sync::Arc};
 pub(super) mod pack;
 mod plan;
 
+pub(crate) const RECORDING_SCOPE: &str = "training-flash-recordings";
 const MAX_SECONDS: f64 = 600.;
 const FRAMES_PER_SECOND: f64 = 25.;
 const DIT_MIN_FRAMES: u32 = 8;
@@ -51,7 +52,17 @@ pub(crate) fn queue_recording_tools(
 )> {
     let downloader = training.downloader();
     let assets = pack::Catalogue::current()?.install_assets(downloader, target)?;
-    downloader.queue_flash_set_with_id(super::SCOPE.into(), assets, pack::verified)
+    queue_recording_assets(downloader, assets)
+}
+
+fn queue_recording_assets(
+    downloader: &crate::downloads::Downloader,
+    assets: Vec<&'static crate::downloads::Asset>,
+) -> Result<(
+    crate::downloads::RequestId,
+    impl std::future::Future<Output = bool> + use<>,
+)> {
+    downloader.queue_flash_set_with_id(RECORDING_SCOPE.into(), assets, pack::verified)
 }
 
 pub(crate) fn recording_ready(training: &Training, target: Target) -> Result<()> {
