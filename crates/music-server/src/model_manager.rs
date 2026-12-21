@@ -343,6 +343,15 @@ impl ModelManager {
         Ok(self.status(target).await)
     }
 
+    pub(crate) async fn cancel_for_job(&self, id: &str) -> bool {
+        let state = self.state.read().await;
+        if !state.active.as_ref().is_some_and(|job| job.id == id && matches!(job.status, DownloadStatus::Downloading)) {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::SeqCst);
+        true
+    }
+
     pub async fn download_job(&self, id: &str) -> Option<DownloadJob> {
         self.state.read().await.active.as_ref().filter(|job| job.id == id).cloned()
     }
@@ -1262,6 +1271,33 @@ mod tests {
         assert!(manager.start(selection).await.unwrap_err().to_string().contains("already running"));
         assert_eq!(manager.download_job("existing").await.unwrap().profile_id.as_deref(), Some("light"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn tokenizer_setup_cancel_for_job_only_marks_the_current_download() {
+        let root = env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        let mut job = DownloadJob {
+            id: "first".into(), profile_id: None, component_ids: vec!["tokenizer-q8".into()],
+            status: DownloadStatus::Downloading, downloaded_bytes: 1, total_bytes: 10, error: None,
+        };
+        let manager = ModelManager {
+            root: root.clone(),
+            state_path: root.join("state.json"),
+            http: reqwest::Client::new(),
+            state: Arc::new(RwLock::new(PersistentState { active: Some(job.clone()) })),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            hub: Arc::default(),
+        };
+        assert!(manager.cancel_for_job("first").await);
+        assert!(manager.cancelled.swap(false, Ordering::SeqCst));
+        job.id = "replacement".into();
+        manager.state.write().await.active = Some(job.clone());
+        assert!(!manager.cancel_for_job("first").await);
+        assert!(!manager.cancelled.load(Ordering::SeqCst));
+        job.status = DownloadStatus::Completed;
+        manager.state.write().await.active = Some(job);
+        assert!(!manager.cancel_for_job("replacement").await);
+        assert!(!manager.cancelled.load(Ordering::SeqCst));
     }
 
     #[test]

@@ -1018,6 +1018,25 @@ struct SetupDownloadRequest {
     #[serde(default, alias = "component_ids")]
     ids: Vec<String>,
     profile_id: Option<String>,
+    #[serde(default)]
+    audio_tokenizer: bool,
+}
+
+enum SetupDownload {
+    ModelSet(InstallRequest),
+    AudioTokenizer,
+}
+
+impl SetupDownloadRequest {
+    fn target(self) -> Result<SetupDownload, &'static str> {
+        if !self.audio_tokenizer {
+            return Ok(SetupDownload::ModelSet(InstallRequest { profile_id: self.profile_id, component_ids: self.ids }));
+        }
+        if self.profile_id.is_some() || !self.ids.is_empty() {
+            return Err("audio_tokenizer cannot be combined with profile_id, ids or component_ids");
+        }
+        Ok(SetupDownload::AudioTokenizer)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1608,7 +1627,7 @@ impl EngineOptions {
 /// restart would report a start that never becomes healthy - so it is refused
 /// while it is still a form field rather than a broken engine.
 fn studio_owned_flag(arguments: &[String]) -> Option<&str> {
-    const OWNED: [&str; 9] = ["--host", "--port", "--model", "--vae", "--vae-decoder", "--companion", "--transcriber", "--adapters", "--device"];
+    const OWNED: [&str; 10] = ["--host", "--port", "--model", "--vae", "--vae-decoder", "--companion", "--transcriber", "--tokenizer", "--adapters", "--device"];
     arguments.iter().find_map(|argument| {
         let name = argument.split('=').next().unwrap_or(argument);
         OWNED.contains(&name).then_some(name)
@@ -8793,7 +8812,7 @@ async fn start_engine_again_with_runtime(
         if !attempt.uses_vulkan() {
             attempt.resolved_vulkan_gpu = None;
         }
-        let models = selected_engine_models(state).await?;
+        let mut models = selected_engine_models(state).await?;
         let backbone = models.backbone.clone();
         if attempt.max_seq.is_none() {
             if let Some(fitted) = attempt.effective_max_seq(Some(&backbone)) {
@@ -8819,6 +8838,10 @@ async fn start_engine_again_with_runtime(
             music_engine::yue_server::note_in_log(&format!("flash-attention off on {}: {reason}{chunk}", device_name(device)));
         }
         let mut location = engine_location(attempt.clone(), Some(&backbone));
+        // Settings can change after the device plan captured its executable.
+        if location.configured_executable.is_some() {
+            models.tokenizer = None;
+        }
         if let Some(binary) = &hip_executable {
             location.configured_executable = Some(binary.clone());
         }
@@ -9398,14 +9421,18 @@ fn idle_unload_due(since: Option<std::time::Instant>, evicted_for: Option<std::t
     since.is_some_and(|since| evicted_for != Some(since) && since.elapsed() >= limit)
 }
 
+fn configured_engine_executable(options: &EngineOptions) -> Option<PathBuf> {
+    env::var_os("YUE_ENGINE_BIN")
+        .map(PathBuf::from)
+        .or_else(|| options.engine_bin.as_ref().map(|path| path.trim()).filter(|path| !path.is_empty()).map(PathBuf::from))
+}
+
 fn engine_location(options: EngineOptions, backbone: Option<&std::path::Path>) -> music_engine::yue_server::YueServerLocation {
     music_engine::yue_server::YueServerLocation {
         bundle_root: engine_bundle_root(),
         // The environment still wins, so a developer build needs no settings: a
         // saved path is what is left when nothing is pinned from outside.
-        configured_executable: env::var_os("YUE_ENGINE_BIN")
-            .map(PathBuf::from)
-            .or_else(|| options.engine_bin.as_ref().map(|path| path.trim()).filter(|path| !path.is_empty()).map(PathBuf::from)),
+        configured_executable: configured_engine_executable(&options),
         host: env::var("YUE_ENGINE_HOST").ok(),
         port: Some(music_engine::yue_server::engine_port()),
         options: options.to_engine(backbone),
@@ -9415,6 +9442,35 @@ fn engine_location(options: EngineOptions, backbone: Option<&std::path::Path>) -
 /// Whether Settings has the work on the processor: the studio's other models on the card follow that choice too.
 pub(crate) async fn processor_chosen(state: &AppState) -> bool {
     state.engine_options.read().await.backend == music_engine::yue_server::ComputeBackend::Cpu
+}
+
+async fn bundled_engine(state: &AppState) -> bool {
+    let options = state.engine_options.read().await;
+    configured_engine_executable(&options).is_none()
+}
+
+fn transcriber_basename(path: Option<&std::path::Path>) -> Option<&str> {
+    path.and_then(std::path::Path::file_name).and_then(std::ffi::OsStr::to_str)
+}
+
+struct AudioTokenizer {
+    path: PathBuf,
+    missing_bytes: u64,
+}
+
+impl AudioTokenizer {
+    fn lookup(manager: &model_manager::ModelManager, transcriber: Option<&std::path::Path>) -> Option<Self> {
+        let (path, missing_bytes) = manager.audio_tokenizer(transcriber_basename(transcriber))?;
+        Some(Self { path, missing_bytes })
+    }
+
+    fn launch_path(self) -> Option<PathBuf> {
+        (self.missing_bytes == 0).then_some(self.path)
+    }
+
+    fn status(&self) -> Value {
+        serde_json::json!({ "ready": self.missing_bytes == 0, "missing_bytes": self.missing_bytes })
+    }
 }
 
 /// The weights the engine runs, as paths it can open: the selected set's, with the person's own backbone in place of
@@ -9431,6 +9487,10 @@ async fn selected_engine_models(state: &AppState) -> Result<music_engine::yue_se
             ));
         }
         models.backbone = file;
+    }
+    if bundled_engine(state).await {
+        models.tokenizer = AudioTokenizer::lookup(&state.model_manager, models.transcriber.as_deref())
+            .and_then(AudioTokenizer::launch_path);
     }
     Ok(models)
 }
@@ -9480,6 +9540,7 @@ async fn set_engine_models(state: &AppState) -> Result<music_engine::yue_server:
         vae: root.join(&files.vae),
         vae_decoder: files.vae_decoder.map(|name| root.join(name)),
         transcriber: files.transcriber.map(|name| root.join(name)),
+        tokenizer: None,
         adapters: Some(adapters),
         companion: root.join(&files.companion),
     })
@@ -9557,6 +9618,7 @@ async fn selection_matches_files(state: &AppState, current: &music_engine::yue_s
             && same(&current.vae, &wanted.vae)
             && same_or_none(&current.vae_decoder, &wanted.vae_decoder)
             && same_or_none(&current.transcriber, &wanted.transcriber)
+            && same_or_none(&current.tokenizer, &wanted.tokenizer)
             && same_or_none(&current.adapters, &wanted.adapters),
     )
 }
@@ -10914,12 +10976,19 @@ async fn compose_setup_status(state: &AppState, mut manager_status: model_manage
     let mut status = serde_json::to_value(manager_status).unwrap_or_else(|_| serde_json::json!({}));
     let ModelSelection { profile_id: selected_profile_id, component_ids: selected_component_ids } =
         state.model_selection.read().await.clone();
-    let selected_set_ready = match (&selected_profile_id, &selected_component_ids) {
-        (_, Some(component_ids)) => state.model_manager.installed_component_files(component_ids).is_ok(),
-        (Some(profile_id), None) => state.model_manager.installed_profile_files(profile_id).is_ok(),
-        (None, None) => false,
+    let selected_files = match (&selected_profile_id, &selected_component_ids) {
+        (_, Some(component_ids)) => state.model_manager.installed_component_files(component_ids).ok(),
+        (Some(profile_id), None) => state.model_manager.installed_profile_files(profile_id).ok(),
+        (None, None) => None,
     };
+    let selected_set_ready = selected_files.is_some();
     if let Value::Object(ref mut fields) = status {
+        let tokenizer = if let Some(files) = &selected_files && bundled_engine(state).await {
+            AudioTokenizer::lookup(&state.model_manager, files.transcriber.as_deref().map(std::path::Path::new))
+        } else {
+            None
+        };
+        fields.insert("audio_tokenizer".into(), tokenizer.map_or(Value::Null, |pair| pair.status()));
         let paused = engine_is_paused(state);
         let engine_ready = !paused && state.music_server.health().await;
         fields.insert("engine_paused".into(), Value::Bool(paused));
@@ -14202,16 +14271,38 @@ async fn setup_download(
     State(state): State<AppState>,
     Json(request): Json<SetupDownloadRequest>,
 ) -> Result<(StatusCode, Json<model_manager::DownloadJob>), (StatusCode, Json<ApiError>)> {
+    let target = request.target().map_err(|error| api_error(StatusCode::BAD_REQUEST, error.into()))?;
     ensure_settings_file_not_corrupt(&state)?;
     let download = state.model_download.clone().try_lock_owned()
         .map_err(|_| api_error(StatusCode::CONFLICT, "a model download is already running".into()))?;
+    let SetupDownload::ModelSet(install) = target else {
+        if !bundled_engine(&state).await {
+            return Err(api_error(StatusCode::CONFLICT, "the audio tokenizer requires the bundled engine".into()));
+        }
+        let models = set_engine_models(&state).await.map_err(|error| api_error(StatusCode::CONFLICT, error))?;
+        let job = state.model_manager.install_audio_tokenizer(transcriber_basename(models.transcriber.as_deref()))
+            .await.map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+        let job_id = job.id.clone();
+        tokio::spawn(async move {
+            use model_manager::DownloadStatus;
+            while let Some(job) = state.model_manager.download_job(&job_id).await {
+                match job.status {
+                    DownloadStatus::Downloading => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+                    DownloadStatus::Cancelled | DownloadStatus::Failed => return,
+                    DownloadStatus::Completed => {
+                        drop(download);
+                        reload_engine_if_models_changed(&state).await;
+                        return;
+                    }
+                }
+            }
+        });
+        return Ok((StatusCode::ACCEPTED, Json(job)));
+    };
     let mut activation = state.model_activation.write().await;
     let job = state
         .model_manager
-        .install(InstallRequest {
-            profile_id: request.profile_id,
-            component_ids: request.ids,
-        })
+        .install(install)
         .await
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     *activation = Some(ModelDownloadActivation { job_id: job.id.clone(), error: None });
@@ -14706,13 +14797,28 @@ async fn kv_cache_notice_seen(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({ "seen": true }))
 }
 
-async fn setup_cancel(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+#[derive(Deserialize)]
+struct SetupCancelQuery {
+    job_id: Option<String>,
+}
+
+async fn setup_cancel(
+    State(state): State<AppState>,
+    Query(query): Query<SetupCancelQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let target = effective_install_target(&state).await;
-    let manager_status = state
-        .model_manager
-        .cancel(target)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let manager_status = if let Some(id) = query.job_id {
+        if id.trim().is_empty() {
+            return Err(api_error(StatusCode::BAD_REQUEST, "job_id must not be empty".into()));
+        }
+        if !state.model_manager.cancel_for_job(&id).await {
+            return Err(api_error(StatusCode::CONFLICT, "this download is no longer running".into()));
+        }
+        state.model_manager.status(target).await
+    } else {
+        state.model_manager.cancel(target).await
+            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    };
     Ok(Json(compose_setup_status(&state, manager_status).await))
 }
 
@@ -21729,6 +21835,45 @@ mod tests {
         assert_eq!(options.tracks_for_request(std::path::Path::new("YuE2-3B-Q4_K_M.gguf"), 7.5, MODEL_CONTEXT, 600.0, false, false, 4), None, "an unmeasured set");
     }
 
+    #[test]
+    fn tokenizer_setup_only_dedicated_requests_skip_model_activation() {
+        let parse = |body: &str| serde_json::from_str::<SetupDownloadRequest>(body).unwrap().target();
+        for body in [r#"{"audio_tokenizer":true}"#, r#"{"audio_tokenizer":true,"component_ids":[]}"#] {
+            assert!(matches!(parse(body), Ok(SetupDownload::AudioTokenizer)));
+        }
+        for body in [
+            r#"{"audio_tokenizer":true,"profile_id":"light"}"#,
+            r#"{"audio_tokenizer":true,"ids":["vae-f32"]}"#,
+            r#"{"audio_tokenizer":true,"component_ids":["vae-f32"]}"#,
+        ] {
+            assert!(parse(body).is_err(), "{body}");
+        }
+        for body in [r#"{"ids":["vae-f32"]}"#, r#"{"component_ids":["vae-f32"],"audio_tokenizer":false}"#] {
+            let SetupDownload::ModelSet(install) = parse(body).unwrap() else { panic!("{body}") };
+            assert_eq!(install.component_ids, ["vae-f32"]);
+            assert_eq!(install.profile_id, None);
+        }
+        let SetupDownload::ModelSet(install) = parse(r#"{"profile_id":"light"}"#).unwrap() else { panic!() };
+        assert_eq!(install.profile_id.as_deref(), Some("light"));
+        assert!(install.component_ids.is_empty());
+        assert!(matches!(parse("{}"), Ok(SetupDownload::ModelSet(_))));
+    }
+
+    #[test]
+    fn tokenizer_setup_launch_requires_the_whole_pair() {
+        let path = PathBuf::from("models/audio tokenizer.gguf");
+        let pending = AudioTokenizer { path: path.clone(), missing_bytes: 123 };
+        assert_eq!(pending.status(), serde_json::json!({"ready": false, "missing_bytes": 123}));
+        assert_eq!(pending.launch_path(), None);
+        let ready = AudioTokenizer { path: path.clone(), missing_bytes: 0 };
+        assert_eq!(ready.status(), serde_json::json!({"ready": true, "missing_bytes": 0}));
+        assert_eq!(ready.launch_path(), Some(path));
+        assert_eq!(transcriber_basename(Some(std::path::Path::new("models/t.gguf"))), Some("t.gguf"));
+        assert_eq!(transcriber_basename(None), None);
+        let custom = EngineOptions { engine_bin: Some("custom.exe".into()), ..EngineOptions::default() };
+        assert!(configured_engine_executable(&custom).is_some());
+    }
+
     /// Extra launch arguments are kept as typed and reach the engine last,
     /// and the flags the studio passes itself are refused at the form rather
     /// than at a restart that would never find the engine again. A settings
@@ -21740,6 +21885,8 @@ mod tests {
         assert!(studio_owned_flag(&extra).is_none());
         assert_eq!(studio_owned_flag(&["--port".into()]), Some("--port"));
         assert_eq!(studio_owned_flag(&["--model=/x/b.gguf".into()]), Some("--model"));
+        assert_eq!(studio_owned_flag(&["--tokenizer".into(), "audio.gguf".into()]), Some("--tokenizer"));
+        assert_eq!(studio_owned_flag(&["--tokenizer=audio.gguf".into()]), Some("--tokenizer"));
         assert_eq!(studio_owned_flag(&["--clown-mode".into(), "--companion".into()]), Some("--companion"));
         let options = EngineOptions { extra_args: "--clown-mode".into(), ..EngineOptions::default() };
         assert_eq!(options.to_engine(None).extra_args, "--clown-mode");

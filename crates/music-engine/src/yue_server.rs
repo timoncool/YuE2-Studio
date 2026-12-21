@@ -217,6 +217,7 @@ pub struct YueModelFiles {
     pub vae_decoder: Option<PathBuf>,
     /// SheetSage2; without it the engine has no `/transcribe` route.
     pub transcriber: Option<PathBuf>,
+    pub tokenizer: Option<PathBuf>,
     /// The folder of adapters requests may name; without it they name none.
     pub adapters: Option<PathBuf>,
     /// The decoder adapter merged under every render, beneath the request's.
@@ -495,6 +496,7 @@ impl YueServerLocation {
             backbone: canonical_file(&models.backbone, "YuE2 backbone")?,
             vae: canonical_file(&models.vae, "YuE2 VAE")?,
             vae_decoder: models.vae_decoder.map(|path| canonical_file(&path, "YuE2 VAE decoder")).transpose()?,
+            tokenizer: models.tokenizer.map(|path| canonical_file(&path, "YuE2 audio tokenizer")).transpose()?,
             transcriber: models
                 .transcriber
                 .map(|path| canonical_file(&path, "SheetSage2 transcriber"))
@@ -557,6 +559,10 @@ impl YueServerLaunchConfig {
         if let Some(transcriber) = &self.models.transcriber {
             arguments.push("--transcriber".into());
             arguments.push(strip_verbatim(transcriber).into());
+        }
+        if let Some(tokenizer) = &self.models.tokenizer {
+            arguments.push("--tokenizer".into());
+            arguments.push(strip_verbatim(tokenizer).into());
         }
         if let Some(adapters) = &self.models.adapters {
             arguments.push("--adapters".into());
@@ -1371,6 +1377,7 @@ mod tests {
                 vae: root.join("v.gguf"),
                 vae_decoder: None,
                 transcriber: None,
+                tokenizer: None,
                 adapters: None,
                 companion: root.join("c.safetensors"),
             },
@@ -1462,7 +1469,7 @@ mod tests {
     fn resolves_bundled_runtime_and_names_every_model_on_the_command_line() {
         let root = fresh_directory("runtime");
         fs::write(root.join(EXECUTABLE), b"test").unwrap();
-        for name in ["b.gguf", "v.gguf", "d.gguf", "t.gguf", "c.safetensors"] {
+        for name in ["b.gguf", "v.gguf", "d.gguf", "t.gguf", "audio tokenizer.gguf", "c.safetensors"] {
             fs::write(root.join(name), b"gguf").unwrap();
         }
         fs::create_dir_all(root.join("adapters")).unwrap();
@@ -1478,6 +1485,7 @@ mod tests {
             vae: root.join("v.gguf"),
             vae_decoder: Some(root.join("d.gguf")),
             transcriber: Some(root.join("t.gguf")),
+            tokenizer: Some(root.join("audio tokenizer.gguf")),
             adapters: Some(root.join("adapters")),
             companion: root.join("c.safetensors"),
         })
@@ -1489,6 +1497,8 @@ mod tests {
         assert!(arguments[flag("--vae") + 1].ends_with("v.gguf"));
         assert!(arguments[flag("--vae-decoder") + 1].ends_with("d.gguf"));
         assert!(arguments[flag("--transcriber") + 1].ends_with("t.gguf"));
+        assert_eq!(config.models.tokenizer, Some(fs::canonicalize(root.join("audio tokenizer.gguf")).unwrap()));
+        assert!(arguments[flag("--tokenizer") + 1].ends_with("audio tokenizer.gguf"));
         assert!(arguments[flag("--adapters") + 1].ends_with("adapters"));
         assert!(arguments[flag("--companion") + 1].ends_with("c.safetensors"));
         assert_eq!(arguments[flag("--port") + 1], DEFAULT_PORT.to_string());
@@ -1504,7 +1514,7 @@ mod tests {
         fs::write(root.join(EXECUTABLE), b"test").unwrap();
         let config = |folder| YueServerLaunchConfig {
             executable: root.join(EXECUTABLE),
-            models: YueModelFiles { backbone: root.join("b.gguf"), vae: root.join("v.gguf"), vae_decoder: None, transcriber: None, adapters: None, companion: root.join("c.safetensors") },
+            models: YueModelFiles { backbone: root.join("b.gguf"), vae: root.join("v.gguf"), vae_decoder: None, transcriber: None, tokenizer: None, adapters: None, companion: root.join("c.safetensors") },
             host: DEFAULT_HOST.into(),
             port: DEFAULT_PORT,
             options: YueServerOptions { cuda_folder: folder, ..Default::default() },
@@ -1562,7 +1572,7 @@ mod tests {
     fn gpu_launch_uses_vulkan_argument_or_cuda_environment_for_each_start() {
         let mut config = YueServerLaunchConfig {
             executable: EXECUTABLE.into(),
-            models: YueModelFiles { backbone: "b.gguf".into(), vae: "v.gguf".into(), vae_decoder: None, transcriber: None, adapters: None, companion: "c.safetensors".into() },
+            models: YueModelFiles { backbone: "b.gguf".into(), vae: "v.gguf".into(), vae_decoder: None, transcriber: None, tokenizer: None, adapters: None, companion: "c.safetensors".into() },
             host: DEFAULT_HOST.into(),
             port: DEFAULT_PORT,
             options: YueServerOptions {
@@ -1630,22 +1640,30 @@ mod tests {
     fn a_missing_model_is_refused_before_anything_starts() {
         let root = fresh_directory("missing");
         fs::write(root.join(EXECUTABLE), b"test").unwrap();
-        let result = YueServerLocation {
+        let location = YueServerLocation {
             bundle_root: root.clone(),
             configured_executable: None,
             host: None,
             port: None,
             options: YueServerOptions::default(),
-        }
-        .resolve(YueModelFiles {
-            backbone: root.join("absent.gguf"),
-            vae: root.join("absent.gguf"),
+        };
+        let mut models = YueModelFiles {
+            backbone: root.join("b.gguf"),
+            vae: root.join("v.gguf"),
             vae_decoder: None,
             transcriber: None,
+            tokenizer: None,
             adapters: None,
-            companion: root.join("absent.safetensors"),
-        });
-        assert!(result.unwrap_err().to_string().contains("backbone"));
+            companion: root.join("c.safetensors"),
+        };
+        assert!(location.clone().resolve(models.clone()).unwrap_err().to_string().contains("backbone"));
+        for path in [&models.backbone, &models.vae, &models.companion] {
+            fs::write(path, b"test").unwrap();
+        }
+        let config = location.clone().resolve(models.clone()).unwrap();
+        assert!(!config.arguments().iter().any(|arg| arg == "--tokenizer"));
+        models.tokenizer = Some(root.join("missing tokenizer.gguf"));
+        assert!(location.resolve(models).unwrap_err().to_string().contains("tokenizer"));
         fs::remove_dir_all(root).unwrap();
     }
 
