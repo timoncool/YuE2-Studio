@@ -257,6 +257,20 @@ const pausedFlash = {
   steps: [{ step: 20, loss: 1 }], resume_step: 20,
 };
 
+it.each(['flash-lm-train', 'flash-dit-train'])('translates preparation and %s for paused Flash recordings', async stage => {
+  const run = { ...pausedFlash, stage, stages: ['flash-prepare', stage] };
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [run] });
+  try {
+    await press('Open result');
+    const result = host.querySelector('#training-run-flash');
+    expect(result?.textContent).toContain('trainingStage_prepare');
+    expect(result?.textContent).toContain('trainingStage_train');
+    expect(result?.textContent).not.toContain('trainingStage_flash-prepare');
+  } finally {
+    await unmount();
+  }
+});
+
 it('opens a planned Flash pause and resumes to 80 only on request, including after another pause', async () => {
   let run = pausedFlash;
   const { host, press, calls, unmount } = await mountTraining(() => Response.json({ ...baseState, runs: [run] }));

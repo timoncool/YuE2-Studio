@@ -1224,7 +1224,7 @@ const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: ()
               index < stageIndex ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : index === stageIndex ? 'bg-pink-500/15 text-pink-600 dark:text-pink-300' : 'bg-zinc-200/60 text-zinc-500 dark:bg-white/5'
             }`}
           >
-            {tt(`trainingStage_${stage === 'sa3-train' || stage === 'heartmula-train' || stage === 'flash-lm-train' || stage === 'flash-dit-train' || stage === 'rvc-burn' ? 'train' : stage === 'heartmula-prepare' || stage === 'flash-corpus' ? 'prepare' : stage}`)}
+            {tt(`trainingStage_${stage === 'sa3-train' || stage === 'heartmula-train' || stage === 'flash-lm-train' || stage === 'flash-dit-train' || stage === 'rvc-burn' ? 'train' : stage === 'heartmula-prepare' || stage === 'flash-prepare' || stage === 'flash-corpus' ? 'prepare' : stage}`)}
           </span>
         ))}
       </div>
