@@ -454,6 +454,11 @@ fn check_flash_vc(
             exports = Some(&data[begin..begin + export_size as usize]);
         }
     }
+    let entry_point = pe_u32(optional, 16)?;
+    ensure!(
+        entry_point == 0 || executable.iter().any(|range| range.contains(&entry_point)),
+        "{dll}: invalid PE entry point"
+    );
     let exports = exports.with_context(|| format!("{dll}: unmapped export directory"))?;
     let available = check_vc_exports(library, exports, export_rva, &executable, &data_sections)?;
     check_vc_imports(consumer, library, &available)?;
@@ -775,7 +780,12 @@ fn flash_vc_requires_a_bundled_amd64_dll() -> Result<()> {
         std::fs::write(bundle.join(other), &image)?;
         assert!(!check(other)?);
     }
+    let mut with_entry = image.clone();
+    with_entry[optional_start + 16..optional_start + 20].copy_from_slice(&4096u32.to_le_bytes());
+    std::fs::write(&path, with_entry)?;
+    assert!(check(dll)?);
     for (field, value, reason) in [
+        (optional_start + 16, 0x2000, "invalid PE entry point"),
         (optional_start + 56, 0u32, "invalid PE image size"),
         (optional_start + 36, 768, "invalid PE file alignment"),
         (optional_start + 36, 0, "invalid PE file alignment"),
