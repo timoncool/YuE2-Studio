@@ -2,9 +2,10 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState }
 import { useI18n } from '../context/I18nContext';
 import { flashExtras } from '../i18n/flashExtras';
 import { apiUrl } from '../services/apiBase';
-import { invalidFields, recipeCatalogue, type MusicRecipe, type RecipeParameters, type RecipeValue } from '../services/musicRecipes';
+import { invalidFields, recipeCatalogue, recipeParameters, type MusicRecipe, type RecipeParameters, type RecipeValue } from '../services/musicRecipes';
 import type { NativeProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
-import { queryClient, type CatalogueModel } from '../services/studioQueries';
+import { queryClient, useLibrarySongs, type CatalogueModel } from '../services/studioQueries';
+import { flashDurationDraft, supportsFlashDuration } from './FlashDuration';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 import { LibrarySongPicker, useFinishedSongs } from './LibrarySongPicker';
 import { WorkProgress } from './WorkProgress';
@@ -44,23 +45,112 @@ function flashExtraFor(engine: string | undefined, profile: NativeProfile | unde
 
 export function useFlashExtra(engine: string | undefined, native: ReturnType<typeof useNativeMusicProfiles>) {
   const { profile, loading, selectedId, settings: { parameters: draft, duration_seconds: seconds } } = native;
+  const [pending, setPending] = useState(0);
+  const [ownInstall, setOwnInstall] = useState<{ profile: NativeProfile; catalogue: string }>();
   const current = useMemo(() => {
     const extra = flashExtraFor(engine, profile, draft?.hoppou_v3_scale);
     if (!extra || !profile?.recipe) return;
-    // audio.cpp's profile projection omits installing. Only an intact base can be downloading an extra.
-    const installing = !profile.ready && !extra.ready && profile.missing?.length === 0
-      && (profile.installing === true || engine === 'audio.cpp');
-    if (!profile.ready && !installing) return;
-    return { engine, model: profile.id, recipe: profile.recipe, baseReady: profile.ready, draft, seconds, extra };
-  }, [engine, profile, draft, seconds]);
+    // A queued base reinstall can have no missing files. Only keep a non-ready row for our own extra request.
+    const own = ownInstall && ownInstall.catalogue === extra.catalogue && ownInstall.profile.id === profile.id;
+    if (!profile.ready && (!own || extra.ready || profile.installing === false)) return;
+    return { engine, model: profile.id, recipe: profile.recipe, baseReady: profile.ready, draft, seconds, extra,
+      windowRow: { model: own ? ownInstall.profile : profile, downloadedLabel: profile.id, setPendingInstalls: setPending } };
+  }, [engine, profile, draft, seconds, ownInstall]);
   const [previous, setPrevious] = useState(current);
   const reloading = loading && previous && previous.engine === engine && (!selectedId || selectedId === previous.model);
   useLayoutEffect(() => {
     if (!reloading) setPrevious(current);
   }, [current, reloading]);
-  return reloading ? previous : current;
+  const flash = reloading ? previous : current;
+  useEffect(() => {
+    if (!flash || (ownInstall && (ownInstall.profile.id !== flash.model || ownInstall.catalogue !== flash.extra.catalogue))) {
+      setOwnInstall(undefined);
+    } else if (pending && !ownInstall) {
+      setOwnInstall({ profile: flash.windowRow.model, catalogue: flash.extra.catalogue });
+    }
+  }, [flash, pending, ownInstall]);
+  const refresh = useEffectEvent(native.refresh);
+  const extraId = flash?.extra.id;
+  const baseReady = flash?.baseReady;
+  useEffect(() => {
+    if (!ownInstall || pending) return;
+    const queryKey = ['catalogue', ownInstall.catalogue];
+    const cache = queryClient.getQueryCache();
+    const check = () => {
+      const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === ownInstall.profile.id);
+      if (row?.installing) return;
+      setOwnInstall(undefined);
+      // After cancellation the base can become ready without the add-on.
+      if (baseReady === false && row?.ready && row.flash_extra && row.flash_extra.id === extraId && !row.flash_extra.ready) refresh();
+    };
+    check();
+    return cache.subscribe(event => {
+      if (event.type === 'updated' && event.action.type === 'success' && !event.action.manual &&
+        event.query === cache.find({ queryKey, exact: true })) check();
+    });
+  }, [ownInstall, pending, baseReady, extraId]);
+  return flash;
 }
 
+function supportsContinuation(recipe: MusicRecipe) {
+  return recipe.fields.some(field => field.key === 'stream' && field.type === 'boolean')
+    && recipe.fields.some(field => field.key === 'music_tokens' && (field.type === 'multiline' || field.type === 'text'));
+}
+
+function pairedFrames(seconds: number) {
+  return Math.floor(Math.fround(Math.fround(seconds) * 25) / 2) * 2;
+}
+
+function sourceSeconds(text: string) {
+  const decimal = text.trim().replace(',', '.');
+  return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(decimal) ? Number(decimal) : NaN;
+}
+
+export function useFlashContinuation(engine: string | undefined, native: ReturnType<typeof useNativeMusicProfiles>,
+  flash: ReturnType<typeof useFlashExtra>, currentParameters?: RecipeParameters) {
+  const recipe = native.profile?.recipe ?? flash?.recipe;
+  const draft = native.loading ? flash?.draft : native.settings.parameters;
+  // setParameters merges patches. Only an explicit exit blanks all three fields;
+  // an imported song may have lost just the id of its original recording.
+  const active = engine === 'acemusic-cpp' && recipe?.family === 'ace_music' && draft &&
+    (draft.source_song_id !== undefined || draft.source_start !== undefined || draft.source_end !== undefined) &&
+    !(draft.source_song_id === '' && draft.source_start === '' && draft.source_end === '');
+  const library = useLibrarySongs(Boolean(active));
+  if (!active) return;
+  const seconds = native.loading ? flash?.seconds : native.settings.duration_seconds;
+  const parameters = currentParameters ?? recipeParameters(recipe,
+    supportsFlashDuration(recipe) ? flashDurationDraft(draft, seconds) : draft);
+  const song = typeof draft.source_song_id === 'string' ? draft.source_song_id : '';
+  const start = String(draft.source_start ?? 0);
+  const end = draft.source_end === -1 || draft.source_end === undefined ? '' : String(draft.source_end);
+  const source = library.data?.find(item => item.id === song && item.audioUrl && !item.isGenerating);
+  const from = sourceSeconds(start);
+  const to = end === '' ? -1 : sourceSeconds(end);
+  const firstFrame = pairedFrames(from);
+  const availableFrames = pairedFrames(source?.durationSeconds ?? 600);
+  const lastFrame = to !== -1 ? Math.min(pairedFrames(to), availableFrames)
+    : source?.durationSeconds === undefined ? undefined : availableFrames;
+  const length = lastFrame === undefined ? undefined : lastFrame - firstFrame;
+  const target = seconds?.trim();
+  const total = parameters.auto_duration === true ? 600 : Math.min(600, target ? Number(target) : recipe.default_seconds);
+  const invalidStart = !Number.isFinite(from) || firstFrame >= availableFrames;
+  function validate() {
+    if (flash?.extra.id !== 'tokenizer' || !flash.baseReady || !flash.extra.ready || !supportsContinuation(flash.recipe)) return 'noTokenizer';
+    if (library.error) return 'libraryError';
+    if (!library.isSuccess || !source || !/^[A-Za-z0-9_-]{1,128}$/.test(song)) return 'needSong';
+    if (source.durationSeconds !== undefined && source.durationSeconds > 600) return 'sourceTooLong';
+    if (String(draft?.music_tokens ?? '').trim() || parameters.stream !== true) return 'conflict';
+    if (invalidStart || !Number.isFinite(to) || to > 600 || (length !== undefined && length < 2)) return 'badRange';
+    if (length !== undefined && length >= pairedFrames(total)) return 'noRoom';
+  }
+  const issue = validate();
+  const field = issue === 'needSong' || issue === 'sourceTooLong' ? 'fragment-song' : issue === 'libraryError' ? 'fragment-retry'
+    : issue === 'noTokenizer' || issue === 'conflict' ? 'fragment-exit'
+    : invalidStart ? 'fragment-start' : 'fragment-end';
+  return { song, start, end, issue, field, patch: issue ? undefined : { source_song_id: song, source_start: from, source_end: to } };
+}
+
+type Continuation = ReturnType<typeof useFlashContinuation>;
 type Extra = NonNullable<ReturnType<typeof flashExtraFor>>;
 type TokenizerProps = {
   model: string;
@@ -71,35 +161,46 @@ type TokenizerProps = {
   lyrics: string;
   instrumental: boolean;
   refreshing: boolean;
+  continuation: Continuation;
   control: string;
   onChange: (patch: RecipeParameters) => void;
 };
 
-export function FlashExtras({ extra, baseReady, onInstalled, ...props }: TokenizerProps & {
+export function FlashExtras({ extra, baseReady, windowRow, onInstalled, ...props }: TokenizerProps & {
   extra: Extra;
   baseReady: boolean;
+  windowRow: NonNullable<ReturnType<typeof useFlashExtra>>['windowRow'];
   onInstalled: () => void;
 }) {
   const { language } = useI18n();
   const labels = flashExtras[language];
   const { catalogue, installPath } = extra;
   const { model, draft, control, onChange } = props;
-  const refresh = useEffectEvent(onInstalled);
+  const lastRecipe = useRef(props.recipe);
   useEffect(() => {
-    if (baseReady || extra.ready) return;
-    // After a cancellation the base can become ready without the add-on.
+    if (lastRecipe.current === props.recipe) return;
+    lastRecipe.current = props.recipe;
+    // The installer has its own catalogue and stops polling while idle.
+    if (!extra.ready) void queryClient.invalidateQueries({ queryKey: ['catalogue', catalogue], exact: true });
+  }, [props.recipe, extra.ready, catalogue]);
+  const refresh = useEffectEvent(onInstalled);
+  useLayoutEffect(() => {
+    if (extra.ready) return;
+    // With windowRow the installer reports transitions, not a download already finished on its first read.
     const cache = queryClient.getQueryCache();
     const queryKey = ['catalogue', catalogue];
-    return cache.subscribe(event => {
+    const unsubscribe = cache.subscribe(event => {
       if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
         event.query !== cache.find({ queryKey, exact: true })) return;
+      unsubscribe();
       const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === model);
-      if (row?.ready && !row.installing && row.flash_extra?.id === extra.id && !row.flash_extra.ready) refresh();
+      if (row?.ready && !row.installing && row.flash_extra?.id === extra.id && row.flash_extra.ready) refresh();
     });
-  }, [baseReady, catalogue, extra.id, extra.ready, model]);
+    return unsubscribe;
+  }, [catalogue, model, extra.id, extra.ready]);
 
   return <fieldset disabled={props.refreshing} className="min-w-0 space-y-2 text-xs empty:hidden">
-    {!extra.ready && <AudioCppModelInstall secondary model={model} bytes={extra.missing_bytes}
+    {!extra.ready && <AudioCppModelInstall secondary model={model} bytes={extra.missing_bytes} windowRow={windowRow}
       language={language} onInstalled={onInstalled} canInstall={baseReady}
       target={{ catalogue, installPath, extra: extra.id, label: extra.id === 'hoppou_v3' ? 'HoppouAI v3' : labels.tokenizer }} />}
     {extra.id === 'hoppou_v3' && (extra.ready || extra.issue) && <label className="block">
@@ -111,15 +212,32 @@ export function FlashExtras({ extra, baseReady, onInstalled, ...props }: Tokeniz
       {extra.issue && <span role="alert" className="block text-red-600 dark:text-red-400">{labels[extra.issue]}</span>}
     </label>}
     {extra.id === 'tokenizer' && extra.ready && baseReady && <MusicTokenizer {...props} />}
+    {props.continuation && (!extra.ready || !baseReady) && <ContinuationExit onChange={onChange} issue="noTokenizer" />}
   </fieldset>;
 }
 
-function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrumental, control, refreshing, onChange }: TokenizerProps) {
+export function ContinuationExit({ onChange, issue }: {
+  onChange: TokenizerProps['onChange'];
+  issue: NonNullable<Continuation>['issue'];
+}) {
   const { language } = useI18n();
   const labels = flashExtras[language];
-  const { songs } = useFinishedSongs();
-  const [song, setSong] = useState('');
-  const available = songs.some(item => item.id === song);
+  return <div className="min-w-0 space-y-2 text-xs">
+    {issue && <p role="alert" className="text-red-600 dark:text-red-400">{labels[issue]}</p>}
+    <SecondaryButton data-create-field="fragment-exit" onClick={() => onChange({ source_song_id: '', source_start: '', source_end: '' })}>
+      {labels.exit}
+    </SecondaryButton>
+  </div>;
+}
+
+function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrumental, control, refreshing, continuation, onChange }: TokenizerProps) {
+  const { language } = useI18n();
+  const labels = flashExtras[language];
+  const { songs, loaded, error: libraryError, retry } = useFinishedSongs();
+  const [recording, setRecording] = useState('');
+  const song = continuation ? continuation.song : recording;
+  const available = loaded && !libraryError && songs.some(item => item.id === song);
+  const continuing = Boolean(continuation);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'failed' | 'badCodes' | 'unavailable'>();
   const request = useRef<AbortController | null>(null);
@@ -132,7 +250,7 @@ function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrume
       request.current?.abort();
       request.current = null;
     };
-  }, [model, song, available, style, lyrics, instrumental, draft, seconds]);
+  }, [model, song, available, style, lyrics, instrumental, draft, seconds, continuing]);
 
   // A focus refresh temporarily clears the native settings target. Wait for the same profile to return.
   useLayoutEffect(() => {
@@ -144,7 +262,7 @@ function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrume
   }, [result, refreshing, onChange]);
 
   async function extract() {
-    if (!available || request.current) return;
+    if (continuing || !available || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -176,11 +294,44 @@ function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrume
     }
   }
 
-  return <div className="space-y-2">
-    <LibrarySongPicker label={labels.song} value={song} onChange={setSong} placeholder={labels.pick} controlClassName={control} />
-    <SecondaryButton disabled={busy || !available} onClick={() => void extract()}>{labels.extract}</SecondaryButton>
+  return <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+    <div data-create-field="fragment-song">
+      <LibrarySongPicker label={labels.song} value={song} onChange={id => {
+        setRecording(id);
+        if (continuation) onChange({ source_song_id: id });
+      }} placeholder={labels.pick} controlClassName={control} />
+    </div>
+    {libraryError != null && <div className="space-y-1">
+      <p role="alert" className="text-red-600 dark:text-red-400">{labels.libraryError}</p>
+      <SecondaryButton data-create-field="fragment-retry" onClick={retry}>{labels.retry}</SecondaryButton>
+    </div>}
+    {continuation ? <>
+      <div className="grid min-w-0 grid-cols-2 gap-2">
+        <label className="min-w-0">
+          <FieldLabel>{labels.start}</FieldLabel>
+          <input data-create-field="fragment-start" className={control} type="text" inputMode="decimal" aria-label={labels.start} value={continuation.start}
+            aria-invalid={continuation.issue === 'badRange' && continuation.field === 'fragment-start' || undefined}
+            onChange={event => onChange({ source_start: event.target.value })} />
+        </label>
+        <label className="min-w-0">
+          <FieldLabel>{labels.end}</FieldLabel>
+          <input data-create-field="fragment-end" className={control} type="text" inputMode="decimal" aria-label={labels.end} value={continuation.end}
+            placeholder={labels.toEnd} aria-invalid={continuation.issue === 'badRange' && continuation.field === 'fragment-end' || undefined}
+            onChange={event => onChange({ source_end: event.target.value || -1 })} />
+        </label>
+      </div>
+      <p className="text-zinc-600 dark:text-zinc-300">{labels.fragmentHint}</p>
+      <ContinuationExit onChange={onChange} issue={continuation.issue === 'libraryError' ? undefined : continuation.issue} />
+    </> : <>
+      <div className="flex flex-wrap gap-2">
+        <SecondaryButton disabled={busy || !available} onClick={() => void extract()}>{labels.extract}</SecondaryButton>
+        {supportsContinuation(recipe) && <SecondaryButton onClick={() => onChange({
+          source_song_id: song, source_start: 0, source_end: -1,
+        })}>{labels.continue}</SecondaryButton>}
+      </div>
+      <p className="text-zinc-600 dark:text-zinc-300">{labels.codes}</p>
+    </>}
     {busy && <WorkProgress label={labels.working} percent={null} />}
     {error && <p role="alert" className="text-red-600 dark:text-red-400">{labels[error]}</p>}
-    <p className="text-zinc-600 dark:text-zinc-300">{labels.codes}</p>
   </div>;
 }

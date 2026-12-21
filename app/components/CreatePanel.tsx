@@ -120,7 +120,7 @@ import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
 import { durationLabels, FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
 import { AudioYueCodes, audioYueCodesError } from './AudioYueCodes';
-import { FlashExtras, useFlashExtra } from './FlashExtras';
+import { ContinuationExit, FlashExtras, useFlashContinuation, useFlashExtra } from './FlashExtras';
 import { flashExtras } from '../i18n/flashExtras';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
@@ -634,7 +634,11 @@ type CreateAction = { label: string; run: () => void };
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
 /** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
-const FIELD_CARD: Record<string, string> = { parameters: 'native-settings', 'hoppou-strength': 'native-settings', style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
+const FIELD_CARD: Record<string, string> = {
+  parameters: 'native-settings', 'hoppou-strength': 'native-settings', 'fragment-song': 'native-settings',
+  'fragment-start': 'native-settings', 'fragment-end': 'native-settings', 'fragment-exit': 'native-settings',
+  'fragment-retry': 'native-settings', style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score',
+};
 
 /** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
  * the field is not on the form. */
@@ -730,6 +734,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const hoppou = flash?.extra.id === 'hoppou_v3' ? flash.extra : undefined;
   const recipeDraft = flashDuration ? flashDurationDraft(savedDraft, native.settings.duration_seconds) : savedDraft;
   const parameters = recipe && recipeParameters(recipe, recipeDraft);
+  const continuation = useFlashContinuation(nativeEngine, native, flash, parameters);
   const recipeAutoDuration = parameters?.auto_duration === true;
   const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
@@ -3440,6 +3445,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         const invalid = [...invalidControls.map(key => key === 'seed' ? nativeStrings.seed : nativeStrings.duration),
           ...invalidRecipeFields.map(item => fieldLabel(item, language))];
         if (hoppou?.issue) field.push({ kind: 'field', text: flashExtras[language][hoppou.issue], field: 'hoppou-strength' });
+        if (continuation?.issue) field.push({ kind: 'field', text: flashExtras[language][continuation.issue], field: continuation.field });
         if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')),
           field: flashDuration && invalidControls.includes('duration_seconds') ? 'flash-duration' : 'parameters' });
       } else if (packedYue) {
@@ -3577,7 +3583,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         ...(miDasheng ? { midasheng: scene } : {}),
         ...(magenta ? { magenta: magentaOptions } : {}),
         ...(recipe ? { parameters: hoppou?.ready && !hoppou.issue && hoppou.scale > 0
-          ? { ...parameters, hoppou_v3_scale: hoppou.scale } : parameters,
+          ? { ...parameters, hoppou_v3_scale: hoppou.scale }
+          : continuation?.patch ? { ...parameters, ...continuation.patch } : parameters,
           ...(recipe.abc && abc.trim() && abc !== inactiveScore ? {
           abc: abc.trim(), ...(scoreCover && 'songId' in scoreCover ? { cover_of: scoreCover.songId } : {}),
         } : {}) } : {}),
@@ -4538,17 +4545,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
               {(nativeEngine && native.profile && !packedYue && !recipe?.abc && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
               {nativeEngine && (native.profile || native.originalModels || flash) && (
                 <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover && !flash}
-                  foldedContent={durationControl}
+                  foldedContent={continuation?.issue ? <>
+                    {durationControl}
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">{flashExtras[language][continuation.issue]}</p>
+                  </> : durationControl}
                   keepMounted={flash ?
                     <FlashExtras key={`${flash.extra.id}:${flash.model}`} {...flash} refreshing={native.loading}
+                      continuation={continuation}
                       style={style} lyrics={lyrics} instrumental={!flash.recipe.lyrics || skipRecipeVocals}
                       control={CONTROL} onChange={native.setParameters} onInstalled={native.refresh} />
+                    : continuation ? <ContinuationExit issue={continuation.issue} onChange={native.setParameters} />
                     : recipeInstall && native.profile && filterMissing && (filterInstalling || native.ready) &&
                     <AudioCppModelInstall key={`hissyfilter:${native.profile.id}`} secondary model={native.profile.id}
                       canInstall={!offlineAdapter} installDisabled={filterInstalling}
                       bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
-                  <div data-create-field="parameters">
+                  {!(flash && !recipe) && <div data-create-field="parameters">
                   {recipe && <MusicRecipeControls recipe={recipe} draft={recipeDraft} adapters={native.profile?.adapters ?? []}
                     separateDuration={flashDuration}
                     adapterSlots={native.profile?.adapter_slots}
@@ -4618,7 +4630,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                       maxTokensCap={audioFrameLimit} invalid={invalidPerformance} />
                   </fieldset>}
                   {issueAt('parameters')}
-                  </div>
+                  </div>}
                 </Card>
               )}
             </>

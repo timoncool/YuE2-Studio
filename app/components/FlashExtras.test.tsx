@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Song, YueRequest } from '../types';
 import type { MusicRecipe, RecipeParameters } from '../services/musicRecipes';
-import { queryClient } from '../services/studioQueries';
+import { queryClient, SELF_READ } from '../services/studioQueries';
 import { flashExtras } from '../i18n/flashExtras';
 import { CreatePanel } from './CreatePanel';
 
@@ -13,9 +13,13 @@ vi.mock('../context/I18nContext', async original => ({
 }));
 vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
-  useLibrarySongs: () => ({ isSuccess: true, data: [
-    { id: 'first', title: 'Morning', audioUrl: 'morning.wav', ditModel: 'imported-audio' },
+  useLibrarySongs: () => ({ isSuccess: !libraryError, error: libraryError, refetch: retry, data: [
+    { id: 'first', title: 'Morning', audioUrl: 'morning.wav', ditModel: 'imported-audio', durationSeconds: 180 },
     { id: 'second', title: 'Evening', audioUrl: 'evening.wav', ditModel: 'imported-audio' },
+    { id: 'short', title: 'Prelude', audioUrl: 'short.wav', ditModel: 'imported-audio', durationSeconds: 30 },
+    { id: 'long', title: 'Concerto', audioUrl: 'long.wav', ditModel: 'imported-audio', durationSeconds: 600 },
+    { id: 'overlong', title: 'Symphony', audioUrl: 'symphony.wav', ditModel: 'imported-audio', durationSeconds: 700 },
+    { id: 'bad/id', title: 'Invalid', audioUrl: 'invalid.wav', ditModel: 'imported-audio' },
   ] }),
   useActivity: () => ({ data: [] }),
   useSetupStatus: () => ({ data: { ready: true, engine_ready: true } }),
@@ -42,6 +46,7 @@ const recipe: MusicRecipe = {
     { key: 'duration_mode', type: 'select', default: 'target', options: ['target', 'limit'],
       when: { auto_duration: false }, label: { en: 'Duration mode' } },
     { key: 'plan', type: 'multiline', default: '', label: { en: 'Plan' } },
+    { key: 'stream', type: 'boolean', default: true, label: { en: 'Stream' } },
     { key: 'music_tokens', type: 'multiline', default: '', label: { en: 'Codes' } },
   ],
 };
@@ -52,7 +57,9 @@ const tokenizer = { engine: 'acemusic-cpp', model: 'acemusic-flash-bf16', id: 't
 type Pair = typeof hoppou | typeof tokenizer;
 let root: Root;
 let host: HTMLDivElement;
-let state: 'missing' | 'base' | 'installing' | 'ready';
+let state: 'missing' | 'base' | 'queued' | 'installing' | 'finishing' | 'temporary' | 'ready';
+let libraryError: Error | null;
+const retry = vi.fn();
 let catalogueDelay: Promise<void> | undefined;
 let pair: Pair;
 let extraId: string;
@@ -96,6 +103,8 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state = 'ready';
+  libraryError = null;
+  retry.mockClear();
   catalogueDelay = undefined;
   writes.length = sent.length = 0;
   tokenize.mockReset();
@@ -109,8 +118,10 @@ beforeEach(() => {
     }
     if (url !== pair.catalogue) return Response.json({});
     if (catalogueDelay) await catalogueDelay;
-    const installing = state === 'base' || state === 'installing';
-    const profile = { id: pair.model, ready: !installing, installing, installable: true, install_path: pair.install,
+    if (state === 'finishing' && init?.headers === SELF_READ) state = 'ready';
+    const extraInstalling = state === 'installing' || state === 'finishing';
+    const installing = state === 'base' || state === 'queued' || extraInstalling || state === 'temporary';
+    const profile = { id: pair.model, ready: !installing || extraInstalling, installing, installable: true, install_path: pair.install,
       recipe, missing: state === 'base' ? ['weights'] : [], recommended: true,
       flash_extra: { id: extraId, ready: state === 'ready', missing_bytes: 12345678 } };
     return Response.json({ engine: pair.engine, engine_installed: true,
@@ -126,9 +137,21 @@ afterEach(() => {
 });
 
 for (const target of [hoppou, tokenizer]) {
-  it(`keeps a base download out of the ${target.id} installer`, async () => {
-    state = 'base';
+  it(`refreshes when ${target.id} finishes between the native profile and first installer read`, async () => {
+    state = 'finishing';
     await renderFlash(target);
+    await vi.waitFor(async () => {
+      await flush();
+      expect(field(target === hoppou ? labels.strength : labels.song)).toBeTruthy();
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['base', 'queued'] as const)(`keeps a %s download out of the ${target.id} installer`, async download => {
+    state = download;
+    await renderFlash(target);
+    await waitButton('cancelDownload');
+    act(() => { window.dispatchEvent(new Event('focus')); });
     await waitButton('cancelDownload');
     expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
     expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeTruthy();
@@ -162,8 +185,42 @@ for (const target of [hoppou, tokenizer]) {
   });
 
   it(`recovers ${target.id} cancellation when the base temporarily reports not ready`, async () => {
+    state = 'missing';
+    await renderFlash(target);
+    await waitButton(target.name);
+    click(button(target.name)!);
+    await waitButton('cancelDownload');
+    state = 'temporary';
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await flush();
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['catalogue', target.catalogue] }); });
+    await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
+    click(button('cancelDownload')!);
+    await waitButton(target.name);
+    expect(writes.at(-1)).toEqual({ url: target.install, method: 'DELETE', body: { model: target.model } });
+  });
+
+  it(`refreshes an idle ${target.id} installer when a download starts elsewhere`, async () => {
+    state = 'missing';
+    await renderFlash(target);
+    await waitButton(target.name);
+    state = 'installing';
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(writes).toEqual([]);
+    click(button('cancelDownload')!);
+    await waitButton(target.name);
+    expect(writes).toEqual([{ url: target.install, method: 'DELETE', body: { model: target.model } }]);
+  });
+
+  it(`recognizes an existing ${target.id} download with a ready base after focus`, async () => {
     state = 'installing';
     await renderFlash(target);
+    await waitButton('cancelDownload');
+    act(() => { window.dispatchEvent(new Event('focus')); });
     await waitButton('cancelDownload');
     expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
     expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
@@ -240,6 +297,245 @@ it('posts only the chosen recording and form text, applies CSV without generatin
   expect(sent).toHaveLength(0);
   click(button('create')!);
   expect(sent[0].parameters).toMatchObject({ auto_duration: false, music_tokens: '0,1,32767', plan: '' });
+  expect(sent[0].parameters).not.toHaveProperty('source_song_id');
+});
+
+it('uses one picker and sends only the chosen fragment with normal Create, keeping Auto', async () => {
+  await renderFlash(tokenizer);
+  pick('Morning');
+  expect(field(labels.start)).toBeNull();
+  expect(sent).toHaveLength(0);
+  click(button('create')!);
+  expect(sent[0].parameters).toEqual({ auto_duration: true, stream: true, music_tokens: '', plan: '' });
+  click(button(labels.continue)!);
+  expect(host.querySelectorAll(`[aria-label="${labels.song}"]`)).toHaveLength(1);
+  expect(field(labels.song)?.value).toBe('Morning');
+  expect(field(labels.start)?.value).toBe('0');
+  expect(field(labels.end)?.placeholder).toBe(labels.toEnd);
+  expect(button(labels.extract)).toBeUndefined();
+  expect(sent).toHaveLength(1);
+  click(button('create')!);
+  expect(sent[1].parameters).toEqual({ ...sent[0].parameters, source_song_id: 'first', source_start: 0, source_end: -1 });
+  expect(sent[1].duration_seconds).toBeUndefined();
+  type(field(labels.start)!, '1.25');
+  type(field(labels.end)!, '15.4');
+  pick('Evening');
+  click(button('create')!);
+  expect(sent[2].parameters).toEqual({ ...sent[0].parameters, source_song_id: 'second', source_start: 1.25, source_end: 15.4 });
+  expect(writes).toEqual([]);
+  click(button(labels.exit)!);
+  click(button('create')!);
+  expect(sent[3].parameters).toEqual(sent[0].parameters);
+  expect(button(labels.extract)?.disabled).toBe(false);
+});
+
+const fragment = { source_song_id: 'first', source_start: 10, source_end: 20 };
+
+it.each(['conflict', 'noRoom'] as const)('keeps the folded %s warning visible throughout a focus refresh', async issue => {
+  localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
+  await renderFlash(tokenizer, issue === 'conflict' ? { ...fragment, stream: false }
+    : { ...fragment, source_end: 60, auto_duration: false });
+  if (issue === 'noRoom') type(host.querySelector('[data-create-field="flash-duration"]')!, '30');
+  const visibleWarning = () => [...host.querySelectorAll('[role="alert"]')]
+    .some(node => !node.closest('[hidden]') && node.textContent === labels[issue]);
+  expect(field(labels.start)?.closest('[hidden]')).toBeTruthy();
+  expect(visibleWarning()).toBe(true);
+  let release!: () => void;
+  catalogueDelay = new Promise(resolve => { release = resolve; });
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  await flush();
+  expect(field(labels.start)?.closest('fieldset')?.disabled).toBe(true);
+  expect(visibleWarning()).toBe(true);
+  release();
+  await flush();
+  expect(visibleWarning()).toBe(true);
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+});
+
+it('restores a fragment during focus refresh without showing other model controls or transferring to another profile', async () => {
+  await renderFlash(tokenizer, fragment);
+  expect(field(labels.song)?.value).toBe('Morning');
+  let release!: () => void;
+  catalogueDelay = new Promise(resolve => { release = resolve; });
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  await flush();
+  expect(host.querySelector('[data-create-field="parameters"]')).toBeNull();
+  expect(field(labels.start)?.value).toBe('10');
+  expect(field(labels.end)?.value).toBe('20');
+  release();
+  await flush();
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject(fragment);
+  await renderFlash(tokenizer, {}, 2, 'other');
+  expect(field(labels.start)).toBeNull();
+  click(button('create')!);
+  expect(sent[1].parameters).not.toHaveProperty('source_song_id');
+  await renderFlash(hoppou, fragment, 3);
+  expect(button(labels.continue)).toBeUndefined();
+  click(button('create')!);
+  expect(sent[2].parameters).not.toHaveProperty('source_start');
+});
+
+it('rejects empty, invalid, reversed and sub-pair times and accepts a single float32 pair', async () => {
+  await renderFlash(tokenizer);
+  click(button(labels.continue)!);
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.needSong);
+  pick('Invalid');
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.needSong);
+  pick('Morning');
+  for (const [from, to] of [['', '1'], ['a', '1'], ['0', 'foo'], ['-2', ''], ['601', ''], ['0', '601'],
+    ['0', '-2'], ['2', '1'], ['1', '1'], ['0.08', '0.159'], ['180', '']]) {
+    type(field(labels.start)!, from);
+    type(field(labels.end)!, to);
+    click(button('create')!);
+    expect(host.textContent).toContain(labels.badRange);
+  }
+  expect(sent).toHaveLength(0);
+  type(field(labels.start)!, '0');
+  type(field(labels.end)!, '0.08');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_start: 0, source_end: 0.08 });
+  expect(writes).toEqual([]);
+});
+
+it('requires room for continuation within a manual duration, including an open-ended recording', async () => {
+  await renderFlash(tokenizer, { ...fragment, source_start: 60, source_end: -1, auto_duration: false });
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.noRoom);
+  type(field(labels.start)!, '0');
+  type(field(labels.end)!, '120');
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+  type(field(labels.end)!, '119.92');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_end: 119.92, auto_duration: false });
+});
+
+it('requires another recording even for a short fragment of an overlong source', async () => {
+  await renderFlash(tokenizer);
+  pick('Symphony');
+  click(button(labels.continue)!);
+  type(field(labels.end)!, '10');
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+  expect(host.textContent).toContain(labels.sourceTooLong);
+  expect(document.activeElement).toBe(field(labels.song));
+  pick('Concerto');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_song_id: 'long', source_start: 0, source_end: 10 });
+  expect(writes).toEqual([]);
+});
+
+it('limits the effective fragment to the recording without changing the requested end', async () => {
+  await renderFlash(tokenizer, { source_song_id: 'short', source_start: 0, source_end: 120, auto_duration: false });
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_song_id: 'short', source_start: 0, source_end: 120 });
+  expect(host.textContent).not.toContain(labels.noRoom);
+});
+
+it('enforces the frame ceiling for an unknown open end and reserves new music even in Auto', async () => {
+  await renderFlash(tokenizer, { source_song_id: 'second', source_start: 600, source_end: -1 });
+  click(button('create')!);
+  expect(document.activeElement).toBe(field(labels.start));
+  expect(host.textContent).toContain(labels.badRange);
+  type(field(labels.start)!, '0');
+  pick('Concerto');
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.noRoom);
+  expect(document.activeElement).toBe(field(labels.end));
+  expect(sent).toHaveLength(0);
+  type(field(labels.end)!, '599.92');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_song_id: 'long', source_end: 599.92, auto_duration: true });
+});
+
+it('keeps typed negative ends distinct from the numeric open-end sentinel and focuses only the invalid time', async () => {
+  await renderFlash(tokenizer, { ...fragment, source_start: 0, source_end: -1 });
+  const end = field(labels.end)!;
+  expect(end.value).toBe('');
+  for (const digit of '-15') type(end, end.value + digit);
+  expect(end.value).toBe('-15');
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+  expect(document.activeElement).toBe(end);
+  expect(end.getAttribute('aria-invalid')).toBe('true');
+  expect(field(labels.start)?.getAttribute('aria-invalid')).toBeNull();
+  expect(host.querySelector('[data-create-field="parameters"] [aria-invalid="true"]')).toBeNull();
+  type(end, '');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_end: -1 });
+});
+
+it.each([{ stream: false }, { music_tokens: '2,3' }])('blocks a conflict without erasing the draft: %j', async conflict => {
+  await renderFlash(tokenizer, { ...fragment, ...conflict });
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.conflict);
+  expect(sent).toHaveLength(0);
+  click(button(labels.exit)!);
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject(conflict);
+  expect(sent[0].parameters).not.toHaveProperty('source_end');
+});
+
+it.each(['deleted', null])('blocks a folded restored fragment with missing recording %s until replaced', async id => {
+  localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
+  await renderFlash(tokenizer, { ...fragment, source_song_id: id } as RecipeParameters);
+  expect(field(labels.start)?.closest('[hidden]')).toBeTruthy();
+  expect(field(labels.song)?.value).not.toBe('Morning');
+  expect(host.textContent).toContain(labels.needSong);
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+  expect(field(labels.start)?.closest('[hidden]')).toBeNull();
+  expect(document.activeElement).toBe(field(labels.song));
+  expect(field(labels.song)?.getAttribute('aria-invalid')).toBe('true');
+  expect(host.querySelector('[data-create-field="parameters"] [aria-invalid="true"]')).toBeNull();
+  pick('Evening');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ ...fragment, source_song_id: 'second' });
+});
+
+it.each(['missing', 'removed'])('offers an explicit exit when the tokenizer becomes %s', async change => {
+  await renderFlash(tokenizer, fragment);
+  if (change === 'missing') state = 'missing';
+  else extraId = 'unknown';
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  await flush();
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.noTokenizer);
+  expect(sent).toHaveLength(0);
+  click(button(labels.exit)!);
+  click(button('create')!);
+  expect(sent[0].parameters).not.toHaveProperty('source_song_id');
+});
+
+it('surfaces library failure, blocks stale data and offers retry', async () => {
+  libraryError = new Error('failed');
+  await renderFlash(tokenizer, fragment);
+  expect(host.textContent).toContain(labels.libraryError);
+  click(button('create')!);
+  expect(sent).toHaveLength(0);
+  click(button(labels.retry)!);
+  expect(retry).toHaveBeenCalledOnce();
+  click(button(labels.exit)!);
+  expect(button(labels.extract)?.disabled).toBe(true);
+});
+
+it('discards a late extraction after entering continuation mode', async () => {
+  await renderFlash(tokenizer);
+  pick('Morning');
+  let finish!: (response: Response) => void;
+  tokenize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click(button(labels.extract)!);
+  click(button(labels.continue)!);
+  finish(Response.json({ music_tokens: '123' }));
+  await flush();
+  expect(field('Codes')?.value).toBe('');
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_song_id: 'first', auto_duration: true, music_tokens: '' });
+  expect(tokenize).toHaveBeenCalledOnce();
 });
 
 it('respects instrumental, preserves prior codes on errors and retries with valid CSV', async () => {
