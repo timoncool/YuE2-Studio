@@ -18,6 +18,7 @@ use std::{io::Write, path::PathBuf, sync::Arc};
 pub(super) mod checkpoints;
 pub(super) mod pack;
 mod plan;
+mod resume;
 mod soft;
 
 pub(crate) const RECORDING_SCOPE: &str = "training-flash-recordings";
@@ -482,6 +483,23 @@ impl Settings {
         source: Source,
         trigger: &str,
     ) -> Result<TrainingStage> {
+        ensure!(
+            !output.try_exists()?,
+            "Flash training needs a new output folder"
+        );
+        self.training_stage(lm, dit, corpus, output, expected, source, trigger)
+    }
+
+    fn training_stage(
+        &self,
+        lm: &Path,
+        dit: &Path,
+        corpus: &Path,
+        output: &Path,
+        expected: usize,
+        source: Source,
+        trigger: &str,
+    ) -> Result<TrainingStage> {
         ensure!(!trigger.contains('\0'), "Invalid Flash trigger");
         let trigger = trigger.trim();
         ensure!(source == Source::Recordings || trigger.is_empty(), "Flash triggers require recordings");
@@ -490,10 +508,6 @@ impl Settings {
             "Flash did not prepare the entire corpus"
         );
         ensure!(lm.is_file(), "Install the Flash language model first");
-        ensure!(
-            !output.try_exists()?,
-            "Flash training needs a new output folder"
-        );
         let mut args = vec![
             self.stage_id().into(),
             "--lm".into(),
@@ -646,7 +660,7 @@ pub struct RunSettings {
 }
 
 impl RunSettings {
-    pub(super) fn uses_recordings(&self) -> bool {
+    pub(crate) fn uses_recordings(&self) -> bool {
         self.source == Source::Recordings
     }
 }
@@ -1671,7 +1685,7 @@ mod tests {
         }
     }
 
-    fn recording_run() -> Run {
+    pub(super) fn recording_run() -> Run {
         Run {
             id: "flash-test".into(),
             engine: "hotstep".into(),
@@ -2250,7 +2264,7 @@ mod tests {
         bytes
     }
 
-    fn corpus(count: usize, last: u32) -> tempfile::TempDir {
+    pub(super) fn corpus(count: usize, last: u32) -> tempfile::TempDir {
         let folder = tempfile::tempdir().unwrap();
         let tokens = folder.path().join("tokens");
         fs::create_dir(&tokens).unwrap();
