@@ -15,6 +15,7 @@ use std::{
 };
 use std::{io::Write, path::PathBuf, sync::Arc};
 
+pub(super) mod checkpoints;
 pub(super) mod pack;
 mod plan;
 mod soft;
