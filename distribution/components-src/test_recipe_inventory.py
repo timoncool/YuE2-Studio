@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import io
+import re
 import stat
 import struct
 import tarfile
@@ -228,9 +229,40 @@ class RecipeInventoryTest(unittest.TestCase):
         names = ["libggml.so.0.29.0", "libggml.so.0", "libggml.so"]
         path = self.make_tar([("server", b"binary")] + [(name, b"data") for name in reversed(names)])
         self.assertEqual(inventory(path, "server", ["server"])["pick"], ["server", *names])
-        with self.assertRaises(ValueError):
-            inventory(path, "server", ["server", "libggml.so.0"])
+        self.assertEqual(inventory(path, "server", ["server", "libggml.so.0"])["pick"],
+                         ["server", *names])
         self.assertEqual(inventory(path, "server", names)["pick"], [*names, "server"])
+
+    def test_tar_rejects_conflicting_required_versions(self):
+        required = ["libggml.so.0", "server", "libggml.so.0.29.0"]
+        path = self.make_tar([(name, name.encode()) for name in required])
+        with self.assertRaisesRegex(ValueError, r"libggml\.so\.0 would hide libggml\.so\.0\.29\.0"):
+            inventory(path, "server", required)
+
+    def test_tar_inserts_versions_before_earliest_required_alias(self):
+        prior = ["libggml-base.so.0", "server", "libggml.so.1", "libggml-base.so", "libggml.so"]
+        expected = [
+            "libggml-base.so.0.29.0", "libggml-base.so.0.29", "libggml-base.so.0.9",
+            "libggml-base.so.0", "server",
+            "libggml.so.1.2.0", "libggml.so.1.2", "libggml.so.1", "libggml-base.so",
+            "libggml.so.10", "libggml.so", "LICENSE", "libggml.so.1.debug",
+        ]
+        files = {name: name.encode() for name in expected}
+        for entries in (files.items(), reversed(files.items())):
+            path = self.make_tar(entries)
+            required = prior.copy()
+            result = inventory(path, "server", required)
+            pick = result["pick"]
+            self.assertEqual(required, prior)
+            self.assertEqual([name for name in pick if name in prior], prior)
+            self.assertEqual(pick, expected)
+            self.assertEqual(list(result["contents"]), pick)
+            for name, data in files.items():
+                first = next(candidate for candidate in pick if candidate == name or (
+                    (candidate.endswith(".so") or ".so." in candidate)
+                    and re.fullmatch(re.escape(candidate) + r"(?:\.[0-9]+)+", name)))
+                self.assertEqual(first, name)
+                self.assertEqual(result["contents"][first], hashlib.sha256(data).hexdigest())
 
     def test_unsupported_format_and_bad_archives(self):
         raw = self.make_zip([("server", b"ok")]).read_bytes()

@@ -133,7 +133,7 @@ def _identity(info):
 
 
 def inventory(path: Path, marker: str, required: list[str]) -> dict:
-    """Keep the previous pick order and append all other files in name order."""
+    """Preserve the previous pick order, inserting new tar versions before their aliases."""
     if path.name.endswith(".zip"):
         read_contents = _zip_contents
     elif path.name.endswith(".tar.gz"):
@@ -167,7 +167,6 @@ def inventory(path: Path, marker: str, required: list[str]) -> dict:
     extra = sorted(contents.keys() - required)
     if read_contents is _tar_contents:
         # extract_named_local takes the first exact OR version-prefix match.
-        # Keep required fixed, but order new SONAMEs most specific first.
         def order(name):
             base = re.sub(r"(?:\.[0-9]+)+$", "", name)
             if base.endswith(".so") or ".so." in base:
@@ -175,14 +174,22 @@ def inventory(path: Path, marker: str, required: list[str]) -> dict:
             return name, 0, name
 
         extra.sort(key=order)
-        earlier = set()
-        for name in required + extra:
+        positions = {name: index for index, name in enumerate(required)}
+        slots = [[] for _ in range(len(required) + 1)]
+        # Extras precede the required name in each slot. More specific versions
+        # sort first and inherit all the same prefix constraints.
+        for name in extra + required:
+            slot = positions.get(name, len(required))
             prefix = name
             while re.search(r"\.[0-9]+$", prefix):
                 prefix = prefix.rsplit(".", 1)[0]
-                if prefix in earlier and (prefix.endswith(".so") or ".so." in prefix):
-                    raise ValueError(f"{prefix} would hide {name} during installation")
-            earlier.add(name)
-    pick = required + extra
+                if prefix in positions and (prefix.endswith(".so") or ".so." in prefix):
+                    if name in positions and positions[prefix] < positions[name]:
+                        raise ValueError(f"{prefix} would hide {name} during installation")
+                    slot = min(slot, positions[prefix])
+            slots[slot].append(name)
+        pick = [name for group in slots for name in group]
+    else:
+        pick = required + extra
     return {"sha256": digest, "bytes": before.st_size, "pick": pick,
             "contents": {name: contents[name] for name in pick}}
