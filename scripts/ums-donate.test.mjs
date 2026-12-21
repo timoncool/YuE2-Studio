@@ -6,31 +6,45 @@ import { updateHtml, updateMarkdown } from './ums-donate.mjs';
 const checkout = 'https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD';
 const profile = 'https://app.lava.top/timoncool';
 const locales = {
-  en: ['a month', 'I use Codex to fix bugs'],
-  ru: ['в месяц', 'В Codex я исправляю ошибки, тестирую обновления и добавляю новые функции в студии.'],
-  zh: ['/月', '我用 Codex 修复错误'],
-  ja: ['/月', 'Codex を使ってバグを修正'],
-  ko: ['/월', 'Codex로 버그를 수정'],
-  pt: ['por mês', 'Uso o Codex para corrigir bugs'],
-  es: ['al mes', 'Uso Codex para corregir errores'],
-  fr: ['par mois', 'J’utilise Codex pour corriger les bugs'],
+  en: ['a month', 'I use Codex every day to build the studios, fix bugs and test new models. Your support helps cover the subscription.'],
+  ru: ['в месяц', 'В Codex я каждый день пишу код для студий, исправляю баги и проверяю новые модели. Ваша поддержка помогает оплачивать подписку.'],
+  zh: ['/月', '我每天都用 Codex 开发这些应用、修复问题并测试新模型。您的支持能帮我支付订阅费用。'],
+  ja: ['/月', '毎日 Codex を使って各スタジオの開発やバグ修正、新しいモデルのテストをしています。皆さんのご支援が利用料の支払いに役立っています。'],
+  ko: ['/월', '매일 Codex로 스튜디오를 개발하고 버그를 수정하며 새 모델을 테스트합니다. 여러분의 후원은 구독료를 내는 데 도움이 됩니다.'],
+  pt: ['por mês', 'Uso o Codex todos os dias para desenvolver os estúdios, corrigir bugs e testar novos modelos. Seu apoio ajuda a pagar a assinatura.'],
+  es: ['al mes', 'Uso Codex a diario para desarrollar los estudios, corregir errores y probar modelos nuevos. Tu apoyo me ayuda a pagar la suscripción.'],
+  fr: ['par mois', 'J’utilise Codex au quotidien pour développer les studios, corriger les bugs et tester de nouveaux modèles. Votre soutien m’aide à financer cet abonnement.'],
 };
 const html = readFileSync(new URL('../docs/donate.html', import.meta.url), 'utf8');
+const card = `<span class="cname"><s>Claude Code Max 20×</s> <span style="display:inline-block">→ ChatGPT Pro 500</span></span><span class="camt">$500 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_codex">${locales.en[1]}</p>`;
+const strikeRule = '.donate .cname s{color:var(--mut);font-weight:500;margin-inline-end:6px}';
 
 test('converts the shared expense template without changing adjacent markup or line endings', () => {
   const original = '<span class="cname" data-i18n="cost_claude_h">Claude Code, Max 20× plan</span><span class="camt">$200 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_claude">Claude Code</p>';
-  const template = html.replace(/<span class="cname">.*?<p data-i18n="cost_claude">.*?<\/p>/, original)
-    .replace(/^(      )cost_claude:".*",$/gm, '$1cost_claude_h:"Claude Code, Max 20× plan",\n$1cost_claude:"Old account text",')
-    .replace(/\r?\n/g, '\r\n');
-  assert.ok(template.includes(original));
-  const result = updateHtml(template);
-  assert.equal(result, html.replace(/\r?\n/g, '\r\n'));
-  assert.equal(updateHtml(result), result);
-  assert.equal(updateHtml(html), html);
-  assert.doesNotMatch(html, /cost_claude_h|Max 20×/);
-  assert.match(html, /<s style="font-weight:400;opacity:\.8">Claude Code<\/s> Codex<\/span><span class="camt">\$500 <span data-i18n="per_month">a month<\/span>/);
+  const page = html.replace(/\r?\n/g, '\n');
+  assert.ok(page.includes(card));
+  assert.ok(page.includes('.donate .cname{font-weight:700;color:var(--ink)}\n' + strikeRule));
+  assert.doesNotMatch(page, /cost_claude/);
+  const template = page.replace(card, original)
+    .replace(strikeRule + '\n', '')
+    .replace(/^(      )cost_codex:".*",$/gm, '$1cost_claude_h:"Claude Code, Max 20× plan",\n$1cost_claude:"Old account text",');
+  assert.doesNotMatch(template, /cost_codex/);
+  for (const newline of ['\n', '\r\n']) {
+    const result = updateHtml(template.replaceAll('\n', newline));
+    assert.equal(result, page.replaceAll('\n', newline));
+    assert.equal(updateHtml(result), result);
+  }
   assert.throws(() => updateHtml(template.replace('$200', '$300')), /expense card/);
+  assert.throws(() => updateHtml(template.replace('Max 20× plan', 'Unknown plan')), /expense card/);
   assert.throws(() => updateHtml(template.replace('    ru:{', '    xx:{')), /ru dictionary/);
+});
+
+test('rejects unexpected changes to the published expense card and style', () => {
+  for (const part of ['Claude Code Max 20×', 'ChatGPT Pro 500', '$500', locales.en[1]]) {
+    assert.throws(() => updateHtml(html.replace(card, card.replace(part, 'Unknown'))), /expense card/);
+  }
+  assert.throws(() => updateHtml(html.replace(strikeRule, strikeRule + '\n' + strikeRule)), /expense style/);
+  assert.throws(() => updateHtml(html.replace(strikeRule, '.donate .cname s{color:red}')), /expense style/);
 });
 
 function checkButtons(page, language) {
@@ -103,18 +117,22 @@ test('README shows the support cards without duplicate text links', () => {
   assert.equal(updateMarkdown(template), readme);
 });
 
-for (const [lang, [month, prefix]] of Object.entries(locales)) {
+for (const [lang, [month, description]] of Object.entries(locales)) {
   test(`${lang}: monthly expense matches the page and only the main button changes destination`, () => {
     const filename = lang === 'en' ? 'DONATE.md' : `DONATE.${lang}.md`;
     const page = readFileSync(new URL('../' + filename, import.meta.url), 'utf8');
     const dictionary = html.split(`    ${lang}:{`)[1].split('    }')[0];
-    const description = dictionary.match(/cost_claude:"([^"]+)",/)[1];
-    assert.ok(description.startsWith(prefix));
+    const entry = `cost_codex:"${description}",`;
+    assert.ok(dictionary.includes(entry));
+    assert.throws(() => updateHtml(html.replace(entry, 'cost_codex:"Unknown",')), /expense translation/);
     assert.ok(dictionary.includes(`per_month:"${month}"`));
-    if (lang === 'en') assert.ok(html.includes(`<p data-i18n="cost_claude">${description}</p>`));
-    const expense = `- ~~Claude Code~~ **Codex** — $500 ${month}. ${description}`;
-    assert.ok(page.includes(expense));
-    assert.doesNotMatch(page, /Max 20×|\$200/);
+    const expense = `- ~~Claude Code Max 20×~~ → **ChatGPT Pro 500** — $500 ${month}. ${description}`;
+    assert.ok(page.split(/\r?\n/).includes(expense));
+    assert.doesNotMatch(page, /\*\*Codex\*\*|\$200/);
+    for (const part of ['ChatGPT Pro 500', '$500', description]) {
+      const broken = page.replace(expense, expense.replace(part, 'Unknown'));
+      assert.throws(() => updateMarkdown(broken, lang), /expense/);
+    }
     assert.ok(page.includes(`href="${profile}?tabId=subscriptions"><img src=".github/donate/${lang}-lavasub-`));
     assert.ok(page.includes('href="https://boosty.to/neuro_art"'));
     for (const currency of ['EUR', 'RUB']) assert.ok(page.includes(checkout.replace('USD', currency)));
