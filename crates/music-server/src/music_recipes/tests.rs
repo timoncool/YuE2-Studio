@@ -25,7 +25,7 @@ fn auto_control() -> Value {
 }
 
 fn clear_flash_controls(recipe: &mut Value) {
-    for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "hissyfilter_control"] {
+    for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "acpp_flash_score_v1", "hissyfilter_control"] {
         recipe.as_object_mut().unwrap().remove(key);
     }
 }
@@ -124,7 +124,7 @@ fn flash_runtime_fixtures_keep_legacy_requests_after_catalogue_repin() {
         let legacy = duration_profile_from(data.clone(), engine, false);
         let mut managed = managed_table(data, engine);
         let recipe = &mut managed["sets"][engine][0]["recipe"];
-        for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "hissyfilter_control"] {
+        for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "acpp_flash_score_v1", "hissyfilter_control"] {
             assert!(legacy.set.recipe.as_ref().unwrap().get(key).is_none(), "{engine} {key}");
             assert!(recipe.get(key).is_none(), "{engine} {key}");
         }
@@ -205,6 +205,127 @@ fn hot_flash_score_requires_explicit_opt_in_and_a_managed_flash_runtime() {
     recipe["adapter_kinds"] = json!([]);
     recipe["dit_adapter_format"] = Value::Null;
     assert!(validate_set(engine, &bypass).is_err());
+}
+
+#[test]
+fn acpp_flash_score_requires_opt_in_and_a_compatible_managed_runtime() {
+    let engine = audio_cpp_music::ENGINE;
+    let sets = components::ModelSets::fixture(engine, managed_table(table(), engine));
+    let legacy = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    assert!(!legacy.recipe.abc && !legacy.recipe.acpp_flash_score_v1);
+    assert!(json!(legacy.recipe).get("acpp_flash_score_v1").is_none());
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = legacy.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    assert!(legacy.payload(&mut request, &plan).unwrap().body["options"].get("abc").is_none());
+    request.abc = Some("K:C\nCDEF|".into());
+    assert!(legacy.payload(&mut request, &plan).is_err());
+
+    let mut raw = legacy.set.recipe.clone().unwrap();
+    raw["acpp_flash_score_v1"] = json!(true);
+    assert_eq!(raw["abc"], false);
+    let recipe = Recipe::decode(engine, &legacy.set, &raw).unwrap();
+    assert_eq!(json!(recipe)["abc"], true);
+    for (key, value) in [
+        ("acpp_flash_score_v1", json!("true")), ("abc", json!(true)),
+        ("family", json!("other")), ("route", json!("other")), ("engine_key", json!("bridge")),
+        ("adapters", json!(true)), ("runtimes", json!({})),
+        ("runtimes", json!({(machine(Build::Cpu)):["unmanaged"]})),
+    ] {
+        let mut invalid = raw.clone();
+        invalid[key] = value;
+        assert!(Recipe::decode(engine, &legacy.set, &invalid).is_err(), "{key}");
+    }
+    let mut other = hot_flash_score_profile().set;
+    other.recipe.as_mut().unwrap()["acpp_flash_score_v1"] = json!(true);
+    assert!(validate_set(hotstep_cover::ENGINE, &other).is_err());
+    let mut wrong_primary = legacy.set.clone();
+    wrong_primary.roles.insert("other".into(), wrong_primary.roles["model"].clone());
+    let mut invalid = raw.clone();
+    invalid["primary"] = json!("other");
+    assert!(Recipe::decode(engine, &wrong_primary, &invalid).is_err());
+    for pin in ["acpp-a6aca20a", "acpp-ae9df7c0"] {
+        let data = flash_fixture(table(), engine, pin);
+        let mut invalid = raw.clone();
+        invalid["runtimes"]["windows-x86_64-vulkan"] =
+            data["sets"][engine][0]["recipe"]["runtimes"].get("windows-x86_64-vulkan").unwrap().clone();
+        assert!(Recipe::decode(engine, &legacy.set, &invalid).is_err(), "{pin}");
+    }
+    for original in [legacy.set.recipe.as_ref().unwrap(), &raw] {
+        for name in ["abc", "abc_file"] {
+            let mut set = legacy.set.clone();
+            set.roles.insert(name.into(), set.roles["model"].clone());
+            assert!(Recipe::decode(engine, &set, original).is_err(), "{name}");
+            for key in ["key", "wire"] {
+                let mut invalid = original.clone();
+                let mut field = json!({
+                    "key":"alternate", "wire":"alternate", "label":{"en":"Alternate"}, "type":"text", "default":""
+                });
+                field[key] = json!(name);
+                invalid["fields"].as_array_mut().unwrap().push(field);
+                assert!(Recipe::decode(engine, &legacy.set, &invalid).is_err(), "{key} {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn acpp_flash_score_sends_only_validated_input_in_options_and_replays_it() {
+    let engine = audio_cpp_music::ENGINE;
+    let mut data = managed_table(table(), engine);
+    data["sets"][engine][0]["recipe"]["acpp_flash_score_v1"] = json!(true);
+    let sets = components::ModelSets::fixture(engine, data);
+    let p = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let mut plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let score = "X:1\nT:Вальс\nK:C\nCDEF|";
+    for generate in [false, true] {
+        let mut request = song();
+        request.parameters.insert("generate_score".into(), json!(generate));
+        request.abc = Some(" \t\n".into());
+        let empty = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(empty.body["options"]["generate_score"], generate);
+        assert!(empty.body["options"].get("abc").is_none());
+        let input = format!("  {score}\n");
+        request.abc = Some(input.clone());
+        let supplied = p.payload(&mut request, &plan).unwrap();
+        assert_eq!(request.abc.as_ref(), Some(&input));
+        assert_eq!(request.parameters["generate_score"], generate);
+        let mut expected = empty.body.clone();
+        expected["options"]["abc"] = json!(score);
+        assert_eq!(supplied.body, expected);
+        assert_eq!(supplied.session, empty.session);
+        for key in ["abc", "score", "abc_file"] {
+            assert!(supplied.body.get(key).is_none());
+            assert!(!supplied.session.contains_key(key));
+        }
+        for key in ["score", "abc_file"] {
+            assert!(supplied.body["options"].get(key).is_none());
+        }
+
+        let mut settings = json!(request);
+        settings["abc"] = json!("K:D\nDEFG|");
+        for saved in [Value::Null, json!(input)] {
+            settings["input_abc"] = saved.clone();
+            let mut replay = serde_json::from_value(settings.clone()).unwrap();
+            let result = p.replay_payload(&mut replay, &plan, &settings, None).unwrap();
+            assert_eq!(json!(replay.abc), saved);
+            assert_eq!(&result.body, if saved.is_null() { &empty.body } else { &supplied.body });
+        }
+    }
+    let mut request = song();
+    for invalid in [
+        "CDEF|", "K:C\nCDEF", "K:C\n\"Am\"|", "K:C\nCDEF|<abc>", "K:C\nCDEF|</abc>",
+        "K:C\nCDEF|<|end|>", "K:C\nCDEF|\0",
+    ] {
+        request.abc = Some(invalid.into());
+        assert!(p.payload(&mut request, &plan).is_err(), "{invalid}");
+    }
+    request.abc = Some(format!("T:{}\nK:C\nCDEF|", "я".repeat(16384)));
+    assert!(p.payload(&mut request, &plan).is_err());
+    plan.exe = None;
+    request.abc = Some(score.into());
+    assert!(p.payload(&mut request, &plan).is_err());
 }
 
 #[test]
@@ -873,6 +994,8 @@ fn all_flash_presets_and_weights_resolve_from_one_snapshot() {
                 request.abc = Some("X:1\nK:C\nCDEF|".into());
                 if engine == hotstep_cover::ENGINE && set.recipe.as_ref().unwrap()["hot_flash_score_v1"] == true {
                     assert_eq!(p.payload(&mut request, &plan).unwrap().body["score"], "X:1\nK:C\nCDEF|");
+                } else if engine == audio_cpp_music::ENGINE && set.recipe.as_ref().unwrap()["acpp_flash_score_v1"] == true {
+                    assert_eq!(p.payload(&mut request, &plan).unwrap().body["options"]["abc"], "X:1\nK:C\nCDEF|");
                 } else {
                     assert!(p.payload(&mut request, &plan).is_err());
                 }

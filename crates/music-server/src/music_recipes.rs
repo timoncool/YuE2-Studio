@@ -123,6 +123,8 @@ struct Recipe {
     abc: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hot_flash_score_v1: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    acpp_flash_score_v1: bool,
     #[serde(skip)]
     managed_hissyfilter: bool,
     adapters: bool,
@@ -203,6 +205,9 @@ impl Recipe {
         if engine == hotstep_cover::ENGINE && recipe.route == "flash" {
             ensure!(!recipe.abc, "HOT-Step Flash must declare score support via hot_flash_score_v1");
             recipe.abc = recipe.hot_flash_score_v1;
+        } else if engine == audio_cpp_music::ENGINE {
+            ensure!(!recipe.abc, "audio.cpp must declare score support via acpp_flash_score_v1");
+            recipe.abc = recipe.acpp_flash_score_v1;
         }
         if let Some(control) = raw.get("hissyfilter_control") {
             let field: Field = serde_json::from_value(control.clone())?;
@@ -299,11 +304,22 @@ impl Recipe {
                 && !self.fields.iter().any(|field| field.key == "score" || field.wire.as_deref() == Some("score")),
                 "HOT-Step Flash score is reserved for the Studio request");
         }
+        if self.acpp_flash_score_v1 {
+            ensure!(engine == audio_cpp_music::ENGINE && self.family == "ace_music" && self.route == "ace_music"
+                && self.primary == "model" && self.engine_key.is_none(),
+                "Invalid acpp_flash_score_v1 profile");
+        }
+        if engine == audio_cpp_music::ENGINE {
+            ensure!(!set.roles.contains_key("abc_file")
+                && !self.fields.iter().any(|field| matches!(field.key.as_str(), "abc" | "abc_file")
+                    || field.wire.as_deref() == Some("abc_file")),
+                "audio.cpp accepts ABC only through the Studio request");
+        }
         ensure!(
             engine == hotstep_cover::ENGINE
                 || (engine == BRIDGE && self.engine_key.as_deref().is_some_and(identifier) && !self.engine_title.trim().is_empty())
                 || (engine == ACEMUSIC && !self.adapters && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)))
-                || (engine == audio_cpp_music::ENGINE && !self.abc && !self.adapters),
+                || (engine == audio_cpp_music::ENGINE && self.abc == self.acpp_flash_score_v1 && !self.adapters),
             "Invalid engine capabilities"
         );
         ensure!(
@@ -338,7 +354,7 @@ impl Recipe {
                     || field.wire.as_deref() == Some("duration_seconds")),
                 "duration_seconds is reserved for the Studio request");
         }
-        if duration_modes || self.hot_flash_score_v1 || self.managed_hissyfilter {
+        if duration_modes || self.hot_flash_score_v1 || self.acpp_flash_score_v1 || self.managed_hissyfilter {
             let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
             let prefix = format!("recipe-{package}-");
             ensure!(!self.runtimes.is_empty(), "This profile requires a managed runtime");
@@ -351,7 +367,8 @@ impl Recipe {
                 ensure!(identifier(platform) && target == platform && revision.len() == 8
                     && revision.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
                     && revision != "d8a79c3e"
-                    && (!duration_modes || !matches!(revision, "a6aca20a" | "8f5717dc")),
+                    && (!duration_modes || !matches!(revision, "a6aca20a" | "8f5717dc"))
+                    && (!self.acpp_flash_score_v1 || !matches!(revision, "a6aca20a" | "ae9df7c0")),
                     "Unsupported managed runtime for {platform}");
             }
         }

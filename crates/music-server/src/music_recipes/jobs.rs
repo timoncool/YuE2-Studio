@@ -90,8 +90,9 @@ impl Profile {
         let recipe = &self.recipe;
         let acpp = self.engine == audio_cpp_music::ENGINE;
         let hot_flash = self.engine == hotstep_cover::ENGINE && recipe.route == "flash";
+        let flash_score = if acpp { recipe.acpp_flash_score_v1 } else { recipe.hot_flash_score_v1 };
         let duration_modes = recipe.has_duration_mode();
-        if duration_modes || recipe.hot_flash_score_v1 || recipe.managed_hissyfilter {
+        if duration_modes || flash_score || recipe.managed_hissyfilter {
             ensure!(plan.exe.is_some() && recipe.runtimes.contains_key(&plan.runtime_key),
                 "No managed runtime for the selected platform and device.");
         }
@@ -106,7 +107,7 @@ impl Profile {
             "Invalid lyrics for this profile."
         );
         let score = request.abc.as_deref().unwrap_or("").trim();
-        let supports_score = if hot_flash { recipe.hot_flash_score_v1 } else { recipe.abc };
+        let supports_score = if hot_flash || acpp { flash_score } else { recipe.abc };
         ensure!(
             score.len() <= 65536
                 && (score.is_empty() || supports_score)
@@ -114,7 +115,7 @@ impl Profile {
                 && !score.contains("</abc>"),
             "Invalid or unsupported ABC score."
         );
-        if recipe.hot_flash_score_v1 && !score.is_empty() {
+        if flash_score && !score.is_empty() {
             ensure!(score.len() <= 32768 && !score.contains('\0') && !score.contains("<abc>"),
                 "Invalid Flash ABC score (up to 32768 UTF-8 bytes, without control markers).");
             let mut lines = score.lines().map(|line| line.split('%').next().unwrap().trim());
@@ -189,7 +190,11 @@ impl Profile {
             );
         }
         let mut body = if acpp {
-            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics}})
+            let mut body = json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics}});
+            if !score.is_empty() {
+                body["options"]["abc"] = json!(score);
+            }
+            body
         } else if self.engine == ACEMUSIC {
             json!({"caption":request.style,"lyrics":request.lyrics,
                 "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
