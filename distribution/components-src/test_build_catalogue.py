@@ -71,10 +71,18 @@ class BuildCatalogueTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         generated = json.loads(self.output.read_bytes())
         profiles = {profile["id"]: profile for profile in generated["sets"]["hotstep"]}
+        native_key = "hot_flash_native_v1"
         for engine, entries in original.items():
             by_id = {profile["id"]: profile for profile in generated["sets"][engine]}
             for entry in entries:
-                self.assertEqual(by_id[entry["id"]], entry)
+                actual = by_id[entry["id"]]
+                if engine == "hotstep":
+                    recipe = actual["recipe"].copy()
+                    del recipe[native_key]
+                    actual = dict(actual, recipe=recipe)
+                self.assertEqual(actual, entry)
+        for entry in json.loads(self.builder.with_name("hotstep.json").read_bytes())["sets"]["hotstep"]:
+            self.assertEqual(profiles[entry["id"]], entry)
 
         digests = {
             "balance-q4_k_m": "83f79ab54450913ba2b54b3b7515f75440989cc893f39eb28bdfbc5f2df0c714",
@@ -86,6 +94,21 @@ class BuildCatalogueTest(unittest.TestCase):
         }
         self.assertEqual({key for key in profiles if key.startswith("hotstep-flash-king-")},
                          {"hotstep-flash-king-" + suffix for suffix in digests})
+        expected_ids = {"hotstep-flash-q4_k_m", "hotstep-flash-q8_0", "hotstep-flash-bf16"}
+        expected_ids.update("hotstep-flash-king-" + suffix for suffix in digests)
+        self.assertEqual(
+            {(engine, entry["id"]) for engine, entries in generated["sets"].items() for entry in entries
+             if native_key in entry.get("recipe", {})},
+            {("hotstep", profile_id) for profile_id in expected_ids},
+        )
+        for profile_id in sorted(expected_ids):
+            with self.subTest(profile=profile_id):
+                recipe = profiles[profile_id]["recipe"]
+                self.assertIs(recipe["hot_flash_score_v1"], True)
+                self.check_flash_native_controls(recipe[native_key])
+                self.assertFalse(recipe["groups"].keys() & recipe[native_key]["groups"].keys())
+                self.assertTrue({field["key"] for field in recipe["fields"]}.isdisjoint(
+                    field["key"] for field in recipe[native_key]["fields"]))
         source = ("https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/"
                   "8a6eb3204b38ac4929d7508afd66509e77cbbcf0/")
         sizes = {"q4_k_m": 2194256608, "q8_0": 2833527520, "bf16": 4119343648}
@@ -152,6 +175,61 @@ class BuildCatalogueTest(unittest.TestCase):
                     self.assertIs(parameters["generate_score"], True)
                     self.assertIs(preset["parameters"]["generate_score"], False)
                     self.assertEqual(preset, dict(original_preset, parameters=dict(parameters, generate_score=False)))
+
+    def check_flash_native_controls(self, controls):
+        def check_localized(labels):
+            self.assertEqual(set(labels), set(build_catalogue.LANGUAGES))
+            for language, label in labels.items():
+                self.assertIsInstance(label, str, language)
+                self.assertTrue(label.strip(), language)
+
+        self.assertEqual(set(controls), {"groups", "fields"})
+        self.assertEqual(set(controls["groups"]), {"arrangement", "adapter_mix"})
+        for label in controls["groups"].values():
+            check_localized(label)
+
+        arrangement = {
+            "bpm": ("number", -1), "keyscale": ("text", ""), "timesignature": ("text", ""),
+            "language": ("text", ""), "plan_caption": ("multiline", ""), "plan_caption_prompt": ("boolean", False),
+            "plan_trigger_1": ("text", ""), "plan_trigger_2": ("text", ""),
+        }
+        sliders = ("adapter_plan", "adapter_attn", "adapter_delta", "adapter_mlp",
+                   "adapter_early", "adapter_mid", "adapter_late")
+        self.assertIsInstance(controls["fields"], list)
+        self.assertCountEqual([field["key"] for field in controls["fields"]], [*arrangement, *sliders])
+        for field in controls["fields"]:
+            key = field["key"]
+            with self.subTest(field=key):
+                check_localized(field["label"])
+                expected = {"key": key, "label": field["label"]}
+                if key in ("bpm", "plan_caption_prompt", "adapter_plan"):
+                    check_localized(field["hint"])
+                    expected["hint"] = field["hint"]
+                if key in arrangement:
+                    kind, default = arrangement[key]
+                    expected.update(group="arrangement", type=kind, default=default)
+                    if key == "bpm":
+                        expected.update(min=-1, max=300, step=0.01)
+                else:
+                    expected.update(group="adapter_mix", type="number", default=1, control="slider",
+                                    min=0, max=1 if key == "adapter_plan" else 2, step=0.01)
+                self.assertEqual(field, expected)
+                for name, value in expected.items():
+                    self.assertIs(type(field[name]), type(value), name)
+
+    def test_flash_native_controls_without_king_require_managed_score_profile(self):
+        source = json.loads(self.builder.with_name("ace-music.json").read_bytes())
+        standard, disabled, missing = source["sets"]["hotstep"]
+        disabled["recipe"]["hot_flash_score_v1"] = False
+        del missing["recipe"]["hot_flash_score_v1"]
+        extra = dict(standard, id="hotstep-flash-other")
+        source["sets"] = {"hotstep": [standard, disabled, missing, extra]}
+        (self.sources / "ace-music.json").write_text(json.dumps(source), encoding="utf-8")
+        self.assemble([])
+        first, *rest = json.loads(self.output.read_bytes())["sets"]["hotstep"]
+        self.check_flash_native_controls(first["recipe"].pop("hot_flash_native_v1"))
+        self.assertEqual(first, standard)
+        self.assertEqual(rest, [disabled, missing, extra])
 
     def test_king_requires_complete_distinct_pins_and_base_profiles(self):
         pins = json.loads(self.builder.with_name("flash-king.json").read_bytes())["files"]
