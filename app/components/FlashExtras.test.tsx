@@ -61,6 +61,7 @@ let state: 'missing' | 'base' | 'queued' | 'installing' | 'finishing' | 'tempora
 let libraryError: Error | null;
 const retry = vi.fn();
 let catalogueDelay: Promise<void> | undefined;
+let installerDelay: Promise<void> | undefined;
 let pair: Pair;
 let extraId: string;
 let scopedStatus: boolean;
@@ -108,6 +109,7 @@ beforeEach(() => {
   libraryError = null;
   retry.mockClear();
   catalogueDelay = undefined;
+  installerDelay = undefined;
   writes.length = sent.length = 0;
   tokenize.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -129,6 +131,7 @@ beforeEach(() => {
     }
     if (url !== pair.catalogue) return Response.json({});
     if (catalogueDelay) await catalogueDelay;
+    if (installerDelay && init?.headers === SELF_READ) await installerDelay;
     if (state === 'finishing' && init?.headers === SELF_READ) state = 'ready';
     const extraInstalling = state === 'installing' || state === 'finishing';
     const installing = state === 'base' || state === 'queued' || extraInstalling || state === 'temporary';
@@ -273,6 +276,32 @@ for (const target of [hoppou, tokenizer]) {
     expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
     expect(host.textContent).toContain(target.name);
     expect(writes).toEqual([{ url: target.install + '?extra=' + target.id, method: 'POST', body: { model: target.model } }]);
+  });
+
+  it(`does not expose a cached legacy ${target.id} download as a base action during focus verification`, async () => {
+    state = 'installing';
+    await renderFlash(target);
+    await waitButton('cancelDownload');
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
+    let release!: () => void;
+    installerDelay = new Promise(resolve => { release = resolve; });
+    scopedStatus = true;
+    state = 'queued';
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    try {
+      await vi.waitFor(async () => {
+        await flush();
+        expect(host.textContent).not.toContain(target.name);
+        expect(queryClient.getQueryState(['catalogue', target.catalogue])?.fetchStatus).toBe('fetching');
+      });
+      expect(button('cancelDownload')).toBeUndefined();
+      expect(button('Install ' + recipe.title)).toBeUndefined();
+    } finally {
+      release();
+    }
+    await waitButton('cancelDownload');
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeTruthy();
+    expect(writes).toEqual([]);
   });
 
   it.each(['focus', 'focus after legacy confirmation', 'stale click'])(`hands ${target.id} progress to the next base install on %s`, async change => {

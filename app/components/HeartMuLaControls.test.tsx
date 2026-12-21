@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { queryClient } from '../services/studioQueries';
 import { formatGigabytes } from '../services/fileSize';
 import { AudioCppModelInstall, emptyHeartMuLaDraft, HeartMuLaControls } from './HeartMuLaControls';
+import { CatalogueModelRow } from './ModelRows';
+import { engineCardText } from '../i18n/engineCards';
 import { stableAudioPromptRequired } from './StableAudioControls';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
@@ -84,6 +86,44 @@ it.each(extraTargets)('tracks, cancels and verifies only $extra for the selected
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(extraTargets)('shows $extra progress and completion in Models without a base cancel action', async target => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('ul');
+  const root = createRoot(host);
+  const onChanged = vi.fn();
+  const setPendingInstalls = vi.fn();
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const renderRow = (ready: boolean, installing: boolean) => act(() => root.render(
+    <CatalogueModelRow offline={false} onChanged={onChanged} variant={{
+      engine: target.extra === 'tokenizer' ? 'acemusic-cpp' : 'audio.cpp',
+      engineName: 'Flash', title: 'Flash', quant: 'BF16', unsupported: false, inUse: false,
+      catalogue: target.catalogue, installPath: target.installPath, setPendingInstalls,
+      model: {
+        id: 'ace-flash', ready, installing,
+        flash_extra: { id: target.extra, ready: !installing, installing, missing_bytes: installing ? 60 : 0 },
+        download: installing ? { done: false, downloaded_bytes: 40, total_bytes: 100 } : null,
+      },
+    }} />,
+  ));
+  try {
+    for (const ready of [false, true]) {
+      renderRow(ready, true);
+      expect(host.textContent).toContain('40%');
+      expect(host.querySelector('button')).toBeNull();
+      expect(onChanged).not.toHaveBeenCalled();
+    }
+    renderRow(true, false);
+    expect(host.textContent).toContain(engineCardText.en.downloaded);
+    expect(host.querySelector('[role="progressbar"]')).toBeNull();
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });

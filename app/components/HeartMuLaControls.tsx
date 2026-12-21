@@ -212,6 +212,7 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const filterOnly = target?.hissyfilter === true;
   const extra = target?.extra;
+  const managedByWindow = windowRow !== undefined;
   const flashId = url === '/v1/music/audio-cpp/models' ? 'hoppou_v3'
     : url === '/v1/music/recipes/acemusic-cpp/profiles' ? 'tokenizer' : undefined;
   const addonOnly = filterOnly || extra !== undefined;
@@ -225,8 +226,8 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
       profile.installing !== undefined && typeof profile.installing !== 'boolean') return undefined;
     if (flashId && flash?.installing !== undefined) {
       if (flash.id !== flashId || typeof flash.installing !== 'boolean') return undefined;
-      // The top-level flag covers both jobs. Never lend one job's progress or cancel action to the other.
-      if (!extra && flash.installing) return undefined;
+      // Models has only one row for both jobs; Create has a separate extra installer.
+      if (!extra && flash.installing) return managedByWindow ? { ...profile, installing: true } : undefined;
       if (extra && !flash.installing && (!profile.ready || profile.installing)) return undefined;
     }
     if (!addonOnly) return profile;
@@ -237,12 +238,11 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
     if (typeof addon?.ready !== 'boolean' || !Number.isSafeInteger(addon.missing_bytes) || addon.missing_bytes < 0) return undefined;
     // The shared profile can lose base readiness while the add-on downloads.
     return { ...profile, ready: profile.ready && addon.ready, installing };
-  }, [addonOnly, extra, filterOnly, flashId, model, validFilterRoute]);
+  }, [addonOnly, extra, filterOnly, flashId, managedByWindow, model, validFilterRoute]);
   const queryKey = ['catalogue', url];
   const currentAttempt = attempt?.model === model && attempt.url === url ? attempt : undefined;
   const pending = currentAttempt?.phase === 'pending' ? currentAttempt : undefined;
   const waiting = currentAttempt !== undefined;
-  const managedByWindow = windowRow !== undefined;
   const setPendingInstalls = windowRow && 'setPendingInstalls' in windowRow ? windowRow.setPendingInstalls : undefined;
   useEffect(() => {
     if (!waiting || !setPendingInstalls) return;
@@ -257,8 +257,9 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   });
   const statusRow = catalogue.data?.models.find(item => item.id === model);
   const sourceRow = windowRow && !extra ? windowRow.model : statusRow;
-  const scopedFlash = !!flashId && sourceRow?.flash_extra?.installing !== undefined;
-  const verifyFlash = !!extra || (scopedFlash && !managedByWindow);
+  const flashRow = flashId ? sourceRow?.flash_extra : undefined;
+  const scopedFlash = flashRow?.installing !== undefined;
+  const verifyFlash = !!extra || (!!flashRow && !managedByWindow);
   const verified = !verifyFlash || ((!managedByWindow || verifyWindowExtra) &&
     catalogue.isFetchedAfterMount && catalogue.isSuccess);
   const refreshingFlash = verifyFlash && catalogue.isFetching;
@@ -284,10 +285,11 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
     }
   }, [addonOnly, catalogue.isSuccess, dismissedDownload, installRow, managedByWindow, pending, pendingReadAt, scopedFlash, setAttempt, statusRow, updates]);
   const ready = row && row.ready && !row.installing && !waiting;
-  const available = (!addonOnly && !scopedFlash) || !!row;
+  const available = (!addonOnly && !flashRow) || !!row;
   const busy = available && (waiting || row?.installing);
   const download = row?.download;
-  const canCancel = (pending && !pending.cancelled && !scopedFlash) || (row?.installing && !download?.done);
+  const showingWindowExtra = managedByWindow && !extra && flashRow?.installing === true;
+  const canCancel = !showingWindowExtra && ((pending && !pending.cancelled && !scopedFlash) || (row?.installing && !download?.done));
   const progress = row?.installing && download && download.total_bytes > 0 && !download.done ? download : null;
   const percent = progress ? Math.min(100, Math.floor(100 * progress.downloaded_bytes / progress.total_bytes)) : null;
   const downloadError = !busy && download?.error && download.error !== 'cancelled' && download !== dismissedDownload
