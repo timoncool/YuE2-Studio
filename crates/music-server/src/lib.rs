@@ -17422,6 +17422,7 @@ fn prepare_replay_synthesis(mut replay: Value, overrides: &ReplayMusicJobRequest
     }
     // the stream follows the score as it is; a replay never writes it again
     object.remove("abc_continue");
+    object.remove("continue_semantic_tokens");
     if let Some(steps) = overrides.steps {
         if steps < 1 { return Err("steps must be at least 1".into()); }
         object.insert("steps".into(), Value::from(steps));
@@ -18217,8 +18218,10 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
         // a song carried on keeps the score it was sung from whole, not as an opening
         if job.generation_settings.get("continue_semantic_tokens").and_then(Value::as_bool) == Some(true) {
             settings.remove("abc_continue");
+            settings.remove("continue_semantic_tokens");
             if let Some(object) = replay.as_object_mut() {
                 object.remove("abc_continue");
+                object.remove("continue_semantic_tokens");
             }
         }
         if let Some(edit) = job.generation_settings.get("score_edit") {
@@ -19558,8 +19561,8 @@ fn yue_request_from(request: &CreateMusicJobRequest, max_batch: u32) -> Result<V
     if step != 0 && (semantic_tokens.is_some() || request.cot.as_deref() == Some("off")) {
         return Err("transpose needs a score sung with full or melody mode, without an existing semantic performance".into());
     }
-    if request.abc_continue && (request.abc.as_deref().is_none_or(|text| text.trim().is_empty()) || request.cot.as_deref() == Some("off") || semantic_tokens.is_some()) {
-        return Err("continuing a score needs its opening, in full or melody mode, without an existing semantic performance".into());
+    if request.abc_continue && request.cot.as_deref() == Some("off") {
+        return Err("continuing a score needs full or melody mode".into());
     }
     // a chord bed under words to sing is not the song's score: its header opens the plan and its chords hold each
     // section, so the model writes the melody over them; without words it is played as it stands
@@ -19580,6 +19583,8 @@ fn yue_request_from(request: &CreateMusicJobRequest, max_batch: u32) -> Result<V
                 None => body["abc"] = Value::String(format!("{moved}\n")),
             }
         }
+    } else if request.abc_continue {
+        return Err("continuing a score needs a non-empty abc opening".into());
     } else if step != 0 {
         return Err("compose or load a score before transposing it".into());
     }
@@ -19614,8 +19619,36 @@ fn yue_request_from(request: &CreateMusicJobRequest, max_batch: u32) -> Result<V
             body["semantic_sampling"]["max_tokens"] = Value::from((duration * SEMANTIC_FRAMES_PER_SECOND).ceil() as u64);
         }
     }
+    if let Some(tokens) = semantic_tokens.filter(|_| request.abc_continue) {
+        if request.backing_song_id.is_some() {
+            return Err("a backing cannot be combined with an existing semantic performance".into());
+        }
+        let mut frames = 0_u64;
+        for code in tokens.split(',') {
+            if code.trim().is_empty() {
+                return Err("semantic_tokens cannot contain empty codes when continuing a performance".into());
+            }
+            frames += 1;
+        }
+        // The engine truncates the total duration to whole frames after reading it as a float.
+        let duration = request.duration_seconds.unwrap_or(CHECKPOINT_SONG_SECONDS);
+        let duration_frames = (duration as f32 * SEMANTIC_FRAMES_PER_SECOND as f32) as u64;
+        let ceiling = body["semantic_sampling"]["max_tokens"].as_u64()
+            .unwrap_or((CHECKPOINT_SONG_SECONDS * SEMANTIC_FRAMES_PER_SECOND) as u64);
+        let budget = duration_frames.min(ceiling);
+        if frames >= budget {
+            return Err(format!("semantic_tokens already use {frames} frames; duration_seconds and semantic_sampling.max_tokens must leave at least one new frame at 25 Hz (total budget: {budget})"));
+        }
+        if request.duration_seconds.is_some() {
+            let minimum = frames + ((budget - frames) * 3 / 4).max(1);
+            let requested = body["semantic_sampling"]["min_tokens"].as_u64().unwrap_or(0);
+            body["semantic_sampling"]["min_tokens"] = Value::from(minimum.max(requested).min(budget));
+        }
+        body["continue_semantic_tokens"] = Value::Bool(true);
+    }
     // a score the model writes for a long song outgrows the checkpoint's score budget
-    let writes_score = request.cot.as_deref() != Some("off") && (body.get("abc").is_none() || request.abc_continue || bed.is_some()) && semantic_tokens.is_none();
+    let writes_score = request.abc_continue || (request.cot.as_deref() != Some("off")
+        && (body.get("abc").is_none() || bed.is_some()) && semantic_tokens.is_none());
     if let Some(duration) = request.duration_seconds.filter(|_| writes_score) {
         extend_score_budget(&mut body, duration, request.abc_sampling.as_ref());
     }
@@ -24453,6 +24486,114 @@ mod tests {
             style: "warm piano pop, female voice, 88 BPM".into(),
             lyrics: "[Verse]\r\none line".into(),
             ..CreateMusicJobRequest::default()
+        }
+    }
+
+    const TAKE_OPENING: &str = "X:1\nM:4/4\nL:1/16\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nV: Ins clef=treble name=\"Ins Melody\" snm=\"Inst.\"\nK:Am\n% verse\nV: Vocal\ne4e2d2c4A4|B4c4d8|\nV: Ins\nZ2|\n";
+
+    fn score_take_request(frames: usize, duration_seconds: Option<f64>) -> CreateMusicJobRequest {
+        CreateMusicJobRequest {
+            abc: Some(format!("{TAKE_OPENING}% outro\nV: Vocal\nZ4|\nV: Ins\nZ4|\n")),
+            abc_continue: true,
+            cot: Some("full".into()),
+            semantic_tokens: Some(vec!["32767"; frames].join(",")),
+            duration_seconds,
+            ..sample_request()
+        }
+    }
+
+    #[test]
+    fn score_take_continues_both_streams_once() {
+        let request = score_take_request(2400, Some(210.0));
+        let body = engine_submission(&yue_request_from(&request, 1).unwrap());
+        assert_eq!(body["abc"], TAKE_OPENING);
+        assert_eq!(body["abc_continue"], true);
+        assert_eq!(body["semantic_tokens"], request.semantic_tokens.unwrap());
+        assert_eq!(body["continue_semantic_tokens"], true);
+        assert_eq!(body["duration"], 210.0);
+        assert_eq!(body["semantic_sampling"]["min_tokens"], 4537);
+        let replay = prepare_replay_synthesis(body.clone(), &replay_overrides()).unwrap();
+        assert!(replay.get("abc_continue").is_none());
+        assert!(replay.get("continue_semantic_tokens").is_none());
+        assert_eq!(replay["semantic_tokens"], body["semantic_tokens"]);
+        let longer = prepare_replay_synthesis(body, &ReplayMusicJobRequest {
+            extend_seconds: Some(20.0), ..replay_overrides()
+        }).unwrap();
+        assert_eq!(longer["abc_continue"], true);
+        assert_eq!(longer["continue_semantic_tokens"], true);
+        assert_eq!(longer["duration"], 116.0);
+        assert_eq!(longer["semantic_sampling"]["min_tokens"], 2775);
+    }
+
+    #[test]
+    fn score_take_respects_the_total_frame_budget() {
+        let mut request = score_take_request(25, Some(1.039));
+        assert!(yue_request_from(&request, 1).unwrap_err().contains("one new frame"));
+        request.duration_seconds = Some(1.03999999);
+        assert_eq!(yue_request_from(&request, 1).unwrap()["semantic_sampling"]["min_tokens"], 26);
+        request.duration_seconds = Some(420.0);
+        request.cot = Some("melody".into());
+        let long = yue_request_from(&request, 1).unwrap();
+        assert_eq!(long["abc_sampling"]["max_tokens"], 6300);
+        assert_eq!(long["semantic_sampling"]["max_tokens"], 10500);
+        assert_eq!(long["semantic_sampling"]["min_tokens"], 7881);
+        request.semantic_sampling = Some(SamplingPreset { max_tokens: Some(125), ..Default::default() });
+        let capped = yue_request_from(&request, 1).unwrap();
+        assert_eq!(capped["semantic_sampling"]["max_tokens"], 125);
+        assert_eq!(capped["semantic_sampling"]["min_tokens"], 100);
+        request.semantic_sampling.as_mut().unwrap().min_tokens = Some(120);
+        assert_eq!(yue_request_from(&request, 1).unwrap()["semantic_sampling"]["min_tokens"], 120);
+        request.semantic_sampling = Some(SamplingPreset { max_tokens: Some(25), ..Default::default() });
+        assert!(yue_request_from(&request, 1).unwrap_err().contains("max_tokens"));
+        let natural = yue_request_from(&score_take_request(8999, None), 1).unwrap();
+        assert!(natural.get("duration").is_none() && natural.get("semantic_sampling").is_none());
+        assert_eq!(natural["continue_semantic_tokens"], true);
+        assert!(yue_request_from(&score_take_request(9000, None), 1).is_err());
+        assert!(yue_request_from(&score_take_request(14999, Some(600.0)), 1).is_ok());
+        assert!(yue_request_from(&score_take_request(15000, Some(600.0)), 1).is_err());
+        assert!(yue_request_from(&score_take_request(25, Some(600.1)), 1).is_err());
+    }
+
+    #[test]
+    fn score_take_requires_sung_notes_and_valid_codes() {
+        let request = score_take_request(25, None);
+        for codes in [",1", "1,", "1, ,2", "1,,2", "32768", "-1", "4294967296", "abc"] {
+            let invalid = CreateMusicJobRequest { semantic_tokens: Some(codes.into()), ..request.clone() };
+            assert!(yue_request_from(&invalid, 1).unwrap_err().contains("semantic_tokens"));
+        }
+        for abc in [None, Some(" ".into()), Some(score::edits::attach("", Some("0123456789abcdef"), true)),
+            Some(TAKE_OPENING.replace("e4e2d2c4A4|B4c4d8|", "\"Am\"z16|\"F\"z16|"))] {
+            assert!(yue_request_from(&CreateMusicJobRequest { abc, ..request.clone() }, 1).is_err());
+        }
+        for invalid in [
+            CreateMusicJobRequest { cot: Some("off".into()), ..request.clone() },
+            CreateMusicJobRequest { transpose: Some(1), ..request.clone() },
+            CreateMusicJobRequest { backing_song_id: Some("source".into()), ..request.clone() },
+            CreateMusicJobRequest { artist_reference: Some(YueArtistReference {
+                song_id: "source".into(), start_seconds: 0, length_seconds: 10,
+            }), ..request.clone() },
+        ] {
+            assert!(yue_request_from(&invalid, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn score_take_needs_both_inputs_to_continue_the_performance() {
+        let mut request = score_take_request(25, None);
+        request.semantic_tokens = None;
+        let fresh = yue_request_from(&request, 1).unwrap();
+        assert_eq!(fresh["abc_continue"], true);
+        assert!(fresh.get("continue_semantic_tokens").is_none());
+        request.abc_continue = false;
+        request.semantic_tokens = Some("1,,2".into());
+        for abc in [Some(TAKE_OPENING.into()), None] {
+            request.abc = abc;
+            let mut raw = serde_json::to_value(&request).unwrap();
+            raw["continue_semantic_tokens"] = Value::Bool(true);
+            let replay = yue_request_from(&serde_json::from_value(raw).unwrap(), 1).unwrap();
+            assert_eq!(replay["semantic_tokens"], "1,,2");
+            assert!(replay.get("abc_continue").is_none());
+            assert!(replay.get("continue_semantic_tokens").is_none());
         }
     }
 

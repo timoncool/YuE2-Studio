@@ -432,7 +432,15 @@ Local score, sampling and LoRA controls apply to local generation.
   `score`). `score_compose` writes one to start from.
 - **abc_continue** (song_create; `abc` on score_compose): the abc is only an opening - a hum
   from score_transcribe, a melody from the MIDI editor - and the model writes the rest of the
-  song on from it.
+  song on from it. In YuE2 song_create, use `abc_continue: true` with Vocal notes and
+  `cot` full or melody. Without codes this creates a new performance. To continue the
+  recorded take too, pass its `library_song_get.audio_codes` string as `semantic_tokens`
+  (25 codes per second, comma-separated integers 0–32767, no empty entries). Without
+  `abc_continue: true`, the codes simply decode the same take again.
+  `duration_seconds` is the total budget: 210 for a 96-second take leaves up to 114 new
+  seconds. Omit it for a natural ending within 360 seconds; the longest total is 600.
+  Both the duration and any `semantic_sampling.max_tokens` include the existing codes
+  and must leave at least one new frame.
 - **score_chord_bed**: a score at once in a tempo, key and meter - chords over rests, one
   section per lyrics tag - for a song that keeps that tempo, key and chords; pass its `abc` to
   song_create. With words to sing the model plans the melody over the bed's chords (the bed's

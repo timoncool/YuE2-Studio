@@ -2044,7 +2044,7 @@ fn tools() -> &'static [Tool] {
                     "title": { "type": "string" },
                     "abc": { "type": "string" },
                     "solver": { "type": "string", "enum": ["midpoint", "ab2"], "description": "acoustic ODE solver: midpoint is the reference; ab2 spends one network evaluation a step instead of two, about twice as fast at the same steps, and sounds the same" },
-                    "abc_continue": { "type": "boolean", "description": "abc is only the opening (a hummed or played seed, from score_transcribe or the MIDI editor): the model writes the rest of the song on from it in its key and meter, and the opening comes back as a hook" },
+                    "abc_continue": { "type": "boolean", "description": "YuE2: abc is an opening with Vocal notes (full or melody). The model writes the rest in its key and meter and brings the opening back as a hook. Supply semantic_tokens to continue that performance too; duration_seconds is the total budget including the opening." },
                     "transpose": { "type": "integer", "minimum": -24, "maximum": 24, "description": "move a supplied abc score before singing; requires full or melody cot and no semantic_tokens" },
                     "lyric_timing": { "type": "boolean", "description": "with a supplied abc score, each section's words wait until the score reaches it, so the voice keeps to the band; on unless false" },
                     "vocals_only": { "type": "boolean", "description": "extract vocals after synthesis using the installed separator; output_format must be mp3 or wav32" },
@@ -2060,7 +2060,7 @@ fn tools() -> &'static [Tool] {
                     "companion_scale": { "type": "number", "minimum": 0, "maximum": 1, "description": "strength of the realaudio decoder adapter under the song; left out, 0 (the YuE2 checkpoint alone, as audio.cpp and ComfyUI render it), or 1 under a LoRA trained in the studio" },
                     "lm_batch_size": { "type": "integer", "description": "compositions written from the request (1 by default)" },
                     "synth_batch_size": { "type": "integer", "description": "performances rendered of each composition (1 by default)" },
-                    "semantic_tokens": { "type": "string", "description": "audio codes of a song already sung (library_song_get audio_codes): renders that take again" },
+                    "semantic_tokens": { "type": "string", "description": "YuE2 library_song_get audio_codes: renders that take again unless abc_continue is true with its sung abc opening. To continue, pass comma-separated codes 0-32767 at 25 Hz without empty entries; duration_seconds and semantic_sampling.max_tokens must leave room for new frames." },
                     "harmony": { "type": "object", "description": "chord variety and section order of the score the model plans (also after an abc opening with abc_continue; ignored with a whole abc score): strength 0-64 lowers chords heard among the recent changes (about 6-10 breaks a looping progression), identity root (C, Cmaj7, C/E one chord) or spelling, window 1-512 recent changes, hold_limit 0-64 symbols one root holds for free, outside_bonus 0-20 favours roots outside the key (root identity) while fewer than outside_limit 0-1 of the changes are outside, section_strength 0-64 keeps a section from opening like the one before, section_open 1-16 chords compared, follow_lyrics true holds the plan to the lyrics' sections in order", "properties": { "identity": { "type": "string", "enum": ["root", "spelling"] }, "strength": { "type": "number" }, "window": { "type": "integer" }, "hold_limit": { "type": "integer" }, "outside_bonus": { "type": "number" }, "outside_limit": { "type": "number" }, "section_strength": { "type": "number" }, "section_open": { "type": "integer" }, "follow_lyrics": { "type": "boolean" } } },
                     "abc_sampling": { "type": "object", "description": "temperature, top_p, top_k, repetition_penalty, penalty_window, min_tokens, max_tokens", "properties": { "temperature": { "type": "number" }, "top_p": { "type": "number" }, "top_k": { "type": "integer" }, "repetition_penalty": { "type": "number" }, "penalty_window": { "type": "integer" }, "min_tokens": { "type": "integer" }, "max_tokens": { "type": "integer" } } },
                     "semantic_sampling": { "type": "object", "description": "temperature, top_p, top_k, repetition_penalty, penalty_window, min_tokens, max_tokens", "properties": { "temperature": { "type": "number" }, "top_p": { "type": "number" }, "top_k": { "type": "integer" }, "repetition_penalty": { "type": "number" }, "penalty_window": { "type": "integer" }, "min_tokens": { "type": "integer" }, "max_tokens": { "type": "integer" } } },
@@ -5521,6 +5521,27 @@ mod tests {
         assert!(stale.is_empty(), "these routes of NOT_TOOLS are reached by a tool: drop them from NOT_TOOLS: {stale:?}");
         let missing: Vec<String> = routes.iter().zip(&covered).filter(|(_, done)| !**done).map(|((method, path), _)| format!("{method} {path}")).collect();
         assert!(missing.is_empty(), "these routes have no tool: give each one, or put it into NOT_TOOLS with why: {missing:?}");
+    }
+
+    #[test]
+    fn score_take_song_create_describes_and_forwards_both_inputs() {
+        let create = tools().iter().find(|tool| tool.name == "song_create").unwrap();
+        let schema = (create.schema)();
+        let fields = &schema["properties"];
+        let opening = fields["abc_continue"]["description"].as_str().unwrap();
+        assert!(opening.contains("semantic_tokens") && opening.contains("duration_seconds is the total budget"));
+        let codes = fields["semantic_tokens"]["description"].as_str().unwrap();
+        assert!(codes.contains("renders that take again") && codes.contains("abc_continue"));
+        assert!(fields.get("continue_semantic_tokens").is_none());
+        assert!(SKILL.contains("abc_continue: true") && SKILL.contains("semantic_tokens"));
+        let arguments = json!({
+            "style": "piano pop", "lyrics": "[Verse]\none line", "cot": "full",
+            "abc": "X:1\nM:4/4\nL:1/16\nK:Am\nV: Vocal\ne4e2d2c4A4|B4c4d8|\nV: Ins\nZ2|\n",
+            "abc_continue": true, "semantic_tokens": vec!["7"; 2400].join(","), "duration_seconds": 210
+        });
+        let call = (create.call)(&arguments).unwrap();
+        let Payload::Json(body) = call.payload else { panic!("song_create posts JSON") };
+        assert_eq!(body, arguments);
     }
 
     #[test]
