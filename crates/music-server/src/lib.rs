@@ -11920,13 +11920,23 @@ async fn remember_vulkan_song_loss(state: &AppState, identity: &str) -> Result<(
     Ok(())
 }
 
+static STUDIO_SETTINGS_WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn write_studio_settings<T>(
     state: &AppState,
     engine_options: Option<EngineOptions>,
     edit: impl FnOnce(&mut PersistedStudioSettings) -> SettingsResult<(T, bool)>,
 ) -> SettingsResult<(T, bool)> {
-    static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let writing = WRITING.lock().await;
+    write_studio_settings_with_intent(state, engine_options, false, edit).await
+}
+
+async fn write_studio_settings_with_intent<T>(
+    state: &AppState,
+    engine_options: Option<EngineOptions>,
+    explicit_karaoke: bool,
+    edit: impl FnOnce(&mut PersistedStudioSettings) -> SettingsResult<(T, bool)>,
+) -> SettingsResult<(T, bool)> {
+    let writing = STUDIO_SETTINGS_WRITING.lock().await;
     let current_options = snapshot_setting(&state.engine_options).await;
     let gpu_plan = match &engine_options {
         Some(request) if current_options.backend != request.backend || current_options.gpu != request.gpu => {
@@ -11988,7 +11998,9 @@ async fn write_studio_settings<T>(
             };
             *live.own_backbone.blocking_write() = settings.own_backbone;
             *live.configuration.blocking_write() = settings.configuration;
-            publish_karaoke_settings(&mut live.lyrics_sync_config.blocking_write(), settings.lyrics_sync, &live.karaoke_revision);
+            publish_karaoke_settings(
+                &mut live.lyrics_sync_config.blocking_write(), settings.lyrics_sync, &live.karaoke_revision, explicit_karaoke,
+            );
             *live.assistant.blocking_write() = settings.assistant;
             *live.cover_auto.blocking_write() = settings.cover_auto.expect("live settings include cover auto");
             *live.cover_templates.blocking_write() = settings.cover_templates.expect("live settings include cover templates");
@@ -12830,6 +12842,11 @@ struct KaraokeSettingsRequest {
 }
 
 impl KaraokeSettingsRequest {
+    fn has_fields(&self) -> bool {
+        self.enabled.is_some() || self.provider.is_some() || self.whisper_model.is_some()
+            || self.openrouter_model.is_some() || self.runtime.is_some()
+    }
+
     // Omission leaves the choice alone; explicit null selects the default again.
     fn whisper_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Option<String>>, D::Error> {
         Option::<String>::deserialize(input).map(Some)
@@ -12840,7 +12857,9 @@ async fn update_karaoke_settings(
     State(state): State<AppState>,
     Json(request): Json<KaraokeSettingsRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
-    let merged = persist_studio_settings(&state, |settings| Ok(apply_karaoke_settings(settings, request))).await?;
+    let (merged, _) = write_studio_settings_with_intent(&state, None, request.has_fields(), |settings| {
+        Ok((apply_karaoke_settings(settings, request), true))
+    }).await?;
     Ok(Json(state.lyrics_sync.status(&merged).await))
 }
 
@@ -12961,18 +12980,22 @@ fn karaoke_set_with(
     wanted.into_iter().map(|id| resolve(id).with_context(|| format!("unknown karaoke asset: {id}"))).collect()
 }
 
-// Publish the revision with the config under its write lock. Unrelated settings saves
-// republish every field and must not invalidate an in-flight karaoke installation.
+// Admission and publication both hold STUDIO_SETTINGS_WRITING, never the download.
+fn reserve_karaoke_ticket(revision: &AtomicU64) -> u64 {
+    revision.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 fn publish_karaoke_settings(
     current: &mut lyrics_sync::LyricsSyncConfig,
     next: lyrics_sync::LyricsSyncConfig,
     revision: &AtomicU64,
+    explicit_karaoke: bool,
 ) {
-    if current.provider != next.provider || current.whisper_model != next.whisper_model
+    if explicit_karaoke || current.provider != next.provider || current.whisper_model != next.whisper_model
         || current.runtime != next.runtime || current.enabled != next.enabled
         || current.openrouter_model != next.openrouter_model
     {
-        revision.fetch_add(1, Ordering::Relaxed);
+        reserve_karaoke_ticket(revision);
     }
     *current = next;
 }
@@ -13018,10 +13041,8 @@ async fn karaoke_install(
     State(state): State<AppState>,
     Json(request): Json<AssistantAssetRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
-    let (config, started_at) = {
-        let config = state.lyrics_sync_config.read().await;
-        (config.clone(), state.karaoke_revision.load(Ordering::Relaxed))
-    };
+    let writing = STUDIO_SETTINGS_WRITING.lock().await;
+    let config = state.lyrics_sync_config.read().await.clone();
     let set = karaoke_request_set(&request, &config, lyrics_sync::asset)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     if !set.is_empty() {
@@ -13043,13 +13064,15 @@ async fn karaoke_install(
         } else {
             None
         };
+        let ticket = reserve_karaoke_ticket(&state.karaoke_revision);
+        let request_id = sync.downloader().reserve_attempt();
+        drop(writing);
         let activation = state.karaoke_activation.clone().read_owned().await;
         let mut status = state.lyrics_sync.status(&config).await;
         hold_download_success(&mut status.active_download, true);
         tokio::spawn(async move {
             let _activation = activation;
             let downloader = sync.downloader();
-            let request_id = downloader.reserve_attempt();
             if let Some(build) = server {
                 if let Err(error) = install_acpp(&installed_state, build, "karaoke").await {
                     if !acpp_download(&installed_state, "karaoke").await.is_some_and(|progress| progress.error.is_some()) {
@@ -13069,7 +13092,7 @@ async fn karaoke_install(
                         let save = async {
                             write_studio_settings(&installed_state, None, |settings| {
                                 let activate = activate_karaoke_install(
-                                    &mut settings.lyrics_sync, &installed_state.karaoke_revision, started_at, provider, request.model_id,
+                                    &mut settings.lyrics_sync, &installed_state.karaoke_revision, ticket, provider, request.model_id,
                                 );
                                 Ok(((), activate))
                             }).await.map(|_| ())
@@ -13082,6 +13105,7 @@ async fn karaoke_install(
         return Ok(Json(status));
     }
 
+    drop(writing);
     let asset = lyrics_sync::asset(&request.asset_id)
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("unknown karaoke asset: {}", request.asset_id)))?;
     state
@@ -26226,14 +26250,14 @@ mod tests {
         let mut current = lyrics_sync::LyricsSyncConfig { provider: Whisper, enabled: false, ..Default::default() };
         let started_at = revision.load(Ordering::Relaxed);
         let unchanged = current.clone();
-        publish_karaoke_settings(&mut current, unchanged, &revision);
+        publish_karaoke_settings(&mut current, unchanged, &revision, false);
         assert!(activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
         assert_eq!(current.whisper_model.as_deref(), Some(QWEN_ASR));
         assert!(current.enabled);
 
         let started_at = revision.load(Ordering::Relaxed);
         let disabled = lyrics_sync::LyricsSyncConfig { enabled: false, ..current.clone() };
-        publish_karaoke_settings(&mut current, disabled, &revision);
+        publish_karaoke_settings(&mut current, disabled, &revision, false);
         assert!(!activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
         assert!(!current.enabled);
     }
@@ -26251,10 +26275,55 @@ mod tests {
         for model in [Some(CRISPERWHISPER_MODEL), None] {
             let put = serde_json::from_value(serde_json::json!({"whisper_model": model})).unwrap();
             let next = apply_karaoke_settings(&mut settings, put);
-            publish_karaoke_settings(&mut current, next, &revision);
+            publish_karaoke_settings(&mut current, next, &revision, false);
             assert_eq!(current.whisper_model.as_deref(), model);
         }
         assert!(!activate_karaoke_install(&mut current, &revision, started_at, Whisper, Some(QWEN_ASR.into())));
+        assert_eq!(current.whisper_model, None);
+        assert!(!current.enabled);
+    }
+
+    #[test]
+    fn karaoke_latest_install_wins_in_both_completion_orders() {
+        use lyrics_sync::{AsrProvider::Whisper, CRISPERWHISPER_MODEL, QWEN_ASR};
+        for newest_first in [false, true] {
+            let revision = AtomicU64::new(0);
+            let mut current = lyrics_sync::LyricsSyncConfig {
+                provider: Whisper, enabled: false, whisper_model: None, ..Default::default()
+            };
+            let qwen = (reserve_karaoke_ticket(&revision), QWEN_ASR);
+            let crisper = (reserve_karaoke_ticket(&revision), CRISPERWHISPER_MODEL);
+            assert!(crisper.0 > qwen.0);
+            let completions = if newest_first { [crisper, qwen] } else { [qwen, crisper] };
+            for (ticket, model) in completions {
+                let mut next = current.clone();
+                let activate = activate_karaoke_install(&mut next, &revision, ticket, Whisper, Some(model.into()));
+                assert_eq!(activate, model == CRISPERWHISPER_MODEL);
+                if activate {
+                    publish_karaoke_settings(&mut current, next, &revision, false);
+                }
+            }
+            assert!(current.enabled);
+            assert_eq!(current.whisper_model.as_deref(), Some(CRISPERWHISPER_MODEL));
+        }
+    }
+
+    #[test]
+    fn karaoke_explicit_reset_to_unchanged_default_cancels_pending_qwen_activation() {
+        use lyrics_sync::{AsrProvider::Whisper, QWEN_ASR};
+        let mut settings = settings_for_save_test();
+        settings.lyrics_sync = lyrics_sync::LyricsSyncConfig {
+            provider: Whisper, enabled: false, whisper_model: None, ..Default::default()
+        };
+        let revision = AtomicU64::new(0);
+        let mut current = settings.lyrics_sync.clone();
+        let ticket = reserve_karaoke_ticket(&revision);
+        let reset: KaraokeSettingsRequest = serde_json::from_value(serde_json::json!({"whisper_model": null})).unwrap();
+        let explicit = reset.has_fields();
+        let next = apply_karaoke_settings(&mut settings, reset);
+        assert_eq!(next.whisper_model, current.whisper_model);
+        publish_karaoke_settings(&mut current, next, &revision, explicit);
+        assert!(!activate_karaoke_install(&mut current, &revision, ticket, Whisper, Some(QWEN_ASR.into())));
         assert_eq!(current.whisper_model, None);
         assert!(!current.enabled);
     }
