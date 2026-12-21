@@ -112,20 +112,46 @@ struct FileStamp {
     windows: (u32, u32, u32, i64, u32),
 }
 
-fn stamp(path: &Path, directory: bool) -> Result<FileStamp> {
+#[derive(Clone, Copy, PartialEq)]
+enum PathKind {
+    File,
+    Directory,
+    StorageLink,
+}
+
+fn path_kind(meta: &fs::Metadata) -> Result<PathKind> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(PathKind::StorageLink);
+        }
+    }
+    if meta.is_symlink() {
+        Ok(PathKind::StorageLink)
+    } else if meta.is_file() {
+        Ok(PathKind::File)
+    } else if meta.is_dir() {
+        Ok(PathKind::Directory)
+    } else {
+        anyhow::bail!("Unexpected Flash file type")
+    }
+}
+
+fn stamp(path: &Path, kind: PathKind) -> Result<FileStamp> {
     let meta = fs::symlink_metadata(path)?;
-    ensure!(if directory { meta.is_dir() } else { meta.is_file() }, "Unexpected Flash path");
+    ensure!(path_kind(&meta)? == kind, "Unexpected Flash path");
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     #[cfg(windows)]
     let windows = {
-        use std::os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle};
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
         use windows_sys::Win32::Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FileBasicInfo,
             GetFileInformationByHandle, GetFileInformationByHandleEx,
         };
-        ensure!(meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0, "Flash reparse point");
         let file = fs::File::options().read(true)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
         let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
@@ -142,13 +168,17 @@ fn stamp(path: &Path, directory: bool) -> Result<FileStamp> {
             }
             let info = info.assume_init();
             let basic = basic.assume_init();
-            ensure!(directory || info.nNumberOfLinks == 1, "Linked Flash file");
+            ensure!(
+                (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0) == (kind == PathKind::StorageLink),
+                "Flash reparse point changed"
+            );
+            ensure!(kind != PathKind::File || info.nNumberOfLinks == 1, "Linked Flash file");
             (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow,
                 basic.ChangeTime, basic.FileAttributes)
         }
     };
     #[cfg(unix)]
-    if !directory {
+    if kind == PathKind::File {
         ensure!(meta.nlink() == 1, "Linked Flash file");
         fs::File::open(path)?;
     }
@@ -171,7 +201,7 @@ struct Snapshot {
 
 fn optional_stamp(path: &Path) -> Result<Option<FileStamp>> {
     match fs::symlink_metadata(path) {
-        Ok(_) => Ok(Some(stamp(path, false)?)),
+        Ok(_) => Ok(Some(stamp(path, PathKind::File)?)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -180,13 +210,13 @@ fn optional_stamp(path: &Path) -> Result<Option<FileStamp>> {
 // Match the downloader's storage_root policy: only an entire managed folder can move.
 fn status_storage(path: &Path, names: &[&str]) -> Result<PathBuf> {
     let Some(target) = model_storage::link_target(path) else {
-        stamp(path, true)?;
+        stamp(path, PathKind::Directory)?;
         return Ok(path.to_owned());
     };
     let name = names.iter().copied().find(|name| path.ends_with(name))
         .context("Unexpected Flash storage link")?;
     ensure!(target.is_absolute() && target.ends_with(name), "Unexpected Flash storage target");
-    stamp(&target, true)?;
+    stamp(&target, PathKind::Directory)?;
     let resolved = fs::canonicalize(&target)?;
     let home = resolved.ancestors().nth(Path::new(name).components().count())
         .context("Missing Flash storage home")?;
@@ -200,20 +230,25 @@ fn status_storage(path: &Path, names: &[&str]) -> Result<PathBuf> {
 
 fn status_snapshot(downloader: &Downloader, asset: &Asset) -> Result<Option<Snapshot>> {
     let root = downloader.root();
-    stamp(root, true)?;
+    let root_stamp = stamp(root, PathKind::Directory)?;
     let mut record = downloader.record_of(asset);
     let mut files = BTreeMap::new();
     if asset.kind == AssetKind::Model {
+        files.insert(root.to_owned(), root_stamp);
         let models = root.join("models");
         let storage = status_storage(&models, &["training/models"])?;
+        if storage != models {
+            files.insert(models.clone(), stamp(&models, PathKind::StorageLink)?);
+        }
+        files.insert(storage.clone(), stamp(&storage, PathKind::Directory)?);
         record = storage.join(record.strip_prefix(&models)?);
         let mut parent = storage.clone();
         for part in record.parent().context("Missing receipt directory")?.strip_prefix(&storage)? {
             parent.push(part);
-            stamp(&parent, true)?;
+            files.insert(parent.clone(), stamp(&parent, PathKind::Directory)?);
         }
         let path = storage.join(downloader.path_of(asset).strip_prefix(&models)?);
-        files.insert(path.clone(), stamp(&path, false)?);
+        files.insert(path.clone(), stamp(&path, PathKind::File)?);
     }
     match fs::symlink_metadata(record.with_extension("json.installing")) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -225,6 +260,15 @@ fn status_snapshot(downloader: &Downloader, asset: &Asset) -> Result<Option<Snap
     }
     let mut lock = None;
     if asset.kind == AssetKind::Runtime {
+        if receipt.is_none() {
+            // Adoption tolerates regular write debris, but never follows or removes a foreign path.
+            match fs::symlink_metadata(record.with_extension("json.tmp")) {
+                Ok(meta) if path_kind(&meta)? != PathKind::File => return Ok(None),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         let generation = downloader.picked_into(asset);
         let runtime = status_storage(
             generation.parent().context("Missing runtime root")?, &["hotstep", "training/runtime"],
@@ -240,14 +284,16 @@ fn status_snapshot(downloader: &Downloader, asset: &Asset) -> Result<Option<Snap
         let programs = [generation.join(asset.marker), generation.join("flash-corpus")];
         let mut pending = vec![generation];
         while let Some(dir) = pending.pop() {
-            files.insert(dir.clone(), stamp(&dir, true)?);
+            files.insert(dir.clone(), stamp(&dir, PathKind::Directory)?);
             for entry in fs::read_dir(dir)? {
-                ensure!(files.len() + pending.len() < 4096, "Flash status inventory too large");
+                if files.len() + pending.len() >= 4096 {
+                    return Err(std::io::Error::other("Flash status inventory too large").into());
+                }
                 let entry = entry?;
                 if entry.file_type()?.is_dir() {
                     pending.push(entry.path());
                 } else {
-                    files.insert(entry.path(), stamp(&entry.path(), false)?);
+                    files.insert(entry.path(), stamp(&entry.path(), PathKind::File)?);
                 }
             }
         }
@@ -338,8 +384,9 @@ fn status_ready(downloader: &Downloader, asset: &'static Asset) -> bool {
     let before = match before {
         Ok(Some(files)) => files,
         Ok(None) => return false,
-        // Only the runtime verifier validates links itself.
-        Err(_) => return asset.kind == AssetKind::Runtime && verified(downloader, asset),
+        // Only uncertain I/O warrants a full runtime inspection, never a known invalid path.
+        Err(error) => return asset.kind == AssetKind::Runtime
+            && error.is::<std::io::Error>() && verified(downloader, asset),
     };
     let ready = verified(downloader, asset);
     if let Ok(Some(files)) = status_snapshot(downloader, asset)
@@ -637,6 +684,10 @@ mod tests {
         assert_eq!(VERIFICATIONS.get(), checks + 7);
         assert_eq!(pack.recordings(&downloader), ready);
         assert_eq!(VERIFICATIONS.get(), checks + 7);
+        let moved = status_snapshot(&downloader, pack.sets.asset(HEAD)?)?.unwrap();
+        let link = downloader.root().join("models");
+        assert!(moved.files.contains_key(&link));
+        assert!(moved.files.contains_key(&fs::canonicalize(&link)?));
 
         #[cfg(unix)]
         {
@@ -644,15 +695,116 @@ mod tests {
             let foreign = volume.path().join("foreign.json");
             fs::rename(&receipt, &foreign)?;
             std::os::unix::fs::symlink(&foreign, &receipt)?;
-            assert_eq!(pack.recordings(&downloader)["lm"]["missing_bytes"], 1);
+            assert!(!status_ready(&downloader, pack.sets.asset(MERT)?));
             assert_eq!(VERIFICATIONS.get(), checks + 7);
+            assert_eq!(pack.recordings(&downloader)["lm"]["missing_bytes"], 1);
         }
+        let before_link = VERIFICATIONS.get();
         let directory = home.join("training/models/flash-training");
         let foreign = volume.path().join("other");
         fs::rename(&directory, &foreign)?;
         link_directory(&foreign, &directory)?;
         assert!(!status_ready(&downloader, pack.sets.asset(HEAD)?));
-        assert_eq!(VERIFICATIONS.get(), checks + 7);
+        assert_eq!(VERIFICATIONS.get(), before_link);
+        Ok(())
+    }
+
+    #[test]
+    fn model_status_rejects_a_changed_tree_with_the_same_payload() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let pack = catalogue(files("a"))?;
+        let head = pack.sets.asset(HEAD)?;
+        install(&downloader, head)?;
+        assert!(status_ready(&downloader, head));
+        let checks = VERIFICATIONS.get();
+        let before = status_snapshot(&downloader, head)?.unwrap();
+        let root = downloader.root();
+        let models = root.join("models");
+        let parent = models.join("flash-training");
+        let path = downloader.path_of(head);
+        for directory in [root, models.as_path(), parent.as_path()] {
+            assert!(before.files.contains_key(directory));
+        }
+        let old = root.join("previous");
+        fs::rename(&models, &old)?;
+        fs::create_dir(&models)?;
+        fs::rename(old.join("flash-training"), &parent)?;
+        let after = status_snapshot(&downloader, head)?.unwrap();
+        assert!(before.files[&path] == after.files[&path]);
+        assert!(before.receipt == after.receipt);
+        assert!(!before.stable_after(&after, &downloader, head, true));
+        assert!(status_ready(&downloader, head));
+        assert!(status_ready(&downloader, head));
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_runtime_receipt_paths_never_trigger_inventory_hashing() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let runtime = catalogue(files("a"))?.runtime;
+        install(&downloader, runtime)?;
+        let record = downloader.record_of(runtime);
+        let other = record.with_extension("saved");
+        let ready = || status_ready(&downloader, runtime);
+        let rejected = || {
+            let checks = VERIFICATIONS.get();
+            assert!(!ready());
+            assert!(!ready());
+            assert_eq!(VERIFICATIONS.get(), checks);
+        };
+        assert!(ready());
+        fs::hard_link(&record, &other)?;
+        rejected();
+        fs::remove_file(&other)?;
+        let checks = VERIFICATIONS.get();
+        assert!(ready());
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+        fs::rename(&record, &other)?;
+        fs::create_dir(&record)?;
+        rejected();
+        fs::remove_dir(&record)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, &record)?;
+            rejected();
+            fs::remove_file(&record)?;
+        }
+        #[cfg(windows)]
+        {
+            let target = downloader.picked_into(runtime);
+            junction::create(&target, &record)?;
+            rejected();
+            fs::remove_dir(&record)?;
+        }
+        fs::rename(&other, &record)?;
+        assert!(ready());
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_adoption_retries_immediately_when_tmp_obstruction_disappears() -> Result<()> {
+        let (_temp, downloader) = fixture()?;
+        let runtime = catalogue(files("a"))?.runtime;
+        install(&downloader, runtime)?;
+        let record = downloader.record_of(runtime);
+        let tmp = record.with_extension("json.tmp");
+        fs::create_dir(&tmp)?;
+        assert!(status_ready(&downloader, runtime));
+        fs::remove_file(&record)?;
+        let checks = VERIFICATIONS.get();
+        assert!(!status_ready(&downloader, runtime));
+        assert!(!status_ready(&downloader, runtime));
+        assert_eq!(VERIFICATIONS.get(), checks);
+        assert!(tmp.is_dir() && !record.exists());
+        fs::remove_dir(&tmp)?;
+        assert!(status_ready(&downloader, runtime));
+        assert!(record.is_file());
+        assert_eq!(VERIFICATIONS.get(), checks + 1);
+        fs::remove_file(&record)?;
+        fs::write(&tmp, b"unrelated")?;
+        assert!(status_ready(&downloader, runtime));
+        assert_eq!(fs::read(tmp)?, b"unrelated");
         Ok(())
     }
 
