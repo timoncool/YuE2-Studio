@@ -329,6 +329,54 @@ fn acpp_flash_score_sends_only_validated_input_in_options_and_replays_it() {
 }
 
 #[test]
+fn hot_flash_king_disables_automatic_scores_and_rejects_abc() {
+    let engine = hotstep_cover::ENGINE;
+    let mut data = managed_table(table(), engine);
+    let recipe = &mut data["sets"][engine][0]["recipe"];
+    recipe["needs"] = json!(["flash-no-abc-v1"]);
+    recipe["fields"] = json!([]);
+    recipe["presets"] = json!([]);
+    recipe["groups"] = json!({});
+    recipe["adapters"] = json!(false);
+    recipe.as_object_mut().unwrap().retain(|key, _| !key.starts_with("adapter_")
+        && !matches!(key.as_str(), "dit_adapter_format" | "trainer" | "hot_flash_score_v1"));
+
+    let sets = components::ModelSets::fixture(engine, data);
+    let p = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let mut request = song();
+    let generated = p.payload(&mut request, &plan).unwrap();
+    assert_eq!(generated.body["abc"], false);
+    assert!(generated.body.get("score").is_none());
+
+    let mut request = song();
+    request.abc = Some("K:C\nCDEF|".into());
+    assert!(p.payload(&mut request, &plan).is_err());
+    let mut request = song();
+    request.cover_of = Some("source".into());
+    assert!(p.payload(&mut request, &plan).is_err());
+    let mut request = song();
+    request.parameters.insert("generate_score".into(), json!(true));
+    assert!(p.payload(&mut request, &plan).is_err());
+
+    let raw = p.set.recipe.as_ref().unwrap();
+    let mut scored = raw.clone();
+    scored["hot_flash_score_v1"] = json!(true);
+    scored["needs"] = json!([]);
+    Recipe::decode(engine, &p.set, &scored).unwrap();
+    scored["needs"] = raw["needs"].clone();
+    assert!(Recipe::decode(engine, &p.set, &scored).is_err());
+    for name in ["abc", "score", "generate_score", "abc_sampling_temperature"] {
+        for (key, wire) in [(name, "other"), ("other", name)] {
+            let mut invalid = raw.clone();
+            invalid["fields"] = json!([{"key":key,"wire":wire,"label":{"en":"ABC"},"type":"boolean","default":false}]);
+            assert!(Recipe::decode(engine, &p.set, &invalid).is_err(), "{key} -> {wire}");
+        }
+    }
+}
+
+#[test]
 fn hot_flash_score_keeps_generation_and_replay_inputs_separate() {
     let p = hot_flash_score_profile();
     let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));

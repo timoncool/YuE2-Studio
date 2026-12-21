@@ -200,7 +200,10 @@ impl Profile {
                 "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
         } else {
             let mut body = json!({"caption":request.style,"seed":seed,"lyrics":request.lyrics});
-            if !hot_flash && !score.is_empty() {
+            if recipe.flash_no_abc() {
+                // Omitting abc lets HOT-Step automatically generate a score.
+                body["abc"] = json!(false);
+            } else if !hot_flash && !score.is_empty() {
                 body["abc"] = json!(score);
             }
             for (name, path) in &plan.paths {

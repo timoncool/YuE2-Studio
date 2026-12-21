@@ -191,6 +191,10 @@ fn duration_option(key: &str) -> bool {
 }
 
 impl Recipe {
+    fn flash_no_abc(&self) -> bool {
+        self.needs.iter().any(|feature| feature == "flash-no-abc-v1")
+    }
+
     fn uses_flash_corpus(&self) -> bool {
         self.adapter_runtime.as_deref() == Some("flash-corpus")
     }
@@ -255,7 +259,8 @@ impl Recipe {
 
     fn validate(&self, engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
         for feature in &self.needs {
-            ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets" | "recipe-v1" | "hissyfilter-v1"),
+            ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets"
+                | "recipe-v1" | "hissyfilter-v1" | "flash-no-abc-v1"),
                 "Unsupported recipe capability: {feature}");
         }
         ensure!(self.compact_tile.is_none_or(|n| matches!(n, 64 | 80 | 96))
@@ -298,6 +303,19 @@ impl Recipe {
             ensure!(hot_flash && self.family == "ace_music" && self.engine_key.is_none()
                 && ["lm", "dit", "decoder"].iter().all(|role| set.roles.contains_key(*role)),
                 "Invalid hot_flash_score_v1 profile");
+        }
+        if self.flash_no_abc() {
+            ensure!(hot_flash && self.family == "ace_music" && self.engine_key.is_none()
+                && ["lm", "dit", "decoder"].iter().all(|role| set.roles.contains_key(*role))
+                && !self.abc && !self.hot_flash_score_v1
+                && self.trainer.is_none() && !self.adapters && self.adapter_format.is_none()
+                && self.adapter_runtime.is_none(),
+                "Invalid flash-no-abc-v1 profile");
+            let conflicts = |key: &str| matches!(key, "abc" | "score" | "generate_score")
+                || key.starts_with("abc_sampling_");
+            ensure!(!set.roles.keys().any(|role| conflicts(role))
+                && !self.fields.iter().any(|field| conflicts(&field.key) || field.wire.as_deref().is_some_and(conflicts)),
+                "ABC controls are incompatible with flash-no-abc-v1");
         }
         if hot_flash {
             ensure!(self.abc == self.hot_flash_score_v1 && !set.roles.contains_key("score")
