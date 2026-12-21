@@ -389,6 +389,13 @@ impl Profile {
                 body[wire] = value.clone();
             }
         }
+        if acpp && recipe.route == "ace_music" {
+            ensure!(
+                !(session.get("pipeline_overlap").is_some_and(|value| value == "on")
+                    && session.get("stage_release").is_some_and(|value| value == true)),
+                "Cannot use pipeline_overlap=on with stage_release=true."
+            );
+        }
         if recipe.hot_flash_native_v1 {
             ensure!(body["plan_caption_prompt"] != true || body["plan_caption"].is_string(),
                 "Enter a plan caption to use it as a prompt.");
@@ -1108,6 +1115,85 @@ async fn hotstep(
 }
 
 #[cfg(test)]
+mod audio_overlap_tests {
+    use super::*;
+
+    fn profile() -> Profile {
+        let engine = audio_cpp_music::ENGINE;
+        let mut table: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
+        let fields = table["sets"]["audio.cpp"][0]["recipe"]["fields"].as_array_mut().unwrap();
+        if !fields.iter().any(|field| field["key"] == "pipeline_overlap") {
+            let release = fields.iter().position(|field| field["key"] == "stage_release").unwrap();
+            fields.insert(release + 1, json!({
+                "key":"pipeline_overlap","type":"select","options":["auto","on","off"],
+                "default":"auto","omit_session_value":"auto","session":true,
+                "label":{"en":"Pipeline overlap"},"when":{"stream":false}
+            }));
+        }
+        let snapshot = components::ModelSets::fixture(engine, table);
+        let set = snapshot.sets().unwrap()[0].clone();
+        let recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
+        Profile { engine, set, recipe, snapshot }
+    }
+
+    fn request() -> CreateMusicJobRequest {
+        serde_json::from_value(json!({"style":"Rock","lyrics":"Hello","seed":42,"duration_seconds":120})).unwrap()
+    }
+
+    #[test]
+    fn offline_overlap_is_session_only_on_submit_and_replay() {
+        let profile = profile();
+        let temp = tempfile::tempdir().unwrap();
+        let plan = profile.resolve(&Downloader::new(temp.path().to_owned()), Build::Cuda13).unwrap();
+        for (mode, release, expected) in [
+            (None, false, None),
+            (Some("auto"), true, None),
+            (Some("on"), false, Some("on")),
+            (Some("off"), false, Some("off")),
+            (Some("off"), true, Some("off")),
+        ] {
+            let mut song = request();
+            song.parameters.insert("stream".into(), json!(false));
+            song.parameters.insert("stage_release".into(), json!(release));
+            if let Some(mode) = mode {
+                song.parameters.insert("pipeline_overlap".into(), json!(mode));
+            }
+            let submitted = profile.payload(&mut song, &plan).unwrap();
+            let replayed = profile.replay_payload(&mut song, &plan, &json!({}), None).unwrap();
+            for payload in [submitted, replayed] {
+                assert_eq!(payload.session.get("pipeline_overlap"), expected.map(Value::from).as_ref());
+                assert!(payload.body["options"].get("pipeline_overlap").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn forced_overlap_rejects_stage_release_and_streaming_on_submit_and_replay() {
+        let profile = profile();
+        let temp = tempfile::tempdir().unwrap();
+        let plan = profile.resolve(&Downloader::new(temp.path().to_owned()), Build::Cuda13).unwrap();
+        for stream in [false, true] {
+            let mut song = request();
+            song.parameters.insert("stream".into(), json!(stream));
+            song.parameters.insert("pipeline_overlap".into(), json!("on"));
+            if !stream {
+                song.parameters.insert("stage_release".into(), json!(true));
+            }
+            for result in [
+                profile.payload(&mut song.clone(), &plan),
+                profile.replay_payload(&mut song, &plan, &json!({}), None),
+            ] {
+                let message = result.err().expect("Invalid overlap accepted").to_string();
+                assert!(message.contains("pipeline_overlap"), "{message}");
+                if !stream {
+                    assert!(message.contains("stage_release"), "{message}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod native_adapter_tests {
     use super::*;
     use super::super::adapter::fixtures;
@@ -1329,8 +1415,11 @@ mod native_adapter_tests {
     fn native_controls_survive_managed_runtime_repin() {
         let profile = flash_profile(false, true);
         let mut raw = profile.set.recipe.as_ref().unwrap().clone();
-        for ids in raw["runtimes"].as_object_mut().unwrap().values_mut() {
-            let next = ids[0].as_str().unwrap().replace("b31997c1", "1a2b3c4d");
+        for (platform, ids) in raw["runtimes"].as_object_mut().unwrap().iter_mut() {
+            let mut next = format!("recipe-hotstep-1a2b3c4d-{platform}");
+            if ids[0] == next {
+                next = format!("recipe-hotstep-2b3c4d5e-{platform}");
+            }
             ids[0] = json!(next);
         }
         let recipe = Recipe::decode(profile.engine, &profile.set, &raw).unwrap();
