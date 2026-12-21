@@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -36,12 +36,70 @@ struct Running {
 }
 
 struct StartupLog {
+    writers: LogWriters,
+    output: Option<StartupOutput>,
+}
+
+// Each writer appends one byte on entry and one on exit. Separate counters
+// let us detect both earlier and later writers without locking the log.
+struct LogWriters {
+    starts: File,
+    finishes: File,
+    generation: u64,
+}
+
+impl LogWriters {
+    fn enter(path: &Path) -> Option<Self> {
+        let counter = |suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .read(true)
+                .open(name)
+                .ok()?;
+            file.metadata().ok()?.is_file().then_some(file)
+        };
+        let mut starts = counter(".starts")?;
+        let finishes = counter(".finishes");
+        // Sample completed writers before registering. Simultaneous entrants
+        // cannot both be alone, even if one exits before the other reads.
+        let completed = finishes.as_ref().and_then(|file| file.metadata().ok());
+        starts.write_all(b"+").ok()?;
+        let generation = completed?.len().checked_add(1)?;
+        Some(Self { starts, finishes: finishes?, generation })
+    }
+}
+
+impl Drop for LogWriters {
+    fn drop(&mut self) {
+        // An unmatched start disables attribution rather than risking a false cause.
+        let _ = self.finishes.write_all(b"-");
+    }
+}
+
+impl StartupLog {
+    fn begin(path: &Path, reader: Option<File>) -> Option<Self> {
+        let writers = LogWriters::enter(path);
+        let output = reader.and_then(StartupOutput::begin);
+        Some(Self { writers: writers?, output })
+    }
+
+    fn cause(&mut self) -> Option<&'static str> {
+        let cause = self.output.as_mut()?.cause()?;
+        // Check after reading: another writer may have started during the read.
+        (self.writers.starts.metadata().ok()?.len() == self.writers.generation).then_some(cause)
+    }
+}
+
+struct StartupOutput {
     file: File,
     start: u64,
     boundary: String,
 }
 
-impl StartupLog {
+impl StartupOutput {
     const SEPARATOR: &'static str = "[ACE-Step] Server startup (unix_ns=";
 
     fn begin(mut file: File) -> Option<Self> {
@@ -140,7 +198,10 @@ impl Running {
             let healthy = self.client.health().await;
             self.check_startup_child()?;
             if healthy {
-                self.startup_log = None;
+                // A ready child can still write into another launch's startup tail.
+                if let Some(log) = &mut self.startup_log {
+                    log.output = None;
+                }
                 self.reached_ready = true;
                 return Ok(self);
             }
@@ -453,7 +514,7 @@ impl Launch {
         command.stdout(Stdio::from(log.try_clone()?));
         let reader = if readable { log.try_clone().ok() } else { None };
         command.stderr(Stdio::from(log));
-        Ok(reader.and_then(StartupLog::begin))
+        Ok(StartupLog::begin(&self.log_path, reader))
     }
 }
 
@@ -543,12 +604,42 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ace.log");
         let open = || OpenOptions::new().create(true).append(true).read(true).open(&path).unwrap();
-        let mut first = StartupLog::begin(open()).unwrap();
-        first.file.write_all(b"[Load] FATAL: no backend available\n").unwrap();
+        let mut first = StartupLog::begin(&path, Some(open())).unwrap();
+        open().write_all(b"[Load] FATAL: no backend available\n").unwrap();
         assert_eq!(first.cause(), Some("No compute backend available"));
-        let mut second = StartupLog::begin(open()).unwrap();
+        let mut second = StartupLog::begin(&path, Some(open())).unwrap();
         assert_eq!(first.cause(), None);
-        second.file.write_all(b"[Server] FATAL: cannot bind localhost\n").unwrap();
+        open().write_all(b"[Server] FATAL: cannot bind localhost\n").unwrap();
+        assert_eq!(first.cause(), None);
+        assert_eq!(second.cause(), None);
+        open().write_all(&[b'x'; 70 * 1024]).unwrap();
+        open().write_all(b"\n[Server] FATAL: cannot bind localhost\n").unwrap();
+        drop(second);
+        assert_eq!(first.cause(), None);
+        drop(first);
+
+        let first = StartupLog::begin(&path, Some(open())).unwrap();
+        let mut second = StartupLog::begin(&path, Some(open())).unwrap();
+        open().write_all(&[b'x'; 70 * 1024]).unwrap();
+        open().write_all(b"\n[Load] FATAL: no backend available\n").unwrap();
+        drop(first);
+        assert_eq!(second.cause(), None);
+        drop(second);
+
+        let mut independent = StartupLog::begin(&path, Some(open())).unwrap();
+        open().write_all(b"[Load] FATAL: no backend available\n").unwrap();
+        assert_eq!(independent.cause(), Some("No compute backend available"));
+    }
+
+    #[test]
+    fn writer_without_a_reader_still_invalidates_overlapping_diagnostics() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ace.log");
+        let mut file = OpenOptions::new().create(true).append(true).read(true).open(&path).unwrap();
+        let mut first = StartupLog::begin(&path, Some(file.try_clone().unwrap())).unwrap();
+        let second = StartupLog::begin(&path, None).unwrap();
+        file.write_all(b"[Load] FATAL: no backend available\n").unwrap();
+        drop(second);
         assert_eq!(first.cause(), None);
     }
 
@@ -556,7 +647,7 @@ mod tests {
     fn startup_tail_ignores_cut_lines_and_handles_non_utf8_and_truncation() {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(b"old log\n").unwrap();
-        let mut log = StartupLog::begin(file).unwrap();
+        let mut log = StartupOutput::begin(file).unwrap();
         let mut tail = b"[Load] FATAL: no backend available\n".to_vec();
         tail.resize(64 * 1024 - log.boundary.len(), b'x');
         log.file.write_all(b"prompt: ").unwrap();
