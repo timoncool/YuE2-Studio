@@ -1,18 +1,18 @@
 {
   "repository": "https://github.com/timoncool/HOT-Step-CPP.git",
-  "commit": "60b27f5ca0b176d5ee20c98f28058e4dc89761db",
+  "commit": "b31997c16c465af2a1209a70c418b386e22ecf0a",
   "license": "MIT (code); MuScriptor weights CC BY-NC 4.0",
   "source_dir": "engine",
   "target": "ace-midi",
   "shipped_as": "music-midi.exe",
   "macos_build": "scripts/build-midi-runtime.sh",
-  "release_tag": "hotstep-tools-60b27f5c-xcr0",
-  "asset": "hotstep-tools-60b27f5c-xcr0-cuda-windows-x64.zip",
-  "bytes": 126977945,
+  "release_tag": "hotstep-tools-b31997c1-xcr0",
+  "asset": "hotstep-tools-b31997c1-xcr0-cuda-windows-x64.zip",
+  "bytes": 127956605,
   "cuda_architectures": "75-real;80-real;86-real;89-real;90-real;120a-real",
   "cuda12_asset": "hotstep-midi-cuda12-windows-x64.zip",
-  "cuda12_bytes": 171025173,
+  "cuda12_bytes": 171820799,
   "cuda12_architectures": "52-real;60-real;61-real;70-real;75-real;80-real;86-real;89-real;90-real;120a-real",
   "cpu_asset": "hotstep-midi-cpu-windows-x64.zip",
-  "cpu_bytes": 5350755
+  "cpu_bytes": 5522936
 }
