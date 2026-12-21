@@ -73,6 +73,41 @@ async function setup(overrides: Partial<TrainingState> = {}) {
   return { render, state, post, profiles, catalogue, onStarted, onError, onRefresh, onCommit };
 }
 
+it('shows complete Flash variants in both modes and submits the selected catalogue id', async () => {
+  const { catalogue, profiles, post } = await setup({ flash_trainer_ready: true });
+  const variants = ['BF16', 'King Balance · Q8_0', 'King Diverse · Q4_K_M'];
+  catalogue.mockResolvedValueOnce(Response.json({ engine: 'hotstep', profiles: variants.map((variant, index) => ({
+    ...profiles[index], label: `ACE Music V1 Flash · HOT-Step-CPP · ${variant}`,
+    recipe: { ...profiles[index].recipe, variant },
+  })) }));
+  await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+  expect(combo(profileLabel).value).toBe('BF16');
+  await pick(profileLabel, 'King Diverse · Q4_K_M');
+  expect(combo(profileLabel).value).toBe('King Diverse · Q4_K_M');
+  await click(button('Generate new songs')!);
+  expect(combo(profileLabel).value).toBe('King Diverse · Q4_K_M');
+  await pick(profileLabel, 'King Balance · Q8_0');
+  await click(button('My tracks')!);
+  expect(combo(profileLabel).value).toBe('King Balance · Q8_0');
+  await click(button('Start')!);
+  expect(post.mock.calls[0][1]).toMatchObject({ flash: { profile: profiles[1].id } });
+});
+
+it('keeps catalogue labels for missing, blank and duplicate variants', async () => {
+  const { catalogue, profiles } = await setup();
+  const recipe = profiles[0].recipe;
+  catalogue.mockResolvedValueOnce(Response.json({ engine: 'hotstep', profiles: [
+    profiles[0],
+    { ...profiles[1], recipe: { ...recipe, variant: '  ' } },
+    { id: 'a', label: 'Set A · BF16', ready: true, recipe: { ...recipe, variant: 'BF16' } },
+    { id: 'b', label: 'Set B · BF16', ready: true, recipe: { ...recipe, variant: ' BF16 ' } },
+  ] }));
+  await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+  await click(combo(profileLabel));
+  expect([...document.querySelectorAll('[role="option"]')].map(node => node.textContent))
+    .toEqual(['Q4', 'Q8', 'Set A · BF16', 'Set B · BF16']);
+});
+
 it.each(['revision', 'trainer'])('blocks DiT submission before the %s refresh effect clears the catalogue', async change => {
   const { state, render, profiles, post, onCommit } = await setup();
   await pick('Training target', 'DiT · Sound');

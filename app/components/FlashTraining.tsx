@@ -140,7 +140,12 @@ export function FlashTraining({ dataset, state, busy, language, labels, card, co
   </button>;
   const profileField = profiles && <Select<string> label="ACE Music V1 Flash · HOT-Step" inputClassName={control + ' min-w-0 w-full'}
       value={profile} disabled={sending} className="min-w-0"
-      options={profiles.map(p => ({ value: p.id, label: p.label }))} onChange={id => {
+      options={profiles.map(p => {
+        const variant = p.recipe?.variant?.trim();
+        const label = variant && !profiles.some(other => other !== p && other.recipe?.variant?.trim() === variant)
+          ? variant : p.label;
+        return { value: p.id, label };
+      })} onChange={id => {
         choose(id);
         if (prompts && dit && profiles.find(p => p.id === id)?.recipe?.dit_adapter_format !== 'flash-dit-lora-v1') {
           setTarget('lm');
