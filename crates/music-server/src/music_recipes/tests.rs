@@ -923,7 +923,7 @@ fn flash_audio_cpp_uses_one_server_and_the_matching_nvidia_libraries() {
             assert_eq!(servers[0].id, runtime.as_str());
             let revision = runtime.strip_prefix("recipe-acpp-").unwrap()
                 .strip_suffix(&format!("-windows-x86_64-{suffix}")).unwrap();
-            assert!(matches!(revision, "a6aca20a" | "1d8817c4"));
+            assert_eq!(revision, "9ffd5b13");
             assert!(servers[0].url.ends_with(&format!("/server-{revision}/audiocpp-server-win-{suffix}-x64.zip")));
             assert_eq!(servers[0].pick.iter().filter(|name| name.starts_with("ggml-cpu-")).count(), 9);
             let tools = crate::acpp::assets(build)[0];
@@ -1172,9 +1172,8 @@ fn flash_hub_header_and_file_enforce_catalogue_without_restricting_local_inspect
             std::fs::write(&file, flash_bytes(base, factors, 1.0, 1.0)).unwrap();
             assert_eq!(adapter::validate(&tensors, size).unwrap(), dit);
             assert_eq!(flash_adapter_is_dit(&file).unwrap(), dit);
-            let expected = (kind == "lora").then_some((kind, dit));
-            assert_eq!(flash_hub_header(&tensors, size).ok(), expected);
-            assert_eq!(flash_hub_file(&file).ok(), expected);
+            assert_eq!(flash_hub_header(&tensors, size).unwrap(), (kind, dit));
+            assert_eq!(flash_hub_file(&file).unwrap(), (kind, dit));
         }
     }
     let base = "blk.0.attn_q";
