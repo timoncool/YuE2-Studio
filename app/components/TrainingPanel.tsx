@@ -11,6 +11,7 @@ import { failureStrings } from '../i18n/failures';
 import { trainingPanelStrings } from '../i18n/training';
 import { trainingPreparationStrings } from '../i18n/trainingPreparation';
 import { activeTrainingStrings } from '../i18n/activeTraining';
+import { flashPauseStrings } from '../i18n/flashPause';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Play, Plus, RotateCcw, Square, Trash2, Wand2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -1067,6 +1068,7 @@ const LossLine: React.FC<{ steps: TrainingRun['steps'] }> = ({ steps }) => {
 
 const isYue2 = (run: TrainingRun) => run.engine === 'yue2' || run.engine === 'yue2-cpp';
 const isFlashRecording = (run: TrainingRun) => run.engine === 'hotstep' && run.flash_settings?.source === 'recordings';
+const isFlashPaused = (run: TrainingRun) => isFlashRecording(run) && run.status === 'cancelled' && run.code === 'flash_paused';
 const isInterruptedTraining = (run: TrainingRun) => run.status === 'interrupted' && (isYue2(run) || isFlashRecording(run));
 
 /** Trains a stopped or finished run further: the steps it is to reach in
@@ -1078,7 +1080,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => 
   const [starting, setStarting] = useState(false);
   const pending = useRef(false);
   if (from === undefined) {
-    const explain = run.checkpoints.length > 0 || isInterruptedTraining(run);
+    const explain = run.checkpoints.length > 0 || isInterruptedTraining(run) || isFlashPaused(run);
     return run.resume_refused && explain ? <p className="mt-3 text-[11px] leading-4 text-zinc-500">{tt(`trainingResume_${run.resume_refused}`)}</p> : null;
   }
   const suggested = continueTarget(run, from);
@@ -1168,6 +1170,7 @@ const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: ()
     }
   };
   const running = run.status === 'running';
+  const paused = isFlashPaused(run);
   const rvc = run.engine === 'rvc-burn';
   const { language } = useI18n();
   const voiceWords = voiceReplaceStrings[language];
@@ -1204,7 +1207,7 @@ const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: ()
             : (run.engine === 'hotstep' || rvc) ? <>{cap} {t('trainingSteps')}</> : <>{tt(`trainingPresetName_${run.recipe.preset}`)} · {cap} {t('trainingSteps')} · {t('trainingSongsPerStep')}: {Number(run.recipe.grad_accum ?? 1)}</>}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className={`inline-flex items-center gap-1 text-xs font-semibold ${tone}`}>{running && <Loader2 size={12} className="animate-spin" />}{tt(`trainingStatus_${run.status}`)}</span>
+          <span className={`inline-flex items-center gap-1 text-xs font-semibold ${tone}`}>{running && <Loader2 size={12} className="animate-spin" />}{paused ? flashPauseStrings[language].paused : tt(`trainingStatus_${run.status}`)}</span>
           {running ? (
             <button type="button" onClick={() => void cancelRun(run.id).then(onChanged).catch(problem => onError(errorText(problem)))} className={OUTLINE}><X size={13} />{t('trainingStop')}</button>
           ) : (
@@ -1324,7 +1327,7 @@ const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: ()
 
       {!running && <ContinueRun run={run} busy={continueBusy} onChanged={onChanged} onError={onError} />}
 
-      {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} hint={preparationHint(run, language)} /></div>}
+      {!paused && run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} hint={preparationHint(run, language)} /></div>}
       {run.log && run.log.length > 0 && (
         <Disclosure className="mt-2" title={t('trainingLog')}>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-600 dark:bg-black/30 dark:text-zinc-400">{run.log.join('\n')}</pre>
@@ -1549,8 +1552,9 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const shortcuts = state.datasets.flatMap(set => {
     const run = state.active ? activeRun : !dataset ? state.runs.find(entry => entry.dataset_id === set.id) : undefined;
     if (!run || run.dataset_id !== set.id) return [];
-    if (!state.active && !isInterruptedTraining(run)) return [];
-    return [{ set, run }];
+    const paused = isFlashPaused(run);
+    if (!state.active && !paused && !isInterruptedTraining(run)) return [];
+    return [{ set, run, paused }];
   });
   // one step after another: training once there are songs, the result once there was a run
   const steps: { id: Step; label: string; open: boolean }[] = [
@@ -1603,14 +1607,16 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
         )}
       </div>
       {guideOpen && <TrainingGuide onClose={() => setGuideOpen(false)} />}
-      {shortcuts.map(({ set, run }) => (
+      {shortcuts.map(({ set, run, paused }) => (
         <section key={run.id} className={`${CARD} flex flex-wrap items-center justify-between gap-3`}>
           <div className="min-w-0 flex-auto basis-60 [overflow-wrap:anywhere]">
             <p className="text-sm font-semibold text-pink-600 dark:text-pink-300">
-              {state.active ? activeWords.active : activeWords.interrupted}
+              {state.active ? activeWords.active : paused ? flashPauseStrings[language].paused : activeWords.interrupted}
             </p>
             <p id={`training-shortcut-${run.id}`} className="text-sm text-zinc-900 dark:text-white">{set.name} · {run.name}</p>
-            {!state.active && run.resume_step !== undefined && <p className={HINT}>{activeWords.resume.replace('{action}', t('trainingContinue'))}</p>}
+            {!state.active && run.resume_step !== undefined && <p className={HINT}>
+              {(paused ? flashPauseStrings[language].resume : activeWords.resume).replace('{action}', t('trainingContinue'))}
+            </p>}
           </div>
           <SecondaryButton type="button" aria-describedby={`training-shortcut-${run.id}`} onClick={() => {
             setOpenId(set.id);

@@ -252,6 +252,80 @@ it('explains why interrupted Flash recordings cannot resume without a checkpoint
   }
 });
 
+const pausedFlash = {
+  ...flashRecording, name: 'Flash run', status: 'cancelled', code: 'flash_paused',
+  steps: [{ step: 20, loss: 1 }], resume_step: 20,
+};
+
+it('opens a planned Flash pause and resumes to 80 only on request, including after another pause', async () => {
+  let run = pausedFlash;
+  const { host, press, calls, unmount } = await mountTraining(() => Response.json({ ...baseState, runs: [run] }));
+  const posts = () => calls.filter(call => call.init?.method === 'POST');
+  try {
+    expect(host.textContent).toContain('Paused');
+    expect(host.textContent).toContain('trainingContinue');
+    expect(host.textContent).not.toContain('After a restart');
+    expect(host.textContent).not.toContain('Training interrupted');
+    await press('Open result');
+    expect(document.activeElement?.id).toBe('training-run-flash');
+    expect(host.textContent).toContain('Paused');
+    expect(host.textContent).not.toContain('trainingStatus_cancelled');
+    expect(host.textContent).not.toContain('trainingInterruptedAt');
+    expect(host.querySelector('input')?.placeholder).toBe('80');
+    expect(posts()).toHaveLength(0);
+    run = { ...pausedFlash, status: 'running' };
+    await press('trainingContinue');
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].url).toBe('/v1/training/runs/flash/continue');
+    expect(JSON.parse(String(posts()[0].init?.body))).toEqual({ steps: 80 });
+    expect(host.textContent).toContain('trainingStatus_running');
+    expect(host.textContent).not.toContain('Paused');
+    run = { ...pausedFlash, resume_step: 40, steps: [{ step: 40, loss: 1 }] };
+    await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+    expect(host.textContent).toContain('Paused');
+    expect(host.querySelector('input')?.placeholder).toBe('80');
+    expect(posts()).toHaveLength(1);
+    await press('trainingContinue');
+    expect(posts()).toHaveLength(2);
+    expect(JSON.parse(String(posts()[1].init?.body))).toEqual({ steps: 80 });
+  } finally {
+    await unmount();
+  }
+});
+
+it('explains a missing Flash pair without offering continuation or reporting a failure', async () => {
+  const run = { ...pausedFlash, resume_step: undefined, resume_refused: 'no_checkpoint', error: 'cancelled' };
+  const { host, press, calls, unmount } = await mountTraining({ ...baseState, runs: [run] });
+  try {
+    expect(host.textContent).toContain('Paused');
+    expect(host.textContent).not.toContain('trainingContinue');
+    await press('Open result');
+    expect(host.textContent).toContain('trainingResume_no_checkpoint');
+    expect(host.textContent).not.toContain('trainingContinue');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  { code: undefined },
+  { flash_settings: { source: 'prompts' } },
+  { engine: 'yue2-cpp' },
+])('keeps ordinary cancellation for runs outside planned Flash recording pauses: %j', async patch => {
+  const { host, press, unmount } = await mountTraining({ ...baseState, runs: [{ ...pausedFlash, ...patch }] });
+  try {
+    expect(host.textContent).not.toContain('Open result');
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    expect(host.textContent).toContain('trainingStatus_cancelled');
+    expect(host.textContent).not.toContain('Paused');
+  } finally {
+    await unmount();
+  }
+});
+
 it('checks Flash recording targets against the saved step and exclusive limit for Enter and clicks', async () => {
   const run = { ...flashRecording, resume_step: 20, steps: [{ step: 24, loss: 1 }] };
   const { host, press, calls, unmount } = await mountTraining({ ...baseState, runs: [run] });
