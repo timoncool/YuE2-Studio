@@ -9,16 +9,18 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 case "$target" in
   ace-server)
     engine=hotstep
-    repo=scragnog/HOT-Step-CPP
-    commit=d8a79c3ea2a1b345071febf7ef7371dd2fb300d6
-    ggml=13b275b646ac6feaaa83ce33f8aab3cf8cde8a4c ;;
+    repo=timoncool/HOT-Step-CPP
+    commit=b31997c16c465af2a1209a70c418b386e22ecf0a
+    ggml=dde444ea49fc4345722f44aaec85252f88b00e68 ;;
   am-server)
     engine=acemusic
-    repo=ServeurpersoCom/acemusic.cpp
-    commit=8f5717dcf6bf5ed5412c89505e5933802a1e57da
+    repo=timoncool/acemusic.cpp
+    commit=bec15d1a593320d754fc6e9d919b3f5202c1d254
     ggml=9b044a1dabb929ba14444fab3fdff5ddebe067ee ;;
   *) exit 2 ;;
 esac
+jobs=${YUE_BUILD_JOBS-$(getconf _NPROCESSORS_ONLN)}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo 'YUE_BUILD_JOBS must be a positive integer' >&2; exit 2; }
 case "$(uname -sm):$backend" in
   'Darwin arm64:metal') platform=macos-arm64 ;;
   'Linux x86_64:cpu'|'Linux x86_64:vulkan'|'Linux x86_64:cuda13'|'Linux x86_64:cuda12'|'Linux x86_64:cuda12-volta')
@@ -133,7 +135,7 @@ if [[ $backend != metal ]]; then
         sed -n 's/^build \(ggml-cpu-[a-z0-9_]*\): phony.*/\1/p' "$build/build.ninja" | sort -u)
     [[ " ${targets[*]} " == *" ggml-cpu-x64 "* && " ${targets[*]} " == *" ggml-cpu-haswell "* ]]
 fi
-cmake --build "$build" --target "${targets[@]}" --parallel "$(getconf _NPROCESSORS_ONLN)"
+cmake --build "$build" --target "${targets[@]}" --parallel "$jobs"
 stage=$(mktemp -d "$out/.$base.XXXXXXXX")
 install -m 755 "$build/$target" "$stage/$target"
 if [[ $backend == metal ]]; then
