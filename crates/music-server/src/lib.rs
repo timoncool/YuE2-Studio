@@ -2451,6 +2451,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/music/recipes/{engine}/profiles", get(music_recipes::native_profiles))
         .route("/v1/music/recipes/{engine}/install", post(music_recipes::install_native).delete(music_recipes::cancel_native))
         .route("/v1/music/recipes/acemusic-cpp/tokenize", post(music_recipes::tokenize_recording))
+        .route("/v1/music/recipes/{engine}/compose", post(music_recipes::compose))
         .route("/v1/music/native/hotstep/install", post(hotstep_cover::install).delete(hotstep_cover::cancel_install))
         .route("/v1/music/native/hotstep/{model}/install", post(music_recipes::install_hotstep))
         .route("/v1/music/native/hotstep/recipes/install", post(music_recipes::install_named))

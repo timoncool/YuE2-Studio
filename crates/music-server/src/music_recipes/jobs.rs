@@ -856,7 +856,7 @@ fn open_native_adapter(_: &FsPath) -> anyhow::Result<std::fs::File> {
 }
 
 impl Payload {
-    async fn prepare_adapter(
+    pub(super) async fn prepare_adapter(
         &mut self, recipe: &Recipe, models: &FsPath,
     ) -> anyhow::Result<(PathBuf, Option<tempfile::TempDir>)> {
         let name = self.body["adapter"].as_str().context("Invalid adapter")?;
