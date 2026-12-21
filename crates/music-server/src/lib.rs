@@ -953,8 +953,19 @@ fn with_elapsed(mut run: Value) -> Value {
 #[derive(Debug, Clone, Serialize)]
 struct CompletedSong {
     id: String,
+    #[serde(serialize_with = "serialize_completed_song")]
     song: library::Song,
     audio_url: String,
+}
+
+fn serialize_completed_song<S: serde::Serializer>(song: &library::Song, serializer: S) -> Result<S::Ok, S::Error> {
+    // Even when the engine omits source_tokens, the continuation stream contains the prefix.
+    if song.generation_settings.get("artist_reference").is_some()
+        || song.replay_request.as_ref().is_some_and(|replay| replay.get("source_tokens").is_some())
+    {
+        return listed_song(song).map_err(<S::Error as serde::ser::Error>::custom)?.serialize(serializer);
+    }
+    song.serialize(serializer)
 }
 
 #[derive(Debug, Serialize)]
@@ -16790,18 +16801,11 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, error))),
     };
     if let Some(reference) = &request.artist_reference {
-        match artist_source_tokens(&state.library, reference) {
-            Ok(tokens) => {
-                body["source_tokens"] = Value::String(tokens);
-                // The supplied prefix is already sliced. No replay stream or score
-                // is supplied, so the pinned engine generates on from it with cot off.
-                body["source_start"] = Value::from(0.0);
-                body["source_end"] = Value::from(-1.0);
-                body["cot"] = Value::from("off");
-                body["artist_reference"] = serde_json::to_value(reference).unwrap_or(Value::Null);
-            }
-            Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, error))),
-        }
+        // The prefix is already sliced. Keep only the reference in local settings for retry.
+        body["source_start"] = Value::from(0.0);
+        body["source_end"] = Value::from(-1.0);
+        body["cot"] = Value::from("off");
+        body["artist_reference"] = serde_json::json!(reference);
     }
     if let Some(style) = trained_style(&state.adapters, &request) {
         body["style"] = Value::String(style);
@@ -16834,10 +16838,23 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         _ => None,
     };
     let stored_request = serde_json::to_value(&request).unwrap_or(Value::Null);
+    let mut submission = engine_submission(&body);
+    let reference_engine = if let Some(reference) = &request.artist_reference {
+        match artist_source_tokens(&state.library, reference, managed_artist_tokenizer(&state)).await {
+            Ok((tokens, engine)) => {
+                submission["source_tokens"] = Value::String(tokens);
+                engine
+            }
+            Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, error))),
+        }
+    } else {
+        None
+    };
     if generation_is_paused(&state).await {
         return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, SongError::EngineRefused("Resume generation before submitting another song.".into()))));
     }
-    match state.music_server.submit(engine_submission(&body)).await {
+    let engine = reference_engine.as_ref().unwrap_or(&state.music_server);
+    match engine.submit(submission).await {
         Ok(remote) => {
             if let Some(config) = vocal_config {
                 body["vocal_separator"] = serde_json::json!(config);
@@ -16879,7 +16896,8 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
             (StatusCode::ACCEPTED, Json(job))
         }
         Err(error) => {
-            let job = failed_request_job(request, engine_id, SongError::EngineRefused(error.to_string()));
+            let reason = if reference_engine.is_some() { "YuE2 refused the artist continuation.".into() } else { error.to_string() };
+            let job = failed_request_job(request, engine_id, SongError::EngineRefused(reason));
             state.jobs.write().await.insert(job.id.clone(), job.clone());
             (StatusCode::SERVICE_UNAVAILABLE, Json(job))
         }
@@ -18811,10 +18829,15 @@ fn validate_mp3_bitrate(bitrate: u32) -> Result<(), String> {
     }
 }
 
-fn artist_token_section(tokens: &str, start: u32, length: u32) -> Result<String, String> {
+fn validate_artist_section(start: u32, length: u32) -> Result<(), String> {
     if start > 360 || !(5..=30).contains(&length) {
         return Err("Choose a reference section of 5–30 seconds.".into());
     }
+    Ok(())
+}
+
+fn artist_token_section(tokens: &str, start: u32, length: u32) -> Result<String, String> {
+    validate_artist_section(start, length)?;
     // Native semantic codes are sampled at 25 Hz. Do not silently clamp an
     // out-of-range section or reinterpret another engine's audio codes.
     let codes: Vec<&str> = tokens.split(',').map(str::trim).collect();
@@ -18827,16 +18850,138 @@ fn artist_token_section(tokens: &str, start: u32, length: u32) -> Result<String,
         .ok_or_else(|| "The reference section exceeds the stored song. Choose an earlier or shorter section.".into())
 }
 
-fn artist_source_tokens(library: &library::Library, reference: &YueArtistReference) -> Result<String, String> {
-    let song = library.get_song(&reference.song_id).map_err(|error| error.to_string())?
-        .ok_or_else(|| "The artist reference song is missing.".to_string())?;
-    if song.engine_id != PRIMARY_MUSIC_ENGINE_ID || library::is_trashed(&song) {
-        return Err("The reference must be an existing, non-trashed native YuE2 song.".into());
+async fn managed_artist_tokenizer(state: &AppState) -> Result<EngineClient, String> {
+    let location = engine_location(state.engine_options.read().await.clone(), None);
+    if location.configured_executable.is_some() {
+        return Err("Audio references require the bundled YuE2 engine.".into());
+    }
+    let (port, tokenizer_loaded) = {
+        let mut supervisor = state.engine.lock().await;
+        let engine = supervisor.as_mut().ok_or("Start the local YuE2 engine to use an audio reference.")?;
+        if !engine.process_alive() || engine.is_paused() || engine.config().host != "127.0.0.1" {
+            return Err("Audio references require a running local YuE2 engine.".into());
+        }
+        (engine.config().port, engine.config().models.tokenizer.is_some())
+    };
+    artist_tokenizer_client(&state.music_server.base_url, port, tokenizer_loaded)
+}
+
+fn artist_tokenizer_client(server_url: &str, port: u16, tokenizer_loaded: bool) -> Result<EngineClient, String> {
+    if !tokenizer_loaded {
+        return Err("Load the YuE2 audio tokenizer to use a recording as a reference.".into());
+    }
+    let base_url = format!("http://127.0.0.1:{port}");
+    if server_url != base_url {
+        return Err("Audio references require the managed local YuE2 address.".into());
+    }
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .pool_max_idle_per_host(0)
+        .build().map_err(|_| "Could not prepare the local audio tokenizer.")?;
+    Ok(EngineClient { base_url, http, health_cache: Default::default() })
+}
+
+async fn tokenize_artist_audio(engine: &EngineClient, wav: Vec<u8>, length: u32, limit: std::time::Duration) -> Result<String, String> {
+    use std::time::Duration;
+    use serde_json::Map;
+
+    let mut active = None;
+    let tokenize = async {
+        let audio = reqwest::multipart::Part::bytes(wav).file_name("reference.wav");
+        let response = engine.http.post(engine.url("/tokenize"))
+            .multipart(reqwest::multipart::Form::new().part("audio", audio))
+            .send().await.map_err(|_| "Could not reach the local YuE2 audio tokenizer.")?;
+        let submitted: Map<String, Value> = engine.json_response(response).await
+            .map_err(|_| "The local YuE2 engine did not accept audio tokenization.")?;
+        let id = submitted.get("id").and_then(Value::as_str).filter(|id| !id.trim().is_empty())
+            .ok_or("The audio tokenizer returned no job ID.")?;
+        active = Some(id.to_owned());
+        loop {
+            let request = engine.http.get(engine.url("/job")).query(&[("id", id)]);
+            let response = engine.send(request, true).await.map_err(|_| "Could not check audio tokenization.")?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Err("The audio tokenization job is missing.".into());
+            }
+            let job: Map<String, Value> = engine.json_response(response).await.map_err(|_| "Invalid audio tokenization status.")?;
+            match job.get("status").and_then(Value::as_str).ok_or("Missing audio tokenization status.")? {
+                "running" => tokio::time::sleep(Duration::from_millis(200)).await,
+                "done" => break,
+                "failed" => return Err("YuE2 could not tokenize the reference audio.".into()),
+                "cancelled" => return Err("Audio tokenization was cancelled.".into()),
+                _ => return Err("Unknown audio tokenization status.".into()),
+            }
+        }
+        active = None;
+        let result = engine.result(id).await.map_err(|_| "Could not read the audio tokenization result.")?;
+        let tokens: Map<String, Value> = serde_json::from_slice(&result.body).map_err(|_| "Invalid audio tokenization result.")?;
+        let codes = tokens.get("codes").and_then(Value::as_str).ok_or("Missing audio tokenization codes.")?;
+        if codes.split(',').count() != length as usize * SEMANTIC_FRAMES_PER_SECOND as usize {
+            return Err("YuE2 returned the wrong number of audio tokens.".into());
+        }
+        artist_token_section(codes, 0, length)
+    };
+    match tokio::time::timeout(limit, tokenize).await {
+        Ok(result) => result,
+        Err(_) => {
+            if let Some(id) = active {
+                if !matches!(tokio::time::timeout(Duration::from_secs(2), engine.cancel(&id)).await, Ok(Ok(_))) {
+                    return Err("Audio tokenization timed out and cancellation was not confirmed.".into());
+                }
+            }
+            Err("Audio tokenization timed out.".into())
+        }
+    }
+}
+
+async fn artist_source_tokens(
+    library: &library::Library,
+    reference: &YueArtistReference,
+    tokenizer: impl std::future::Future<Output = Result<EngineClient, String>>,
+) -> Result<(String, Option<EngineClient>), String> {
+    let load_song = || -> Result<library::Song, String> {
+        let song = library.get_song(&reference.song_id).map_err(|_| "Could not read the artist reference song.")?
+            .ok_or("The artist reference song is missing.")?;
+        if library::is_trashed(&song) {
+            return Err("Restore the artist reference song from the bin first.".into());
+        }
+        Ok(song)
+    };
+    let song = load_song()?;
+    if song.source == "audio_import" && song.engine_id == "imported-audio" {
+        let start = reference.start_seconds;
+        let length = reference.length_seconds;
+        validate_artist_section(start, length)?;
+        let path = library.media_path_for_song(&song).ok_or("The reference audio is missing from the library.")?;
+        let (path, wav) = tokio::task::spawn_blocking(move || {
+            let audio = audio_pcm::decode_stereo(&path).map_err(|_| "Could not decode the reference audio.")?;
+            let first = start as usize * audio.rate as usize;
+            let end = (start + length) as usize * audio.rate as usize;
+            if end > audio.frames() {
+                return Err("The reference section exceeds the recording. Choose an earlier or shorter section.");
+            }
+            let section = audio_post::Stereo::new(audio.left[first..end].to_vec(), audio.right[first..end].to_vec(), audio.rate);
+            let wav = audio_pcm::wav24_bytes(&section).map_err(|_| "Could not encode the reference section.")?;
+            Ok((path, wav))
+        }).await.map_err(|_| "Could not prepare the reference section.")??;
+        let engine = tokenizer.await?;
+        // The engine lease does not prevent library edits while decoding or waiting for the engine.
+        let current = load_song()?;
+        if current.source != song.source || current.engine_id != song.engine_id || current.audio_path != song.audio_path
+            || library.media_path_for_song(&current).as_ref() != Some(&path) {
+            return Err("The reference recording changed. Choose the section again.".into());
+        }
+        let tokens = tokenize_artist_audio(&engine, wav, length, std::time::Duration::from_secs(120)).await?;
+        return Ok((tokens, Some(engine)));
+    }
+    if song.engine_id != PRIMARY_MUSIC_ENGINE_ID || song.source == "audio_import" {
+        return Err("Choose a native YuE2 song or a local audio import as the reference.".into());
     }
     let tokens = song.audio_codes.as_ref().and_then(Value::as_str)
         .or_else(|| song.replay_request.as_ref().and_then(|replay| replay.get("semantic_tokens")).and_then(Value::as_str))
         .ok_or_else(|| "The reference song has no native YuE2 semantic codes.".to_string())?;
-    artist_token_section(tokens, reference.start_seconds, reference.length_seconds)
+    let tokens = artist_token_section(tokens, reference.start_seconds, reference.length_seconds)?;
+    Ok((tokens, None))
 }
 
 fn validate_semantic_tokens(tokens: &str) -> Result<(), String> {
@@ -23333,6 +23478,281 @@ mod tests {
         assert!(artist_token_section(&codes, 38, 5).is_err());
         assert!(artist_token_section(&codes, 0, 4).is_err());
         assert!(artist_token_section("32768,2", 0, 5).is_err());
+    }
+
+    async fn artist_tokenizer_mock(app: Router) -> (EngineClient, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let engine = artist_tokenizer_client(&format!("http://{address}"), address.port(), true).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (engine, server)
+    }
+
+    #[tokio::test]
+    async fn artist_reference_uploads_only_the_selected_stereo_section_once() {
+        use serde_json::json;
+        use std::sync::atomic::AtomicUsize;
+
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let mut left = vec![0.875; 56_000];
+        let mut right = vec![-0.875; 56_000];
+        left[8_000..48_000].fill(0.25);
+        right[8_000..48_000].fill(-0.5);
+        let song = library.import_audio_song(library::AudioImportInput {
+            title: "Private recording".into(), caption: String::new(), lyrics: String::new(),
+            metadata: Value::Null, generation_settings: Value::Null, engine_id: "imported-audio".into(),
+            profile_id: None, source: "audio_import".into(), audio_extension: "wav".into(),
+            audio: audio_pcm::wav_f32_bytes(&audio_post::Stereo::new(left, right, 8_000)).unwrap(),
+        }).unwrap().song;
+        let reference = YueArtistReference { song_id: song.id.clone(), start_seconds: 1, length_seconds: 5 };
+        for (start_seconds, length_seconds) in [(361, 5), (0, 4), (0, 31), (3, 5)] {
+            let invalid = YueArtistReference { start_seconds, length_seconds, ..reference.clone() };
+            assert!(artist_source_tokens(&library, &invalid, async { panic!("invalid section reached tokenizer") }).await.is_err());
+        }
+
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let sent = submissions.clone();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let checked = polls.clone();
+        let app = Router::new()
+            .route("/tokenize", post(move |mut form: Multipart| async move {
+                sent.fetch_add(1, Ordering::SeqCst);
+                let field = form.next_field().await.unwrap().unwrap();
+                assert_eq!(field.name(), Some("audio"));
+                assert_eq!(field.file_name(), Some("reference.wav"));
+                let bytes = field.bytes().await.unwrap();
+                assert!(form.next_field().await.unwrap().is_none());
+                let expected = audio_post::Stereo::new(vec![0.25; 40_000], vec![-0.5; 40_000], 8_000);
+                assert!(bytes.as_ref() == audio_pcm::wav24_bytes(&expected).unwrap().as_slice());
+                Json(json!({"id": "audio&1"}))
+            }))
+            .route("/job", get(move |Query(query): Query<HashMap<String, String>>| async move {
+                assert_eq!(query["id"], "audio&1");
+                if let Some(result) = query.get("result") {
+                    assert_eq!(result, "1");
+                    assert_eq!(checked.load(Ordering::SeqCst), 2);
+                    let codes = (0..125).map(|code| code.to_string()).collect::<Vec<_>>().join(",");
+                    Json(json!({"codes": codes}))
+                } else if checked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Json(json!({"status": "running"}))
+                } else {
+                    Json(json!({"status": "done"}))
+                }
+            }));
+        let (engine, server) = artist_tokenizer_mock(app).await;
+        let (codes, private_engine) = artist_source_tokens(&library, &reference, async { Ok(engine) }).await.unwrap();
+        server.abort();
+        assert!(private_engine.is_some());
+        assert_eq!(submissions.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load(Ordering::SeqCst), 2);
+        assert_eq!(codes.split(',').count(), 125);
+        assert_eq!(codes.split(',').next(), Some("0"));
+        assert_eq!(codes.split(',').next_back(), Some("124"));
+        library.set_song_trashed(&song.id, true, None).unwrap();
+        assert!(artist_source_tokens(&library, &reference, async { panic!("trashed song reached tokenizer") }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn artist_reference_rechecks_the_import_after_decoding_before_any_upload() {
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let original = library.media_dir().join("original.wav");
+        let audio = audio_post::Stereo::new(vec![0.25; 40_000], vec![-0.5; 40_000], 8_000);
+        let song = library.import_audio_song(library::AudioImportInput {
+            title: "Recording".into(), caption: String::new(), lyrics: String::new(),
+            metadata: json!({"original_audio_path": original}), generation_settings: Value::Null, engine_id: "imported-audio".into(),
+            profile_id: None, source: "audio_import".into(), audio_extension: "wav".into(),
+            audio: audio_pcm::wav24_bytes(&audio).unwrap(),
+        }).unwrap().song;
+        audio_pcm::write_wav24(&original, &audio).unwrap();
+        let reference = YueArtistReference { song_id: song.id.clone(), start_seconds: 0, length_seconds: 5 };
+        let uploaded = Arc::new(AtomicBool::new(false));
+        let sent = uploaded.clone();
+        let app = Router::new().route("/tokenize", post(move || async move {
+            sent.store(true, Ordering::SeqCst);
+            StatusCode::BAD_REQUEST
+        }));
+        let (engine, server) = artist_tokenizer_mock(app).await;
+        for change in ["version", "trash", "delete"] {
+            let mut changed = false;
+            let result = artist_source_tokens(&library, &reference, async {
+                if change == "version" {
+                    library.select_song_version(&song.id, "original").unwrap().unwrap();
+                } else {
+                    library.set_song_trashed(&song.id, true, None).unwrap().unwrap();
+                    if change == "delete" {
+                        library.purge_trashed_song(&song.id, |_, _| Ok(())).unwrap();
+                    }
+                }
+                changed = true;
+                Ok(engine.clone())
+            }).await;
+            assert!(changed, "decode must finish before {change}");
+            assert!(result.is_err(), "{change}");
+            assert!(!uploaded.load(Ordering::SeqCst), "{change}");
+            if change == "trash" {
+                library.set_song_trashed(&song.id, false, None).unwrap().unwrap();
+            }
+        }
+        assert!(library.get_song(&song.id).unwrap().is_none());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn artist_reference_native_codes_need_no_audio_or_engine_and_other_sources_fail() {
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let mut reference = YueArtistReference { song_id: "missing".into(), start_seconds: 1, length_seconds: 5 };
+        assert!(artist_source_tokens(&library, &reference, async { panic!("missing song reached tokenizer") }).await.is_err());
+        let codes = (0..150).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+        for (source, engine) in [("generated", PRIMARY_MUSIC_ENGINE_ID), ("generated", "other"), ("audio_import", "other"),
+            ("manual", "imported-audio"), ("audio_import", PRIMARY_MUSIC_ENGINE_ID)] {
+            reference.song_id = library.create_song(serde_json::from_value(json!({
+                "title": "Track", "source": source, "engine_id": engine, "audio_codes": codes
+            })).unwrap()).unwrap().id;
+            let result = artist_source_tokens(&library, &reference, async { panic!("no recording to tokenize") }).await;
+            if engine == PRIMARY_MUSIC_ENGINE_ID && source == "generated" {
+                let (section, private_engine) = result.unwrap();
+                assert_eq!(section, artist_token_section(&codes, 1, 5).unwrap());
+                assert!(private_engine.is_none());
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn artist_reference_requires_tokenizer_and_exact_loopback_address() {
+        assert!(artist_tokenizer_client("http://127.0.0.1:18087", 18087, false).is_err());
+        for url in ["https://example.org", "http://127.0.0.1:18088", "http://127.0.0.1:18087/other", "http://127.0.0.1:18087@example.org"] {
+            assert!(artist_tokenizer_client(url, 18087, true).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn artist_reference_rejects_redirects_refusals_and_invalid_jobs_without_disclosing_the_response() {
+        use serde_json::json;
+        for case in [
+            "redirect", "unsupported", "empty", "missing", "failed", "cancelled", "unknown", "bad_json", "short", "long", "invalid",
+            "id_array", "status_array", "codes_array",
+        ] {
+            let redirected = Arc::new(AtomicBool::new(false));
+            let followed = redirected.clone();
+            let app = Router::new()
+                .route("/tokenize", post(move || async move {
+                    match case {
+                        "redirect" => axum::response::Redirect::temporary("/other").into_response(),
+                        "unsupported" => (StatusCode::NOT_FOUND, "private detail").into_response(),
+                        "empty" => Json(json!({"id": " "})).into_response(),
+                        "id_array" => Json(json!(["job"])).into_response(),
+                        _ => Json(json!({"id": "job"})).into_response(),
+                    }
+                }))
+                .route("/other", post(move || async move {
+                    followed.store(true, Ordering::SeqCst);
+                    Json(json!({"id": "job"}))
+                }))
+                .route("/job", get(move |Query(query): Query<HashMap<String, String>>| async move {
+                    if query.contains_key("result") {
+                        let codes = match case {
+                            "bad_json" => return "private detail".into_response(),
+                            "codes_array" => return Json(json!([vec!["1"; 125].join(",")])).into_response(),
+                            "short" => vec!["1"; 124].join(","),
+                            "long" => vec!["1"; 126].join(","),
+                            "invalid" => vec!["32768"; 125].join(","),
+                            _ => vec!["1"; 125].join(","),
+                        };
+                        return Json(json!({"codes": codes})).into_response();
+                    }
+                    let status = match case {
+                        "missing" => return StatusCode::NOT_FOUND.into_response(),
+                        "status_array" => return Json(json!(["done"])).into_response(),
+                        "failed" | "cancelled" | "unknown" => case,
+                        _ => "done",
+                    };
+                    Json(json!({"status": status, "error": "private detail"})).into_response()
+                }));
+            let (engine, server) = artist_tokenizer_mock(app).await;
+            let error = tokenize_artist_audio(&engine, vec![0], 5, Duration::from_secs(5)).await.unwrap_err();
+            server.abort();
+            assert!(!redirected.load(Ordering::SeqCst));
+            assert!(!error.contains("private detail") && !error.contains("32768"), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn artist_reference_timeout_cancels_only_the_submitted_job() {
+        use serde_json::json;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let confirmed = cancelled.clone();
+        let app = Router::new()
+            .route("/tokenize", post(|| async { Json(json!({"id": "reference&1"})) }))
+            .route("/job", get(|| async { Json(json!({"status": "running"})) })
+                .post(move |Query(query): Query<HashMap<String, String>>| async move {
+                    assert_eq!(query["id"], "reference&1");
+                    assert_eq!(query["cancel"], "1");
+                    confirmed.store(true, Ordering::SeqCst);
+                    Json(json!({"status": "cancelled"}))
+                }));
+        let (engine, server) = artist_tokenizer_mock(app).await;
+        let error = tokenize_artist_audio(&engine, vec![0], 5, Duration::from_secs(1)).await.unwrap_err();
+        server.abort();
+        assert!(error.contains("timed out"));
+        assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn artist_reference_completed_job_keeps_replay_private_in_both_song_fields() {
+        use serde_json::json;
+        let settings = json!({"artist_reference": {"song_id": "local", "start_seconds": 1, "length_seconds": 5}});
+        let mut job = queued_not_configured_job(CreateMusicJobRequest::default(), PRIMARY_MUSIC_ENGINE_ID.into());
+        job.status = MusicJobStatus::Completed;
+        job.phase = MusicJobPhase::Completed;
+        job.dispatch = MusicJobDispatch::Local;
+        job.generation_settings = settings.clone();
+        for replay in [
+            json!({"source_tokens": "31001,31002", "semantic_tokens": "31001,31002,7"}),
+            json!({"semantic_tokens": "31001,31002,7"}),
+        ] {
+            let song = library::Song {
+                id: "take".into(), title: "Continuation".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
+                metadata: Value::Null, generation_settings: settings.clone(), engine_id: PRIMARY_MUSIC_ENGINE_ID.into(), profile_id: None,
+                replay_request: Some(replay.clone()), audio_codes: Some(replay["semantic_tokens"].clone()),
+                source: "local_generation".into(), created_at: String::new(), updated_at: String::new(),
+            };
+            let completed = CompletedSong { id: song.id.clone(), song, audio_url: "/v1/library/media/take".into() };
+            job.song = Some(completed.clone());
+            job.songs = vec![completed];
+
+            let public = serde_json::to_value(&job).unwrap();
+            assert!(!public.to_string().contains("31001,31002"));
+            for take in [&public["song"], &public["songs"][0]] {
+                assert_eq!(take["audio_url"], "/v1/library/media/take");
+                assert_eq!(take["song"]["generation_settings"], settings);
+                assert_eq!(take["song"]["replay_available"], true);
+                assert!(take["song"].get("replay_request").is_none());
+                assert!(take["song"].get("audio_codes").is_none());
+            }
+            assert_eq!(job.song.as_ref().unwrap().song.replay_request.as_ref(), Some(&replay));
+            assert_eq!(job.songs[0].song.audio_codes.as_ref(), Some(&replay["semantic_tokens"]));
+        }
+    }
+
+    #[test]
+    fn engine_submission_sends_only_the_artist_prefix_and_not_the_library_reference() {
+        let body = serde_json::json!({
+            "artist_reference": {"song_id": "local", "start_seconds": 1, "length_seconds": 5},
+            "source_tokens": vec!["1"; 125].join(","), "source_start": 0.0, "source_end": -1.0, "cot": "off"
+        });
+        let submission = engine_submission(&body);
+        assert!(submission.get("artist_reference").is_none());
+        assert_eq!(body["artist_reference"]["song_id"], "local");
+        for field in ["source_tokens", "source_start", "source_end", "cot"] {
+            assert_eq!(submission[field], body[field]);
+        }
     }
 
     #[test]
