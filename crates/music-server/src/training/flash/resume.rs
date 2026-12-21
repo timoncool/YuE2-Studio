@@ -76,6 +76,7 @@ impl Training {
         );
         let flash = run.flash_settings.as_mut().context("Missing Flash settings")?;
         flash.settings.steps = steps;
+        flash.settings.pause_at = 0;
         run.recipe.steps = steps;
         run.status = RunStatus::Running;
         run.stage = None;
@@ -263,15 +264,28 @@ mod tests {
 
     #[test]
     fn flash_resume_run_native_arguments_and_history() -> Result<()> {
-        for target in [Target::Lm, Target::Dit] {
+        for (target, pause_at) in [
+            (Target::Lm, 0), (Target::Dit, 0),
+            (Target::Lm, 1), (Target::Dit, 1),
+            (Target::Lm, 3), (Target::Dit, 3),
+        ] {
             let temp = tempfile::tempdir()?;
             let training = Training::new(temp.path(), "hotstep");
-            let (run, dir) = fixture(&training, target)?;
+            let (mut run, dir) = fixture(&training, target)?;
+            if pause_at != 0 {
+                let settings = &mut run.flash_settings.as_mut().unwrap().settings;
+                settings.steps = 4;
+                settings.pause_at = pause_at;
+                run.status = RunStatus::Cancelled;
+                run.code = (pause_at == 1).then(|| "flash_paused".into());
+                training.save_run(&run)?;
+            }
             let file = dir.join("dataset.json");
             let output = dir.join("flash-output");
             let root = dir.join("corpus");
             let mut flash = run.flash_settings.clone().unwrap();
             flash.settings.steps = 2;
+            flash.settings.pause_at = 0;
             let fresh = |out: &Path| flash.settings.stage(&file, &file, &root, out, 1, flash.source, &run.trigger);
             assert!(fresh(&output).is_err());
             let mut expected = fresh(&dir.join("new"))?;
@@ -280,12 +294,14 @@ mod tests {
             let (from, stage) = resume_stage(&dir, &run, run.trainer.as_ref().unwrap(), 2, &file, &file)?;
             assert_eq!(stage.id, if target == Target::Lm { TRAIN } else { DIT_TRAIN });
             assert_eq!(stage.args, expected.args);
+            assert!(!stage.args.iter().any(|arg| arg == "--pause-at"));
             assert_eq!(from, 1);
             assert_eq!(training.flash_resume_step(&run)?, from);
             let resumed = training.save_flash_resume(&run, from, 2)?;
             assert!(training.flash_resume_step(&resumed).is_err());
             let saved = training.run(&run.id)?;
             assert!(matches!(saved.status, RunStatus::Running));
+            assert!(saved.code.is_none());
             assert!(saved.stage.is_none() && saved.finished_at.is_none());
             assert_eq!(saved.stages, [stage.id]);
             assert_eq!(saved.recipe.steps, 2);

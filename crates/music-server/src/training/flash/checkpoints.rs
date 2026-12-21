@@ -129,6 +129,7 @@ pub(super) fn resume_inputs(
     ensure!(!flash.profile.trim().is_empty(), "Missing Flash model profile");
     flash.settings.validate(super::Source::Recordings)?;
     let mut settings = flash.settings.clone();
+    settings.pause_at = 0;
     settings.steps = steps;
     settings.validate(super::Source::Recordings)?;
 
@@ -371,6 +372,55 @@ mod tests {
         ]});
         fs::write(root.join("dataset.json"), dataset.to_string())?;
         Ok((run, trainer))
+    }
+
+    #[test]
+    fn flash_pause_requires_the_exact_latest_pair() -> Result<()> {
+        for target in [Target::Lm, Target::Dit] {
+            let temp = tempfile::tempdir()?;
+            let training = crate::training::Training::new(temp.path(), "hotstep");
+            let dir = training.run_dir("flash-test")?;
+            fs::create_dir_all(&dir)?;
+            let (mut run, _) = resume_fixture(&dir, target)?;
+            run.status = RunStatus::Running;
+            run.finished_at = None;
+            run.flash_settings.as_mut().unwrap().settings.pause_at = 250;
+            training.save_run(&run)?;
+            for step in [249, 251] {
+                assert!(training.save_flash_pause(&run.id, target, step).is_err());
+                assert!(training.run(&run.id)?.code.is_none());
+            }
+            let adapter = dir.join("flash-output/adapter-step000250.safetensors");
+            let missing = dir.join("missing.safetensors");
+            fs::rename(&adapter, &missing)?;
+            assert!(training.save_flash_pause(&run.id, target, 250).is_err());
+            assert!(training.run(&run.id)?.code.is_none());
+            fs::rename(missing, &adapter)?;
+            training.save_flash_pause(&run.id, target, 250)?;
+            let saved = training.run(&run.id)?;
+            assert_eq!(saved.code.as_deref(), Some("flash_paused"));
+            assert_eq!(saved.flash_settings.unwrap().settings.pause_at, 250);
+            assert!(saved.installed.is_empty() && saved.output_adapter.is_none());
+            assert_eq!(fs::read(adapter)?, b"adapter");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_validates_then_discards_the_original_pause() -> Result<()> {
+        for target in [Target::Lm, Target::Dit] {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path();
+            let (mut run, trainer) = resume_fixture(root, target)?;
+            run.status = RunStatus::Cancelled;
+            run.flash_settings.as_mut().unwrap().settings.pause_at = 500;
+            assert!(resume_inputs(root, &run, &trainer, 600).is_err());
+            run.flash_settings.as_mut().unwrap().settings.pause_at = 400;
+            let inputs = resume_inputs(root, &run, &trainer, 300)?;
+            assert_eq!((inputs.from, inputs.settings.steps, inputs.settings.pause_at), (250, 300, 0));
+            assert_eq!(run.flash_settings.unwrap().settings.pause_at, 400);
+        }
+        Ok(())
     }
 
     #[test]

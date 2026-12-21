@@ -132,6 +132,8 @@ pub struct Settings {
     pub lr: f32,
     pub wd: f32,
     pub steps: u32,
+    #[serde(skip_serializing_if = "pause_disabled")]
+    pub pause_at: u32,
     pub save_every: u32,
     pub warmup: u32,
     pub target: Target,
@@ -144,6 +146,10 @@ pub struct Settings {
     pub no_bass_patch: bool,
     pub seed: u64,
     pub caption_filter: String,
+}
+
+fn pause_disabled(step: &u32) -> bool {
+    *step == 0
 }
 
 impl Default for Settings {
@@ -164,6 +170,7 @@ impl Default for Settings {
             lr: 1e-4,
             wd: 0.,
             steps: 2000,
+            pause_at: 0,
             save_every: 250,
             warmup: 50,
             target: Target::Lm,
@@ -314,6 +321,18 @@ impl Settings {
 
     fn validate(&self, source: Source) -> Result<()> {
         let defaults = Self::default();
+        ensure!(
+            self.pause_at == 0 || source == Source::Recordings,
+            "Flash pause requires recordings"
+        );
+        ensure!(
+            self.pause_at == 0 || self.pause_at < self.steps,
+            "Flash pause step must be below the training step limit"
+        );
+        ensure!(
+            self.pause_at == 0 || self.steps < i32::MAX as u32,
+            "Flash training with a planned pause requires a resumable step limit below 2147483647"
+        );
         ensure!(
             !self.plan_lm || source == Source::Recordings,
             "Flash LM planning requires recordings"
@@ -565,6 +584,9 @@ impl Settings {
             args.extend(["--match".into(), self.caption_filter.clone().into()]);
         }
         if source == Source::Recordings {
+            if self.pause_at != 0 {
+                args.extend(["--pause-at".into(), self.pause_at.to_string().into()]);
+            }
             let kind = match self.adapter_type {
                 AdapterType::Lora => "lora",
                 AdapterType::Dora => "dora",
@@ -1248,6 +1270,18 @@ impl Training {
         Ok(ReservedDataset { active, dataset, data, expected })
     }
 
+    fn save_flash_pause(&self, id: &str, target: Target, pause_at: u32) -> Result<()> {
+        let dir = self.run_dir(id)?;
+        ensure!(
+            matches!(checkpoints::latest(&dir, target)?, Some((step, _)) if step == pause_at),
+            "Missing Flash checkpoint pair at pause step {pause_at}"
+        );
+        let _edit = self.edits.lock().unwrap_or_else(|p| p.into_inner());
+        let mut run = self.run(id)?;
+        run.code = Some("flash_paused".into());
+        self.save_run(&run)
+    }
+
     fn start_flash(
         self: &Arc<Self>,
         reserved: ReservedDataset<'_>,
@@ -1370,7 +1404,8 @@ impl Training {
                 let base = lm.clone();
                 let target = output.clone();
                 let steps = settings.steps;
-                let train_dit = settings.target == Target::Dit;
+                let pause_at = settings.pause_at;
+                let train_target = settings.target;
                 let stage = tokio::task::spawn_blocking(move || {
                     settings.stage(&base, &dit, &corpus, &target, expected, source, &trigger)
                 })
@@ -1386,12 +1421,22 @@ impl Training {
                     return Ok(false);
                 }
                 let key = id.clone();
+                if pause_at != 0 {
+                    let training = training.clone();
+                    tokio::task::spawn_blocking(move || {
+                        training.save_flash_pause(&key, train_target, pause_at)
+                    })
+                    .await?.map_err(|error| {
+                        source.public_error(error, "Cannot verify or save the planned Flash pause")
+                    })?;
+                    return Ok(false);
+                }
                 let adapter = tokio::task::spawn_blocking(move || {
                     music_recipes::publish_flash_adapter(
                         &lm,
                         &output.join(format!("adapter-step{steps:06}.safetensors")),
                         &key,
-                        train_dit,
+                        train_target == Target::Dit,
                     )
                 })
                 .await?.map_err(|error| source.public_error(error, "Cannot publish the Flash recording adapter"))?;
@@ -1414,6 +1459,37 @@ impl Training {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_pause_defaults_and_boundaries() -> Result<()> {
+        use serde_json::json;
+        let legacy: RunSettings = serde_json::from_value(json!({"profile":"flash","settings":{}}))?;
+        assert_eq!(legacy.settings.pause_at, 0);
+        legacy.settings.validate(Source::Prompts)?;
+        assert!(serde_json::to_value(legacy)?["settings"].get("pause_at").is_none());
+        for invalid in [json!(-1), json!(1.5), json!("1"), json!(null), json!(4294967296_u64)] {
+            assert!(serde_json::from_value::<Settings>(json!({"pause_at":invalid})).is_err());
+        }
+        let max = i32::MAX as u32;
+        for target in [Target::Lm, Target::Dit] {
+            for (steps, pause_at, valid) in [
+                (1, 0, true), (1, 1, false), (2, 1, true), (10, 9, true),
+                (10, 10, false), (10, 11, false), (max - 1, max - 2, true),
+                (max, 0, true), (max, 1, false), (max, max - 1, false),
+                (max, max, false), (max + 1, max, false), (10, u32::MAX, false),
+            ] {
+                let settings: Settings = serde_json::from_value(json!({
+                    "target":target, "steps":steps, "pause_at":pause_at
+                }))?;
+                assert_eq!(settings.validate(Source::Recordings).is_ok(), valid);
+                assert_eq!(settings.validate(Source::Prompts).is_ok(), pause_at == 0);
+                if valid && pause_at != 0 {
+                    assert_eq!(serde_json::to_value(settings)?["pause_at"], pause_at);
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn flash_soft_defaults_and_saved_run() -> Result<()> {
@@ -1633,6 +1709,17 @@ mod tests {
             let mut expected = legacy.args.clone();
             expected.extend(["--adapter-type".into(), "lora".into()]);
             assert_eq!(lora.args, expected);
+            let paused = Settings { pause_at: 17, ..defaults.clone() };
+            let mut tools = recording_tools(root);
+            tools.encoder = Some(root.join("flash-latent-encoder-ms2-f16.gguf"));
+            let prepare = prepare_stage(root, &paused, &tools, &manifest, &manifest)?;
+            assert!(!prepare.args.iter().any(|arg| arg == "--pause-at"));
+            assert!(stage(&paused, Source::Prompts, "").is_err());
+            let train = stage(&paused, Source::Recordings, "")?;
+            assert_eq!(train.id, defaults.stage_id());
+            assert_eq!(train.args.iter().filter(|arg| *arg == "--pause-at").count(), 1);
+            assert!(train.args.windows(2).any(|args| args[0] == "--pause-at" && args[1] == "17"));
+            assert!(train.args.windows(2).any(|args| args[0] == "--steps" && args[1] == "2000"));
             for (kind, dim, factor, stats, name) in [
                 (AdapterType::Lora, 0, 8, 1, "lora"),
                 (AdapterType::Dora, 0, 8, 0, "dora"),
