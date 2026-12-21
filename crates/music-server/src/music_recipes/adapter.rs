@@ -3,6 +3,8 @@
 use super::*;
 use std::io::{Read, Seek, SeekFrom};
 
+pub(crate) mod hoppou;
+
 pub(crate) const MAX_HEADER_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
