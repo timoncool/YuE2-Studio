@@ -325,6 +325,7 @@ footer p { margin: 0 0 8px; }
 .donate .cost p{margin:4px 0 0;font-size:var(--fs-m);color:var(--body)}
 .donate .chead{display:flex;justify-content:space-between;gap:4px 10px;align-items:baseline;flex-wrap:wrap}
 .donate .cname{font-weight:700;color:var(--ink)}
+.donate .cname s{color:var(--mut);font-weight:500;margin-inline-end:6px}
 .donate .camt{font-weight:800;color:var(--accent-ink);white-space:nowrap}
 .donate .camt span{font-weight:600;font-size:var(--fs-s);color:var(--mut)}
 .donate .dfoot{padding:56px 0 64px}
@@ -351,9 +352,10 @@ footer p { margin: 0 0 8px; }
 <header>
   <div class="utility"><div class="wrap utility-bar">
     <nav class="family" aria-label="Studios">
+    <a href="https://timoncool.github.io/art-studio/">Art Studio</a>
+    <a href="https://timoncool.github.io/speech-studio/">Speech Studio</a>
+    <a href="https://timoncool.github.io/dub-studio/">Dub Studio</a>
     <a href="https://timoncool.github.io/YuE2-Studio/" aria-current="page">Ultimate Music Studio</a>
-    <a href="https://timoncool.github.io/MiniMax-Music3-Studio/">MiniMax Music3 Studio</a>
-    <a href="https://timoncool.github.io/ACE-Step-Studio/">ACE-Step Studio</a>
     </nav>
     <div class="donate-lang">
 <div class="langbar">
@@ -547,7 +549,7 @@ footer p { margin: 0 0 8px; }
       <h2 data-i18n="does_h">Where the money goes</h2>
       <p data-i18n="cost_intro">What keeping the apps free costs me.</p>
       <div class="costs">
-        <div class="cost"><div class="chead"><span class="cname"><s style="font-weight:400;opacity:.8">Claude Code</s> Codex</span><span class="camt">$500 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_claude">I use Codex to fix bugs, test updates and add new features to the studios.</p></div>
+        <div class="cost"><div class="chead"><span class="cname"><s>Claude Code Max 20×</s> <span style="display:inline-block">→ ChatGPT Pro 500</span></span><span class="camt">$500 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_codex">I use Codex every day to build the studios, fix bugs and test new models. Your support helps cover the subscription.</p></div>
         <div class="cost"><div class="chead"><span class="cname">OpenRouter</span><span class="camt">~$50 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_or">OpenRouter</p></div>
         <div class="cost"><div class="chead"><span class="cname" data-i18n="cost_life_h">Food and everything else</span></div><p data-i18n="cost_life">Food</p></div>
         <div class="cost"><div class="chead"><span class="cname">Cloudflare</span><span class="camt">~$50 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_cf">Cloudflare</p></div>
@@ -647,7 +649,7 @@ footer p { margin: 0 0 8px; }
       help_6:"Make a video review on YouTube or any other platform",
       cost_intro:"These are just some of my costs, and far from the only ones.",
       per_month:"a month",
-      cost_claude:"I use Codex to fix bugs, test updates and add new features to the studios.",
+      cost_codex:"I use Codex every day to build the studios, fix bugs and test new models. Your support helps cover the subscription.",
       cost_cf:"Many of the services behind the apps run there, and the bill grows with the load.",
       cost_dom_h:"Domains",
       cost_dom:"Addresses for the projects and their services.",
@@ -753,7 +755,7 @@ footer p { margin: 0 0 8px; }
       help_6:"Сделайте видеообзор на YouTube или другой площадке",
       cost_intro:"Это лишь некоторые из моих трат, и далеко не единственные.",
       per_month:"в месяц",
-      cost_claude:"В Codex я исправляю ошибки, тестирую обновления и добавляю новые функции в студии.",
+      cost_codex:"В Codex я каждый день пишу код для студий, исправляю баги и проверяю новые модели. Ваша поддержка помогает оплачивать подписку.",
       cost_cf:"Там работает много сервисов, на которых держатся приложения, и счёт растёт вместе с нагрузкой.",
       cost_dom_h:"Домены",
       cost_dom:"Адреса для проектов и их сервисов.",
@@ -859,7 +861,7 @@ footer p { margin: 0 0 8px; }
       help_6:"在 YouTube 或其他平台上做一期视频测评",
       cost_intro:"这只是我开销中的一部分，而且远远不是全部。",
       per_month:"/月",
-      cost_claude:"我用 Codex 修复错误、测试更新，并为各个工作室添加新功能。",
+      cost_codex:"我每天都用 Codex 开发这些应用、修复问题并测试新模型。您的支持能帮我支付订阅费用。",
       cost_cf:"应用背后的很多服务都跑在这里，用量越大，账单越高。",
       cost_dom_h:"域名",
       cost_dom:"项目和相关服务的网址。",
@@ -965,7 +967,7 @@ footer p { margin: 0 0 8px; }
       help_6:"YouTube やほかのプラットフォームでレビュー動画を作ってください",
       cost_intro:"これは私の費用のほんの一部で、ほかにもまだたくさんあります。",
       per_month:"/月",
-      cost_claude:"Codex を使ってバグを修正し、アップデートをテストし、各スタジオに新機能を追加しています。",
+      cost_codex:"毎日 Codex を使って各スタジオの開発やバグ修正、新しいモデルのテストをしています。皆さんのご支援が利用料の支払いに役立っています。",
       cost_cf:"アプリを支えるサービスの多くがここで動いていて、負荷に応じて請求額も増えていきます。",
       cost_dom_h:"ドメイン",
       cost_dom:"各プロジェクトとそのサービスのウェブアドレスです。",
@@ -1071,7 +1073,7 @@ footer p { margin: 0 0 8px; }
       help_6:"YouTube나 다른 플랫폼에 리뷰 영상을 올려 주세요",
       cost_intro:"제가 쓰는 비용의 일부일 뿐, 이게 전부는 아닙니다.",
       per_month:"/월",
-      cost_claude:"Codex로 버그를 수정하고 업데이트를 테스트하며 각 스튜디오에 새 기능을 추가합니다.",
+      cost_codex:"매일 Codex로 스튜디오를 개발하고 버그를 수정하며 새 모델을 테스트합니다. 여러분의 후원은 구독료를 내는 데 도움이 됩니다.",
       cost_cf:"앱을 받쳐 주는 서비스 상당수가 여기서 돌아가고, 사용량이 늘수록 요금도 늘어납니다.",
       cost_dom_h:"도메인",
       cost_dom:"프로젝트와 각 서비스의 주소입니다.",
@@ -1177,7 +1179,7 @@ footer p { margin: 0 0 8px; }
       help_6:"Grave um review em vídeo no YouTube ou em outra plataforma",
       cost_intro:"Estes são só alguns dos meus gastos, e estão longe de ser os únicos.",
       per_month:"por mês",
-      cost_claude:"Uso o Codex para corrigir bugs, testar atualizações e adicionar novos recursos aos estúdios.",
+      cost_codex:"Uso o Codex todos os dias para desenvolver os estúdios, corrigir bugs e testar novos modelos. Seu apoio ajuda a pagar a assinatura.",
       cost_cf:"Muitos dos serviços por trás dos aplicativos rodam lá, e a conta cresce junto com o uso.",
       cost_dom_h:"Domínios",
       cost_dom:"Os endereços dos projetos e dos seus serviços.",
@@ -1283,7 +1285,7 @@ footer p { margin: 0 0 8px; }
       help_6:"Haz una reseña en video en YouTube o en cualquier otra plataforma",
       cost_intro:"Estos son solo algunos de mis gastos, y ni de lejos los únicos.",
       per_month:"al mes",
-      cost_claude:"Uso Codex para corregir errores, probar actualizaciones y añadir nuevas funciones a los estudios.",
+      cost_codex:"Uso Codex a diario para desarrollar los estudios, corregir errores y probar modelos nuevos. Tu apoyo me ayuda a pagar la suscripción.",
       cost_cf:"Ahí funcionan muchos de los servicios que sostienen las aplicaciones, y la factura crece con la carga.",
       cost_dom_h:"Dominios",
       cost_dom:"Las direcciones de los proyectos y sus servicios.",
@@ -1389,7 +1391,7 @@ footer p { margin: 0 0 8px; }
       help_6:"Faites un test en vidéo sur YouTube ou une autre plateforme",
       cost_intro:"Ce ne sont que quelques-unes de mes dépenses, et elles sont loin d'être les seules.",
       per_month:"par mois",
-      cost_claude:"J’utilise Codex pour corriger les bugs, tester les mises à jour et ajouter de nouvelles fonctionnalités aux studios.",
+      cost_codex:"J’utilise Codex au quotidien pour développer les studios, corriger les bugs et tester de nouveaux modèles. Votre soutien m’aide à financer cet abonnement.",
       cost_cf:"Beaucoup des services sur lesquels reposent les applications y tournent, et la facture grimpe avec la charge.",
       cost_dom_h:"Noms de domaine",
       cost_dom:"Les adresses des projets et de leurs services.",

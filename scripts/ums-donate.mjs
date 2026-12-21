@@ -4,14 +4,14 @@ import { join } from 'node:path';
 const profile = 'https://app.lava.top/timoncool';
 const checkout = 'https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD';
 const costs = {
-  en: ['a month', 'I use Codex to fix bugs, test updates and add new features to the studios.'],
-  ru: ['в месяц', 'В Codex я исправляю ошибки, тестирую обновления и добавляю новые функции в студии.'],
-  zh: ['/月', '我用 Codex 修复错误、测试更新，并为各个工作室添加新功能。'],
-  ja: ['/月', 'Codex を使ってバグを修正し、アップデートをテストし、各スタジオに新機能を追加しています。'],
-  ko: ['/월', 'Codex로 버그를 수정하고 업데이트를 테스트하며 각 스튜디오에 새 기능을 추가합니다.'],
-  pt: ['por mês', 'Uso o Codex para corrigir bugs, testar atualizações e adicionar novos recursos aos estúdios.'],
-  es: ['al mes', 'Uso Codex para corregir errores, probar actualizaciones y añadir nuevas funciones a los estudios.'],
-  fr: ['par mois', 'J’utilise Codex pour corriger les bugs, tester les mises à jour et ajouter de nouvelles fonctionnalités aux studios.'],
+  en: ['a month', 'I use Codex every day to build the studios, fix bugs and test new models. Your support helps cover the subscription.'],
+  ru: ['в месяц', 'В Codex я каждый день пишу код для студий, исправляю баги и проверяю новые модели. Ваша поддержка помогает оплачивать подписку.'],
+  zh: ['/月', '我每天都用 Codex 开发这些应用、修复问题并测试新模型。您的支持能帮我支付订阅费用。'],
+  ja: ['/月', '毎日 Codex を使って各スタジオの開発やバグ修正、新しいモデルのテストをしています。皆さんのご支援が利用料の支払いに役立っています。'],
+  ko: ['/월', '매일 Codex로 스튜디오를 개발하고 버그를 수정하며 새 모델을 테스트합니다. 여러분의 후원은 구독료를 내는 데 도움이 됩니다.'],
+  pt: ['por mês', 'Uso o Codex todos os dias para desenvolver os estúdios, corrigir bugs e testar novos modelos. Seu apoio ajuda a pagar a assinatura.'],
+  es: ['al mes', 'Uso Codex a diario para desarrollar los estudios, corregir errores y probar modelos nuevos. Tu apoyo me ayuda a pagar la suscripción.'],
+  fr: ['par mois', 'J’utilise Codex au quotidien pour développer les studios, corriger les bugs et tester de nouveaux modèles. Votre soutien m’aide à financer cet abonnement.'],
 };
 
 function replaceOnce(source, pattern, replacement, label) {
@@ -67,8 +67,8 @@ export function updateMarkdown(source, lang) {
   }
 
   const [month, description] = costs[lang];
-  const line = `- ~~Claude Code~~ **Codex** — $500 ${month}. ${description}`;
-  return replaceOnce(button, /^- (?:\*\*Claude Code|~~Claude Code~~).*$/gm, match => {
+  const line = `- ~~Claude Code Max 20×~~ → **ChatGPT Pro 500** — $500 ${month}. ${description}`;
+  return replaceOnce(button, /^- (?:\*\*|~~)Claude Code.*$/gm, match => {
     const original = /^- \*\*Claude Code[^*\r\n]*Max 20×[^*\r\n]*\*\* — \$200 ([^.]+)\. .+$/.exec(match);
     if (match !== line && original?.[1] !== month) {
       throw new Error(`Unexpected ${lang} expense: ${match}`);
@@ -78,29 +78,37 @@ export function updateMarkdown(source, lang) {
 }
 
 const originalCard = '<span class="cname" data-i18n="cost_claude_h">Claude Code, Max 20× plan</span><span class="camt">$200 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_claude">Claude Code</p>';
-const updatedCard = `<span class="cname"><s style="font-weight:400;opacity:.8">Claude Code</s> Codex</span><span class="camt">$500 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_claude">${costs.en[1]}</p>`;
+const updatedCard = `<span class="cname"><s>Claude Code Max 20×</s> <span style="display:inline-block">→ ChatGPT Pro 500</span></span><span class="camt">$500 <span data-i18n="per_month">a month</span></span></div><p data-i18n="cost_codex">${costs.en[1]}</p>`;
+const strikeRule = '.donate .cname s{color:var(--mut);font-weight:500;margin-inline-end:6px}';
 
 export function updateHtml(source) {
-  let html = replaceOnce(source, /<span class="cname"[^\r\n]*?<p data-i18n="cost_claude">[^<]*<\/p>/g, card => {
+  let html = replaceOnce(source, /<span class="cname"[^\r\n]*?<p data-i18n="cost_(?:claude|codex)">[^<]*<\/p>/g, card => {
     if (card !== originalCard && card !== updatedCard) throw new Error('Unexpected expense card');
     return updatedCard;
   }, 'expense card');
 
+  const headingStyle = /^(\.donate \.cname\{font-weight:700;color:var\(--ink\)\})(\r?\n)(?:(\.donate \.cname s\{.*\})\r?\n)?/gm;
+  html = replaceOnce(html, headingStyle, (match, heading, newline, existing) => {
+    if (existing !== undefined && existing !== strikeRule) throw new Error('Unexpected expense style');
+    return heading + newline + strikeRule + newline;
+  }, 'expense heading style');
+  if (html.match(/\.donate \.cname s\{/g)?.length !== 1) throw new Error('Duplicate expense style');
+
   for (const [lang, [month, description]] of Object.entries(costs)) {
     const block = new RegExp(`^    ${lang}:\\{[\\s\\S]*?^    \\}`, 'gm');
     html = replaceOnce(html, block, dictionary => {
-      const entry = `      cost_claude:${JSON.stringify(description)},`;
-      const expense = /^      per_month:"([^"\r\n]+)",(\r?\n)(?:      cost_claude_h:"Claude Code[^"\r\n]*Max 20×[^"\r\n]*",\r?\n)?      cost_claude:"[^"\r\n]*",$/gm;
+      const entry = `      cost_codex:${JSON.stringify(description)},`;
+      const expense = /^      per_month:"([^"\r\n]+)",(\r?\n)(?:      cost_claude_h:"Claude Code[^"\r\n]*Max 20×[^"\r\n]*",\r?\n      cost_claude:"[^"\r\n]*",|(      cost_codex:"[^"\r\n]*",))$/gm;
       return replaceOnce(dictionary, expense,
-        (match, period, newline) => {
-          if (period !== month || (!match.includes('cost_claude_h:') && !match.endsWith(entry))) {
+        (match, period, newline, existing) => {
+          if (period !== month || (existing !== undefined && existing !== entry)) {
             throw new Error(`Unexpected ${lang} expense translation`);
           }
           return `      per_month:"${month}",${newline}${entry}`;
         }, `${lang} expense translation`);
     }, `${lang} dictionary`);
   }
-  if (html.includes('cost_claude_h') || html.match(/cost_claude:/g)?.length !== 8) {
+  if (html.includes('cost_claude') || html.match(/cost_codex:/g)?.length !== 8) {
     throw new Error('Unexpected expense keys');
   }
   return html;

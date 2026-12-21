@@ -164,7 +164,7 @@ Não quero versões premium nem dividir os usuários entre quem paga e quem não
 
 Estes são só alguns dos meus gastos, e estão longe de ser os únicos.
 
-- ~~Claude Code~~ **Codex** — $500 por mês. Uso o Codex para corrigir bugs, testar atualizações e adicionar novos recursos aos estúdios.
+- ~~Claude Code Max 20×~~ → **ChatGPT Pro 500** — $500 por mês. Uso o Codex todos os dias para desenvolver os estúdios, corrigir bugs e testar novos modelos. Seu apoio ajuda a pagar a assinatura.
 - **OpenRouter** — ~$50 por mês. Modelos na nuvem para testes: verifico o funcionamento em outros modelos, resolvo questões de segurança e as tarefas que o Claude se recusa a fazer, e comparo modelos para escolher os melhores.
 - **Comida e todo o resto**. Não tenho outro emprego: todo o meu tempo vai para isso. Então cada dólar ajuda de verdade. Se puder, dê uma força.
 - **Cloudflare** — ~$50 por mês. Muitos dos serviços por trás dos aplicativos rodam lá, e a conta cresce junto com o uso.
