@@ -205,6 +205,9 @@ class BuildCatalogueTest(unittest.TestCase):
                 if key in ("bpm", "plan_caption_prompt", "adapter_plan"):
                     check_localized(field["hint"])
                     expected["hint"] = field["hint"]
+                if key == "plan_caption_prompt":
+                    self.assertIn("партитуры и музыки", field["hint"]["ru"])
+                    self.assertIn("score and music", field["hint"]["en"])
                 if key in arrangement:
                     kind, default = arrangement[key]
                     expected.update(group="arrangement", type=kind, default=default)

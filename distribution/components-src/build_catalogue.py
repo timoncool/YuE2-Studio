@@ -263,25 +263,25 @@ def flash_native_controls():
         {
             "key": "plan_caption", "group": "arrangement", "type": "multiline", "default": "",
             "label": localized(
-                "Plan description", "Описание для плана", "规划描述", "プランの説明", "계획 설명",
-                "Descrição para o plano", "Terv leírása", "Planbeschreibung", "Opis načrta"),
+                "New description", "Новое описание", "新描述", "新しい説明", "새 설명",
+                "Nova descrição", "Új leírás", "Neue Beschreibung", "Nov opis"),
         },
         {
             "key": "plan_caption_prompt", "group": "arrangement", "type": "boolean", "default": False,
             "label": localized(
-                "Use prompt for plan", "Промпт для плана", "用提示词规划", "プランにプロンプトを使用",
-                "계획에 프롬프트 사용", "Usar prompt no plano", "Prompt használata a tervhez",
-                "Prompt für den Plan verwenden", "Uporabi poziv za načrt"),
+                "For score and music", "Для партитуры и музыки", "用于乐谱和音乐", "楽譜と音楽にも使用",
+                "악보와 음악에도 사용", "Para a partitura e a música", "Kottához és zenéhez",
+                "Für Partitur und Musik", "Za partituro in glasbo"),
             "hint": localized(
-                "The prompt replaces the description when creating the plan.",
-                "При составлении плана промпт заменяет описание.",
-                "生成规划时，用提示词替代描述。",
-                "プランの作成時に説明の代わりにプロンプトを使います。",
-                "계획을 만들 때 설명 대신 프롬프트를 사용합니다.",
-                "O prompt substitui a descrição ao criar o plano.",
-                "A terv készítésekor a prompt lép a leírás helyébe.",
-                "Beim Erstellen des Plans ersetzt der Prompt die Beschreibung.",
-                "Pri ustvarjanju načrta poziv nadomesti opis."),
+                "Also use the new description to create the score and music. The initial plan uses the original description.",
+                "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+                "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+                "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+                "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+                "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+                "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+                "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+                "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."),
         },
     ]
     for index in (1, 2):
