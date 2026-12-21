@@ -1,0 +1,935 @@
+{
+  "solvers": [
+    {
+      "name": "aflops",
+      "display": "A-FloPS (1 NFE)",
+      "description": "Exponential integrator with residual tracking",
+      "nfe": 1,
+      "order": 2,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "aflops2",
+      "display": "A-FloPS Midpoint (2 NFE)",
+      "description": "Midpoint-corrected exponential integrator",
+      "nfe": 2,
+      "order": 2,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "dop853",
+      "display": "DOP853 (13 NFE)",
+      "description": "8th order Dormand-Prince (maximum accuracy)",
+      "nfe": 13,
+      "order": 8,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "dopri5",
+      "display": "DOPRI5 (7+ NFE)",
+      "description": "Adaptive Dormand-Prince 5th order with error control",
+      "nfe": 0,
+      "order": 5,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "dpm2m",
+      "display": "DPM++ 2M",
+      "description": "2nd order Adams-Bashforth multistep (1 NFE)",
+      "nfe": 1,
+      "order": 2,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "dpm2m_ada",
+      "display": "DPM++ 2M Adaptive",
+      "description": "Step-ratio-corrected AB2 for non-uniform schedules",
+      "nfe": 1,
+      "order": 2,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "dpm3m",
+      "display": "DPM++ 3M",
+      "description": "3rd order Adams-Bashforth multistep (1 NFE)",
+      "nfe": 1,
+      "order": 3,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "euler",
+      "display": "Euler (ODE)",
+      "description": "First-order Euler step (default)",
+      "nfe": 1,
+      "order": 1,
+      "needs_model": false,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "gl2s",
+      "display": "Gauss-Legendre 2s (6 NFE)",
+      "description": "Implicit 4th-order A-stable symplectic integrator",
+      "nfe": 6,
+      "order": 4,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "heun",
+      "display": "Heun (2 NFE)",
+      "description": "Second-order predictor-corrector",
+      "nfe": 2,
+      "order": 2,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "jkass_fast",
+      "display": "JKASS Fast",
+      "description": "Euler with beat stability, frequency damping, and temporal smoothing",
+      "accent": "amber",
+      "nfe": 1,
+      "order": 1,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": [
+        {
+          "key": "beat_stability",
+          "label": "Beat Stability",
+          "type": "slider",
+          "hint": "Momentum blend with previous step (0=off, 1=full momentum)",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "key": "frequency_damping",
+          "label": "Frequency Damping",
+          "type": "slider",
+          "hint": "Attenuate high-frequency bins (0=off)",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.1
+        },
+        {
+          "key": "temporal_smoothing",
+          "label": "Temporal Smoothing",
+          "type": "slider",
+          "hint": "1D blur across time axis (0=off)",
+          "default": 0.13,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ]
+    },
+    {
+      "name": "jkass_quality",
+      "display": "JKASS Quality (2 NFE)",
+      "description": "Heun predictor-corrector with derivative averaging",
+      "accent": "amber",
+      "nfe": 2,
+      "order": 2,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "md_confluence_v3",
+      "display": "MD Confluence V3",
+      "description": "STORM / Trajectory Anchor hybrid with batch-aware routing. Disagreement- and inertia-modulated latent blend. Per-batch tonal anchor, spectral guard, and RMS servo.",
+      "nfe": 1,
+      "order": 1,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": true,
+      "owns_loop": true,
+      "params": [
+        {
+          "key": "mix_amount",
+          "label": "Mix Amount",
+          "type": "slider",
+          "hint": "Base blend: 0 = pure STORM, 100 = pure Trajectory Anchor. Modulated at runtime by disagreement mode and inertia gating -- effective mix moves around this value, not on it.",
+          "default": 50.0,
+          "min": 0.0,
+          "max": 100.0,
+          "step": 1.0
+        },
+        {
+          "key": "disagreement_mode",
+          "label": "Disagreement Mode",
+          "type": "select",
+          "hint": "How blend reacts when STORM and Anchor candidates disagree. Damp = pull toward consensus. Amplify = disagreement becomes controlled texture. Adaptive = damp during structure, amplify during detail.",
+          "default": "adaptive",
+          "options": [
+            {
+              "value": "damp",
+              "label": "Damp (consensus)"
+            },
+            {
+              "value": "amplify",
+              "label": "Amplify (instability)"
+            },
+            {
+              "value": "adaptive",
+              "label": "Adaptive (damp early, amplify late)"
+            }
+          ]
+        },
+        {
+          "key": "damp_strength",
+          "label": "Damp Strength",
+          "type": "slider",
+          "hint": "How hard disagreement pulls mix toward consensus (damp/adaptive mode).",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "chaos_strength",
+          "label": "Chaos Strength",
+          "type": "slider",
+          "hint": "How hard disagreement pushes mix further from center (amplify/adaptive mode).",
+          "default": 0.3,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "inertia_influence",
+          "label": "Inertia Influence",
+          "type": "slider",
+          "hint": "How much Anchor's inertia state gates the mix. 0 = pure user mix. 1 = full auto-gating (low inertia collapses toward STORM).",
+          "default": 0.7,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "inertia_gate_low",
+          "label": "Inertia Gate Low",
+          "type": "slider",
+          "hint": "Smoothstep floor: inertia magnitude below this = mix fully gated toward STORM.",
+          "default": 0.15,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "key": "inertia_gate_high",
+          "label": "Inertia Gate High",
+          "type": "slider",
+          "hint": "Smoothstep ceiling: inertia magnitude above this = user's stated mix takes over fully.",
+          "default": 0.6,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "key": "stiffness_threshold",
+          "label": "STORM: Detail Sensitivity",
+          "type": "slider",
+          "hint": "Stiffness threshold. Lower = more careful on transients.",
+          "default": 0.15,
+          "min": 0.05,
+          "max": 0.5,
+          "step": 0.01
+        },
+        {
+          "key": "rk_order",
+          "label": "STORM: Precision Level",
+          "type": "select",
+          "hint": "STORK solver order when stiff.",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Auto"
+            },
+            {
+              "value": "2",
+              "label": "RK2"
+            },
+            {
+              "value": "3",
+              "label": "RK3"
+            },
+            {
+              "value": "4",
+              "label": "RK4"
+            },
+            {
+              "value": "5",
+              "label": "RK5"
+            }
+          ]
+        },
+        {
+          "key": "cache_depth",
+          "label": "STORM: History Memory",
+          "type": "slider",
+          "hint": "Velocity cache depth for STORM's multi-order dispatch.",
+          "default": 5.0,
+          "min": 2.0,
+          "max": 10.0,
+          "step": 1.0
+        },
+        {
+          "key": "look_back_lambda_storm",
+          "label": "STORM: Look-Back Lambda",
+          "type": "slider",
+          "hint": "STORM's own look-back smoother weight. 0 = off.",
+          "default": 0.15,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "key": "look_back_snr_power_storm",
+          "label": "STORM: Look-Back SNR Power",
+          "type": "slider",
+          "hint": "STORM look-back falloff exponent.",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 3.0,
+          "step": 0.1
+        },
+        {
+          "key": "warmup_steps",
+          "label": "Anchor: Warmup Steps",
+          "type": "slider",
+          "hint": "Skip Anchor stateful features for first N steps. Also gates inertia toward 0 during warmup.",
+          "default": 2.0,
+          "min": 0.0,
+          "max": 6.0,
+          "step": 1.0
+        },
+        {
+          "key": "inertia_alpha",
+          "label": "Anchor: Inertia Alpha",
+          "type": "slider",
+          "hint": "Anchor velocity carry-over coefficient. Entropy-modulated at runtime.",
+          "default": 0.15,
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.01
+        },
+        {
+          "key": "memory_blend",
+          "label": "Anchor: Memory Blend",
+          "type": "slider",
+          "hint": "3-step ring buffer blend fraction.",
+          "default": 0.12,
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.01
+        },
+        {
+          "key": "concept_lock",
+          "label": "Anchor: Concept Lock",
+          "type": "toggle",
+          "hint": "Stability mask on settled regions.",
+          "default": true
+        },
+        {
+          "key": "concept_sigma_power",
+          "label": "Anchor: Concept Sigma Power",
+          "type": "slider",
+          "hint": "Concept lock fade curve across sigma.",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 3.0,
+          "step": 0.25
+        },
+        {
+          "key": "identity_anchor",
+          "label": "Anchor: Identity Anchor",
+          "type": "toggle",
+          "hint": "Snapshot pull-back at anchor_sigma.",
+          "default": true
+        },
+        {
+          "key": "anchor_sigma",
+          "label": "Anchor: Anchor Sigma",
+          "type": "slider",
+          "hint": "Sigma fraction for identity/tonal anchor capture.",
+          "default": 0.5,
+          "min": 0.1,
+          "max": 0.9,
+          "step": 0.05
+        },
+        {
+          "key": "anchor_blend",
+          "label": "Anchor: Anchor Blend",
+          "type": "slider",
+          "hint": "Pull strength toward identity anchor.",
+          "default": 0.08,
+          "min": 0.01,
+          "max": 0.3,
+          "step": 0.01
+        },
+        {
+          "key": "tonal_anchor",
+          "label": "Anchor: Tonal Anchor",
+          "type": "toggle",
+          "hint": "Spectral centroid drift correction.",
+          "default": true
+        },
+        {
+          "key": "tonal_strength",
+          "label": "Anchor: Tonal Strength",
+          "type": "slider",
+          "hint": "Tonal correction scale (hard-capped 0.1%/step regardless).",
+          "default": 0.15,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "look_back_enabled_anchor",
+          "label": "Anchor: Look-Back Smoother",
+          "type": "toggle",
+          "hint": "SNR-adaptive latent EMA.",
+          "default": true
+        },
+        {
+          "key": "look_back_lambda_anchor",
+          "label": "Anchor: Look-Back Lambda",
+          "type": "slider",
+          "hint": "Max look-back weight at high sigma.",
+          "default": 0.55,
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "look_back_snr_power_anchor",
+          "label": "Anchor: Look-Back SNR Power",
+          "type": "slider",
+          "hint": "Look-back falloff exponent.",
+          "default": 1.3,
+          "min": 0.5,
+          "max": 3.0,
+          "step": 0.1
+        },
+        {
+          "key": "rms_servo",
+          "label": "Anchor: RMS Servo",
+          "type": "toggle",
+          "hint": "Downward-only RMS ceiling.",
+          "default": false
+        },
+        {
+          "key": "rms_target_min",
+          "label": "Anchor: RMS Target Min",
+          "type": "slider",
+          "hint": "RMS ceiling at low sigma.",
+          "default": 1.2,
+          "min": 0.1,
+          "max": 3.0,
+          "step": 0.05
+        },
+        {
+          "key": "rms_target_max",
+          "label": "Anchor: RMS Target Max",
+          "type": "slider",
+          "hint": "RMS ceiling at high sigma.",
+          "default": 2.5,
+          "min": 0.5,
+          "max": 5.0,
+          "step": 0.05
+        },
+        {
+          "key": "rms_servo_gain",
+          "label": "Anchor: RMS Servo Gain",
+          "type": "slider",
+          "hint": "Servo correction aggressiveness.",
+          "default": 0.6,
+          "min": 0.1,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "latent_pressure",
+          "label": "Anchor: Latent Pressure",
+          "type": "toggle",
+          "hint": "Entropy x RMS target correction (off by default).",
+          "default": false
+        },
+        {
+          "key": "pressure_target_rms",
+          "label": "Anchor: Pressure Target RMS",
+          "type": "slider",
+          "hint": "RMS component of pressure target.",
+          "default": 2.0,
+          "min": 0.5,
+          "max": 4.0,
+          "step": 0.1
+        },
+        {
+          "key": "pressure_target_entropy",
+          "label": "Anchor: Pressure Target Entropy",
+          "type": "slider",
+          "hint": "Shannon entropy target.",
+          "default": 7.5,
+          "min": 1.0,
+          "max": 15.0,
+          "step": 0.5
+        },
+        {
+          "key": "post_blend_lookback",
+          "label": "Post-Blend Look-Back",
+          "type": "slider",
+          "hint": "SNR-adaptive EMA on x_final AFTER the blend. Neither sub-solver's look-back covers the blend seam -- this does. 0 = off. 0.25 = subtle anti-shear. Fades with sigma like anchor's look-back.",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 0.7,
+          "step": 0.05
+        },
+        {
+          "key": "post_blend_snr_power",
+          "label": "Post-Blend SNR Power",
+          "type": "slider",
+          "hint": "Falloff exponent for post-blend look-back. 1.0 = linear fade (more late-step smoothing than anchor's 1.3 default). Lower = more smoothing persists into detail steps.",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 3.0,
+          "step": 0.1
+        },
+        {
+          "key": "spectral_guard",
+          "label": "Spectral Blend Guard",
+          "type": "slider",
+          "hint": "Frequency-aware blend correction. When STORM and anchor disagree, their delta concentrates in high-freq (metallic) components. This attenuates the blend delta in the upper latent bands proportional to disagreement. 0 = off (flat blend). 0.4 = moderate HF damping. 1.0 = aggressive.",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "late_damp_override",
+          "label": "Late Damp Override",
+          "type": "slider",
+          "hint": "In adaptive mode, overrides amplify with damp for the final portion of the run. 0.7 = last 30% of steps forced to damp. 0 = no override (pure adaptive all the way). Prevents late-step disagreement amplification causing metallic ringing.",
+          "default": 0.7,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "eta",
+          "label": "Noise Injection (0 = ODE)",
+          "type": "slider",
+          "hint": "Post-blend SDE noise: scale = sigma_next * eta.",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "seed",
+          "label": "Seed",
+          "type": "slider",
+          "hint": "RNG seed for SDE noise.",
+          "default": 42.0,
+          "min": 0.0,
+          "max": 999999.0,
+          "step": 1.0
+        },
+        {
+          "key": "safety_clamp",
+          "label": "Safety Clamp",
+          "type": "slider",
+          "hint": "Max abs latent value post-blend.",
+          "default": 2.5,
+          "min": 1.0,
+          "max": 5.0,
+          "step": 0.1
+        },
+        {
+          "key": "verbose",
+          "label": "Verbose Logging",
+          "type": "toggle",
+          "hint": "Per-step blend diagnostics: agreement, inertia, effective_mix, STORM mode.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "rfsolver",
+      "display": "RF-Solver (2 NFE)",
+      "description": "Rectified-flow-aware midpoint solver",
+      "nfe": 2,
+      "order": 2,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "rk4",
+      "display": "RK4 (4 NFE)",
+      "description": "Classic 4th-order Runge-Kutta",
+      "nfe": 4,
+      "order": 4,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "rk5",
+      "display": "RK5 (6 NFE)",
+      "description": "5th-order Cash-Karp Runge-Kutta",
+      "nfe": 6,
+      "order": 5,
+      "needs_model": true,
+      "stateful": false,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "sde",
+      "display": "SDE (Stochastic)",
+      "description": "SDE Euler with Philox re-noising for diversity",
+      "nfe": 1,
+      "order": 1,
+      "needs_model": false,
+      "stateful": false,
+      "stochastic": true,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "stork2",
+      "display": "STORK 2",
+      "description": "2nd-order stabilized Taylor-Chebyshev (1 NFE)",
+      "nfe": 1,
+      "order": 2,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": [
+        {
+          "key": "substeps",
+          "label": "Substeps",
+          "type": "slider",
+          "hint": "Number of Chebyshev sub-steps (more = more stable)",
+          "default": 10.0,
+          "min": 2.0,
+          "max": 50.0,
+          "step": 1.0
+        }
+      ]
+    },
+    {
+      "name": "stork4",
+      "display": "STORK 4",
+      "description": "4th-order stabilized Taylor-ROCK4 (1 NFE)",
+      "nfe": 1,
+      "order": 4,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": [
+        {
+          "key": "substeps",
+          "label": "Substeps",
+          "type": "slider",
+          "hint": "Number of ROCK4 sub-steps (more = more stable)",
+          "default": 10.0,
+          "min": 2.0,
+          "max": 50.0,
+          "step": 1.0
+        }
+      ]
+    },
+    {
+      "name": "unipc",
+      "display": "UniPC (2 NFE)",
+      "description": "Unified predictor-corrector in log-SNR space",
+      "nfe": 2,
+      "order": 2,
+      "needs_model": true,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    },
+    {
+      "name": "unipc_p",
+      "display": "UniPC Predictor (1 NFE)",
+      "description": "UniPC predictor-only (no corrector, 1 NFE)",
+      "nfe": 1,
+      "order": 2,
+      "needs_model": false,
+      "stateful": true,
+      "stochastic": false,
+      "owns_loop": false,
+      "params": []
+    }
+  ],
+  "schedulers": [
+    {
+      "name": "beta57",
+      "display": "Beta 57",
+      "description": "Beta(0.5,0.7) — smooth S-curve from RES4LYF",
+      "params": []
+    },
+    {
+      "name": "bong_tangent",
+      "display": "Tangent",
+      "description": "Front-loaded (structural focus)",
+      "params": []
+    },
+    {
+      "name": "cosine",
+      "display": "Cosine",
+      "description": "Cosine annealing — balanced S-curve",
+      "params": []
+    },
+    {
+      "name": "ddim_uniform",
+      "display": "DDIM Uniform",
+      "description": "Log-SNR uniform (S-shaped)",
+      "params": []
+    },
+    {
+      "name": "linear",
+      "display": "Linear",
+      "description": "Uniform spacing (default)",
+      "params": []
+    },
+    {
+      "name": "linear_quadratic",
+      "display": "Linear-Quadratic",
+      "description": "Linear start, quadratic finish",
+      "params": []
+    },
+    {
+      "name": "md_ht_scheduler v5.1",
+      "display": "MD HT Scheduler (HAP+TPT) v5.1",
+      "description": "Thermodynamic timestep schedule: HAP + TPT additive density, density floor, LINA warp, SNR-space, poly slope, uniformity blend, smoothing, auto-shift compensation for low step counts. 12 to 150+ steps.",
+      "params": [
+        {
+          "key": "kinetic_energy",
+          "label": "Kinetic Energy",
+          "type": "slider",
+          "hint": "HAP leading-edge sharpness. 0=uniform, 0.3=standard, 2+=aggressive front-loading.",
+          "default": 0.3,
+          "min": 0.0,
+          "max": 3.0,
+          "step": 0.05
+        },
+        {
+          "key": "damping_friction",
+          "label": "Damping Friction",
+          "type": "slider",
+          "hint": "HAP tail compression. Higher = steps cluster toward the front.",
+          "default": 2.2,
+          "min": 0.0,
+          "max": 6.0,
+          "step": 0.1
+        },
+        {
+          "key": "critical_temp",
+          "label": "Critical Temp",
+          "type": "slider",
+          "hint": "TPT phase transition center (sigma fraction). Steps cluster here.",
+          "default": 0.6,
+          "min": 0.05,
+          "max": 0.95,
+          "step": 0.05
+        },
+        {
+          "key": "phase_intensity",
+          "label": "Phase Intensity",
+          "type": "slider",
+          "hint": "TPT clustering strength. 0=off (pure HAP). 1=moderate. 2+=strong.",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0,
+          "step": 0.1
+        },
+        {
+          "key": "well_width",
+          "label": "Well Width",
+          "type": "slider",
+          "hint": "TPT softening radius. 0.1=tight. 0.25=balanced. 0.4+=broad.",
+          "default": 0.25,
+          "min": 0.05,
+          "max": 0.5,
+          "step": 0.05
+        },
+        {
+          "key": "density_floor",
+          "label": "Density Floor",
+          "type": "slider",
+          "hint": "Minimum density everywhere. Prevents sparse gaps. 0=off. 0.1=gentle. 0.3+=uniform-leaning.",
+          "default": 0.1,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "snr_space",
+          "label": "SNR Space",
+          "type": "toggle",
+          "hint": "Compute density on an SNR-uniform grid instead of sigma-uniform. Steps track perceptual importance. Better for audio at high step counts.",
+          "default": false
+        },
+        {
+          "key": "lina_shift",
+          "label": "LINA Warp",
+          "type": "slider",
+          "hint": "Time-axis resampling (from MD Causal). 1.0=off. <1=front-load (more high-sigma steps). >1=back-load (more low-sigma steps). Different from shift warp -- this resamples WHERE on the curve, not the sigma VALUES.",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 2.0,
+          "step": 0.05
+        },
+        {
+          "key": "poly_slope",
+          "label": "Poly Slope",
+          "type": "slider",
+          "hint": "Power curve on sigma values. 1.0=off. >1=compress toward zero (more detail steps, good for long runs). <1=compress toward one (more structure steps, good for 12-step turbo).",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 2.0,
+          "step": 0.05
+        },
+        {
+          "key": "uniform_blend",
+          "label": "Uniformity Blend",
+          "type": "slider",
+          "hint": "Blend with linear uniform schedule. 0=pure HT. 0.3=gentle uniformity. 1.0=pure uniform. Tames HT clustering for stabilization solvers (Trajectory Anchor).",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "smooth_window",
+          "label": "Schedule Smoothing",
+          "type": "slider",
+          "hint": "Post-CDF moving average on final sigmas. 0=off. 3=mild. 5+=heavy. Smooths step-size transitions.",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0,
+          "step": 1.0
+        },
+        {
+          "key": "dense_steps",
+          "label": "CDF Resolution",
+          "type": "slider",
+          "hint": "Resolution of the integration grid.",
+          "default": 1000.0,
+          "min": 200.0,
+          "max": 5000.0,
+          "step": 100.0
+        },
+        {
+          "key": "shift",
+          "label": "Shift Warp",
+          "type": "slider",
+          "hint": "Native HOT-Step sigma warp. Applied first in the post-processing chain. Ignored when Auto-Shift Ref > 0.",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 8.0,
+          "step": 0.1
+        },
+        {
+          "key": "auto_shift_ref",
+          "label": "Auto-Shift Ref",
+          "type": "slider",
+          "hint": "0=off (use manual Shift). Set to reference step count the model was tuned for (MM3=30). Auto-computes shift=(ref-1)/(steps-1) to restore bass and L/R correlation at low step counts. Overrides manual Shift when > 0. Clamped to [0.5, 8.0].",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 60.0,
+          "step": 1.0
+        },
+        {
+          "key": "verbose",
+          "label": "Verbose",
+          "type": "toggle",
+          "hint": "Print per-step sigma values, step sizes, and gap ratio to console.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "power",
+      "display": "Power (p=2)",
+      "description": "Power-law t^p, front-loaded",
+      "params": [
+        {
+          "key": "exponent",
+          "label": "Exponent",
+          "type": "slider",
+          "hint": "Higher values front-load more steps at high noise",
+          "default": 2.0,
+          "min": 0.5,
+          "max": 5.0,
+          "step": 0.1
+        }
+      ]
+    },
+    {
+      "name": "sgm_uniform",
+      "display": "SGM-Uniform (Karras)",
+      "description": "Karras σ-ramp (ρ=7), front-loads structural steps",
+      "params": []
+    }
+  ],
+  "guidance": [],
+  "postprocess": []
+}
