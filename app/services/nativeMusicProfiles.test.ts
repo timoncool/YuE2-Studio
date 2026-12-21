@@ -27,6 +27,19 @@ test('separate lyric guidance is opt-in and scoped to supported HOT-Step request
   expect(nativeGenerationSettings('hotstep', { cfg_lyrics: '' }, true).parameters).toBeUndefined();
 });
 
+test('audio.cpp YuE2 keeps zero lyric guidance separate from CFG and clears saved guidance on blank input', () => {
+  const parameters = Object.freeze({ lyrics_guidance_scale: 4, other: false });
+  const settings = { guidance_scale: '1.5', lyrics_guidance_scale: '0', parameters };
+  expect(nativeGenerationSettings('audio.cpp', settings, true)).toMatchObject({
+    cfg_scale: 1.5, parameters: { lyrics_guidance_scale: 0, other: false },
+  });
+  expect(nativeGenerationSettings('audio.cpp', { ...settings, lyrics_guidance_scale: '' }, true).parameters)
+    .toEqual({ other: false });
+  expect(nativeGenerationSettings('audio.cpp', settings).parameters).toBeUndefined();
+  expect(nativeGenerationSettings('hotstep', settings, true).parameters).toBeUndefined();
+  expect(nativeGenerationSettings('acestep-cpp', settings, true).parameters).toBeUndefined();
+});
+
 test('audio.cpp keeps explicit 20s and 40s native requests distinct and omits an unset duration', () => {
   expect(nativeGenerationSettings('audio.cpp', { duration_seconds: '20', seed: '0' })).toMatchObject({ duration_seconds: 20, seed: 0 });
   expect(nativeGenerationSettings('audio.cpp', { duration_seconds: '40', seed: '0' })).toMatchObject({ duration_seconds: 40, seed: 0 });

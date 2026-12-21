@@ -10,6 +10,7 @@ export const nativeEngines = { 'minimaxmusic-cpp': 'MiniMax Music3', 'acestep-cp
   'acemusic-cpp': aceMusicEngineName, 'recipe-v1': 'Studio Runtime' } as const;
 export const profileMusicEngines = { ...nativeEngines, 'audio.cpp': 'audio.cpp' } as const;
 export const audioCppMiniMax = 'minimax_music3';
+export const audioCppYueProfile = 'yue2';
 export const isNativeMusicEngine = (value: unknown): value is NativeMusicEngine =>
   value === 'minimaxmusic-cpp' || value === 'acestep-cpp' || value === 'hotstep' || managedRecipe(value);
 export const isProfileMusicEngine = (value: unknown): value is ProfileMusicEngine =>
@@ -88,7 +89,7 @@ interface NativeProfiles {
 const STORAGE = 'studio.nativeMusicProfiles';
 const miniMaxSampling = ['lm_cfg', 'lm_top_k', 'dit_cfg'] as const;
 const miniMaxOutput = ['mp3_bitrate', 'fade_in', 'fade_out'] as const;
-type Control = 'duration_seconds' | 'steps' | 'seed' | 'lm_seed' | 'guidance_scale' | 'cfg_lyrics'
+type Control = 'duration_seconds' | 'steps' | 'seed' | 'lm_seed' | 'guidance_scale' | 'cfg_lyrics' | 'lyrics_guidance_scale'
   | typeof miniMaxSampling[number] | typeof miniMaxOutput[number];
 type Settings = Partial<Record<Control | 'output_format', string>> & { parameters?: RecipeParameters };
 type Preferences = {
@@ -119,7 +120,18 @@ export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: S
   const seed = pinnedGenerationSeed(settings.seed);
   const lmSeed = pinnedGenerationSeed(settings.lm_seed);
   const guidance = optionalNumber(settings.guidance_scale);
-  const lyrics = engine === 'hotstep' && lyricsGuidance ? optionalNumber(settings.cfg_lyrics) : undefined;
+  const parameters: RecipeParameters = {};
+  if (lyricsGuidance && engine === 'audio.cpp') {
+    Object.assign(parameters, settings.parameters);
+    delete parameters.lyrics_guidance_scale;
+    delete parameters.cfg_lyrics;
+    delete parameters.plan_follow_tags;
+    const lyrics = optionalNumber(settings.lyrics_guidance_scale);
+    if (lyrics !== undefined) parameters.lyrics_guidance_scale = lyrics;
+  } else if (lyricsGuidance && engine === 'hotstep') {
+    const lyrics = optionalNumber(settings.cfg_lyrics);
+    if (lyrics !== undefined) parameters.cfg_lyrics = lyrics;
+  }
   const miniMax = engine === 'minimaxmusic-cpp';
   const minimax = Object.fromEntries(miniMaxSampling.flatMap(key => {
     const value = miniMax ? optionalNumber(settings[key]) : undefined;
@@ -138,7 +150,7 @@ export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: S
     ...(miniMax && lmSeed !== undefined ? { lm_seed: lmSeed } : {}),
     ...(Object.keys(minimax).length ? { minimax } : {}),
     ...output,
-    ...(lyrics === undefined ? {} : { parameters: { cfg_lyrics: lyrics } }),
+    ...(Object.keys(parameters).length ? { parameters } : {}),
     ...(engine === 'acestep-cpp' && guidance !== undefined ? { ace: { guidance_scale: guidance } } : {}),
     ...((engine === 'audio.cpp' || engine === 'hotstep') && guidance !== undefined ? { cfg_scale: guidance } : {}),
   };
@@ -280,6 +292,9 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
           if (source === 'hotstep' && 'cfg_lyrics' in saved.parameters) number('cfg_lyrics', saved.parameters.cfg_lyrics);
           controls.parameters = Object.fromEntries(Object.entries(saved.parameters)
             .filter(([, value]) => ['number', 'boolean', 'string'].includes(typeof value)));
+        }
+        if (source === 'audio.cpp' && id === audioCppYueProfile) {
+          number('lyrics_guidance_scale', controls.parameters?.lyrics_guidance_scale ?? saved.lyrics_guidance_scale);
         }
         controls.output_format = miniMaxOutputFormat(saved.output_format);
       }

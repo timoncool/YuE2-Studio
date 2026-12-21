@@ -5836,6 +5836,108 @@ it('reuses a packed audio.cpp ACE-Step take without activating native ACE contro
   expect(createHeld()).toBe(true);
 });
 
+it('edits and replays independent audio.cpp YuE2 sampling and lyric guidance, then clears them on another take', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    engine: 'audio.cpp', engine_installed: true,
+    models: [{ id: 'yue2', ready: true, missing: [] }, { id: 'ace_step', ready: true, missing: [] }],
+  })));
+  const music_source = { kind: 'audio_cpp', model: 'yue2' };
+  const load = async (timestamp: number, settings: Record<string, unknown>) => {
+    const song = {
+      title: 'Take ' + timestamp, ditModel: 'audio.cpp', style: 'piano', lyrics: '[Verse] Morning',
+      generationParams: { music_source, cot: 'full', duration_seconds: 4, cfg_scale: 1.5, ...settings },
+    } as Song;
+    act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp } })));
+    await flush();
+  };
+  const lyricCfg = () => field('[data-create-field="parameters"] input[min="0"][max="20"]');
+  const sampling = (group: string, key: string) => [...host.querySelectorAll(`fieldset[aria-label="${group}"] label`)]
+    .find(label => label.textContent === key)!.querySelector('input')!;
+  const abc_sampling = { temperature: 0, top_p: 1, top_k: 1, repetition_penalty: 1.05, penalty_window: 1, min_tokens: 0, max_tokens: 4000 };
+  const semantic_sampling = { temperature: 0.8, top_p: 0.9, top_k: 7, min_tokens: 80, max_tokens: 100 };
+  await load(1, { abc_sampling, semantic_sampling, parameters: { lyrics_guidance_scale: 0 } });
+  expect(lyricCfg()?.value).toBe('0');
+  expect(sampling('Score variety', 'samplingTemperature').value).toBe('0');
+  expect(sampling('Score variety', 'samplingMaxTokens').value).toBe('4000');
+  expect(sampling('Performance', 'samplingTemperature').value).toBe('0.8');
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ music_source, cfg_scale: 1.5, duration_seconds: 4, parameters: { lyrics_guidance_scale: 0 } });
+  expect(sent[0].abc_sampling).toEqual(abc_sampling);
+  expect(sent[0].semantic_sampling).toEqual(semantic_sampling);
+
+  type(lyricCfg()!, '21');
+  expect(createHeld()).toBe(true);
+  type(lyricCfg()!, '');
+  const max = sampling('Score variety', 'samplingMaxTokens');
+  for (const invalid of ['-1', '1.5', '4294967296', 'abc']) {
+    type(max, invalid);
+    expect(max.getAttribute('aria-invalid')).toBe('true');
+    expect(createHeld()).toBe(true);
+  }
+  type(max, '5000');
+  type(sampling('Score variety', 'samplingMinTokens'), '5001');
+  expect(createHeld()).toBe(true);
+  type(sampling('Score variety', 'samplingMinTokens'), '5000');
+  chooseOption('Score variety', 'Calm');
+  expect(createHeld()).toBe(false);
+  click(buttonNamed('create')!);
+  expect(sent[1].abc_sampling).toMatchObject({ min_tokens: 5000, max_tokens: 5000 });
+  expect(sent[1].abc_sampling?.temperature).toBeGreaterThan(0);
+  expect(sent[1].semantic_sampling).toEqual(semantic_sampling);
+  expect(sent[1]).not.toHaveProperty('parameters');
+
+  await load(2, {});
+  expect(lyricCfg()?.value).toBe('');
+  expect(listField('Score variety')?.value).toBe('Model default');
+  expect(listField('Performance')?.value).toBe('Model default');
+  click(buttonNamed('create')!);
+  expect(sent[2]).not.toHaveProperty('abc_sampling');
+  expect(sent[2]).not.toHaveProperty('semantic_sampling');
+  expect(sent[2]).not.toHaveProperty('parameters');
+  type(lyricCfg()!, '0');
+  type(sampling('Score variety', 'samplingTemperature'), '5');
+  type(sampling('Performance', 'samplingTemperature'), '0');
+  click(buttonNamed('create')!);
+  expect(sent[3].parameters).toEqual({ lyrics_guidance_scale: 0 });
+  expect(sent[3].abc_sampling).toEqual({ temperature: 5 });
+  expect(sent[3].semantic_sampling).toEqual({ temperature: 0 });
+
+  await load(3, { music_source: { kind: 'audio_cpp', model: 'ace_step' }, abc_sampling, parameters: { lyrics_guidance_scale: 3 } });
+  expect(lyricCfg()).toBeNull();
+  expect(listField('Score variety')).toBeNull();
+  click(buttonNamed('create')!);
+  expect(sent[4].music_source).toEqual({ kind: 'audio_cpp', model: 'ace_step' });
+  expect(sent[4]).not.toHaveProperty('abc_sampling');
+  expect(sent[4]).not.toHaveProperty('semantic_sampling');
+  expect(sent[4]).not.toHaveProperty('parameters');
+});
+
+it.each([{ cot: 'off' }, { semantic_tokens: '1 2 3' }])('skips inactive audio.cpp YuE2 sampling for %o', async bypass => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    engine: 'audio.cpp', engine_installed: true, models: [{ id: 'yue2', ready: true, missing: [] }],
+  })));
+  const music_source = { kind: 'audio_cpp', model: 'yue2' };
+  const song = {
+    title: 'Take', ditModel: 'audio.cpp', style: 'piano', lyrics: 'Morning',
+    generationParams: { music_source, abc_sampling: { top_k: 12 }, semantic_sampling: { top_k: 4 },
+      parameters: { lyrics_guidance_scale: 2 }, ...bypass },
+  } as Song;
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
+  await flush();
+  expect(listField('Score variety')).toBeNull();
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ music_source, ...bypass });
+  expect(sent[0]).not.toHaveProperty('abc_sampling');
+  if ('semantic_tokens' in bypass) {
+    expect(listField('Performance')).toBeNull();
+    expect(sent[0]).not.toHaveProperty('semantic_sampling');
+    expect(sent[0]).not.toHaveProperty('parameters');
+  } else {
+    expect(sent[0].semantic_sampling).toEqual({ top_k: 4 });
+    expect(sent[0].parameters).toEqual({ lyrics_guidance_scale: 2 });
+  }
+});
+
 it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     engine: 'audio.cpp', engine_installed: true,
@@ -5846,6 +5948,7 @@ it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async 
   const song = {
     title: 'YuE2 take', ditModel: 'audio.cpp', style: 'warm piano', lyrics: '[Verse] Morning',
     generationParams: { music_source, abc, cot: 'full', duration_seconds: 4, seed: 42, steps: 2,
+      abc_sampling: { min_tokens: 200, max_tokens: 400 },
       semantic_sampling: { min_tokens: 100, max_tokens: 100 } },
   } as Song;
   const onMusicEngineChange = vi.fn();
@@ -5853,7 +5956,9 @@ it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async 
   await flush();
   expect(buttonNamed('composeContinue')?.disabled).toBe(true);
   expect(host.textContent).toContain('scoreContinueLocalOnly');
+  expect(listField('Score variety')).toBeNull();
   click(buttonNamed('create')!);
+  expect(sent.at(-1)).not.toHaveProperty('abc_sampling');
   expect(sent.at(-1)).toMatchObject({ music_source, abc, cot: 'full', style: 'warm piano',
     lyrics: '[Verse] Morning', duration_seconds: 4, seed: 42, steps: 2,
     semantic_sampling: { min_tokens: 100, max_tokens: 100 } });
@@ -6216,14 +6321,17 @@ it.each([
   const song = {
     title: 'Tagged take', ditModel: 'hotstep', style: 'piano pop', lyrics: '[Verse]\nHold the light\n[Chorus]\nShine',
     generationParams: { music_source, cot: 'full', ...bypass,
-      parameters: { cfg_lyrics: 3, ...(saved ? { plan_follow_tags: true } : {}) } },
+      abc_sampling: { temperature: 0.7 },
+      parameters: { cfg_lyrics: 3, lyrics_guidance_scale: 1, ...(saved ? { plan_follow_tags: true } : {}) } },
   } as Song;
   act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp: 1 } })));
   await flush();
   const choice = () => document.querySelector<HTMLInputElement>('input[name="plan_follow_tags"]')!;
   expect(choice().checked).toBe(saved);
   expect(choice().disabled).toBe(Object.keys(bypass).length > 0);
+  expect(listField('Score variety')).toBeNull();
   click(buttonNamed('create')!);
+  expect(sent.at(-1)).not.toHaveProperty('abc_sampling');
   expect(sent.at(-1)).toMatchObject({ music_source, ...bypass });
   expect(sent.at(-1)?.parameters).toEqual(mode === 'tokens' ? undefined
     : mode === 'replay' ? { cfg_lyrics: 3, plan_follow_tags: true } : { cfg_lyrics: 3 });

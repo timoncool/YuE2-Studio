@@ -115,7 +115,7 @@ import { Stepper } from './kit/Stepper';
 import { Disclosure } from './kit/Disclosure';
 import Combobox from './kit/Combobox';
 import { WorkProgress } from './WorkProgress';
-import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
+import { audioCppMiniMax, audioCppYueProfile, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
 import { durationLabels, FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
@@ -418,6 +418,21 @@ const samplingText = (value: unknown): SamplingText => {
   return text;
 };
 
+function invalidSamplingKeys(text: SamplingText) {
+  const maxTokens = numberOrUndefined(text.max_tokens);
+  return SAMPLING_KEYS.filter(key => {
+    if (!text[key].trim()) return false;
+    const value = numberOrUndefined(text[key]);
+    if (value === undefined) return true;
+    if (key === 'temperature') return value < 0 || value > 5;
+    if (key === 'top_p') return value <= 0 || value > 1;
+    if (key === 'repetition_penalty') return value <= 0;
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) return true;
+    if (key === 'top_k' || key === 'penalty_window') return value < 1;
+    return key === 'min_tokens' && maxTokens !== undefined && value > maxTokens;
+  });
+}
+
 type HarmonyText = { identity: '' | 'root' | 'spelling'; strength: string; window: string; hold_limit: string; outside_bonus: string; section_strength: string; follow_lyrics: boolean };
 const HARMONY_NUMBERS = ['strength', 'window', 'hold_limit', 'outside_bonus', 'section_strength'] as const;
 const emptyHarmony = (): HarmonyText => ({ identity: '', strength: '', window: '', hold_limit: '', outside_bonus: '', section_strength: '', follow_lyrics: true });
@@ -532,7 +547,7 @@ const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> &
 };
 
 /** Seven knobs of one autoregressive stage, each defaulting to the checkpoint. */
-const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; language: keyof typeof createTextStrings; maxTokensCap?: number; minTokensHint?: string }> = ({ value, defaults, onChange, t, language, maxTokensCap, minTokensHint }) => {
+const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; language: keyof typeof createTextStrings; maxTokensCap?: number; minTokensHint?: string; invalid?: (keyof YueSampling)[] }> = ({ value, defaults, onChange, t, language, maxTokensCap, minTokensHint, invalid }) => {
   const text = createTextStrings[language];
   const label: Record<keyof YueSampling, string> = {
     temperature: t('samplingTemperature' as never),
@@ -549,6 +564,7 @@ const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onCh
         <Field key={key} label={label[key]} hint={key === 'min_tokens' ? minTokensHint : undefined}>
           <input
             value={value[key]}
+            aria-invalid={invalid?.includes(key) || undefined}
             onChange={event => onChange({ ...value, [key]: event.target.value })}
             placeholder={key === 'max_tokens' && maxTokensCap !== undefined ? asText(Math.min(Number(defaults?.max_tokens ?? maxTokensCap), maxTokensCap)) : asText(defaults?.[key])}
             inputMode="decimal"
@@ -562,7 +578,6 @@ const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onCh
 
 const NO_ACTIVITY: ActivityEntry[] = [];
 const hotStepMiniMaxProfile = 'hotstep-minimax-music3';
-const audioCppYueProfile = 'yue2';
 const audioCppAceProfile = 'ace_step';
 const hotStepYueProfile = 'hotstep-yue2-q4-k-m';
 const hotStepAceProfile = 'hotstep-ace-step-1.5';
@@ -736,7 +751,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const [planFollowTags, setPlanFollowTags] = useState(false);
   const tagChoice = yueTagChoice[language];
   const [semanticTokens, setSemanticTokens] = useState('');
-  const dualGuidance = hotstepYue && native.profile?.lyrics_guidance === true && !semanticTokens.trim();
+  const audioPerformance = audioCppYue && !semanticTokens.trim();
+  const dualGuidance = audioPerformance || (hotstepYue && native.profile?.lyrics_guidance === true && !semanticTokens.trim());
+  const lyricsControl = audioCppYue ? 'lyrics_guidance_scale' : 'cfg_lyrics';
   const packedYue = audioCppYue || hotstepYue;
   const hotstep = nativeEngine === 'hotstep' && native.profile?.id === 'heartmula-mulacover' && !recipe;
   const [hotstepHeartDraft, setHotstepHeartDraft] = useState<HotStepSa3Draft>({});
@@ -779,9 +796,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const controlRanges: Record<string, { min: number; max?: number; integer?: boolean; exclusive?: boolean }> = recipe ? {
     ...(!recipeAutoDuration && { duration_seconds: { min: recipe.min_seconds, max: recipe.max_seconds } }),
     seed: { min: -1, max: 0xffffffff, integer: true },
-  } : audioCppAce ? packedAceRanges : dualGuidance ? { cfg_lyrics: { min: 0, max: 20 } } : {};
+  } : audioCppAce ? packedAceRanges : dualGuidance ? { [lyricsControl]: { min: 0, max: 20 } } : {};
   const invalidControls = Object.entries(controlRanges).flatMap(([key, range]) => {
-    const value = native.settings[key as keyof typeof packedAceRanges | 'cfg_lyrics'];
+    const value = native.settings[key as keyof typeof packedAceRanges | typeof lyricsControl];
     if (value === undefined || value.trim() === '') return [];
     const number = Number(value);
     const valid = Number.isFinite(number)
@@ -798,7 +815,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
       ? [['lm_seed', nativeStrings.lmSeed], ['lm_cfg', t('lmCfgScale')], ['lm_top_k', lmTopKLabel],
          ['dit_cfg', `DiT ${cfgScaleLabel}`], ['fade_in', t('fadeInLabel')], ['fade_out', t('fadeOutLabel')]] as const
       : [['guidance_scale', 'CFG']] as const),
-    ...(dualGuidance ? [['cfg_lyrics', `CFG · ${t('lyrics')}`]] as const : []),
+    ...(dualGuidance ? [[lyricsControl, `CFG · ${t('lyrics')}`]] as const : []),
   ] as const;
   const provider = useOpenRouterSettings<{ configured: boolean }>();
   const configured = provider.data?.configured === true;
@@ -1169,6 +1186,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const [takeChoiceOpen, setTakeChoiceOpen] = useState(false);
   const [abcSampling, setAbcSampling] = useState<SamplingText>(() => keptFields(kept.abcSampling, emptySampling()));
   const [semanticSampling, setSemanticSampling] = useState<SamplingText>(() => keptFields(kept.semanticSampling, emptySampling()));
+  const [audioAbcSampling, setAudioAbcSampling] = useState<SamplingText>(emptySampling);
+  const [audioSemanticSampling, setAudioSemanticSampling] = useState<SamplingText>(emptySampling);
   const [harmony, setHarmony] = useState<HarmonyText>(() => {
     const value = keptFields(kept.harmony, emptyHarmony());
     return value.identity === '' || value.identity === 'root' || value.identity === 'spelling' ? value : { ...value, identity: '' };
@@ -1635,7 +1654,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
       setCancellingRecogniser(false);
     }
   };
-  const effectiveCot: YueCot = recipe?.abc ? 'full' : cot || (defaults.cot as YueCot) || 'full';
+  const effectiveCot: YueCot = recipe?.abc ? 'full' : cot || (!audioCppYue && defaults.cot as YueCot) || 'full';
   const hasScore = Boolean(abc.trim());
   const scoreDisabled = effectiveCot === 'off';
   const checkScoreEnabled = (yue || packedYue) && !scoreDisabled && hasScore;
@@ -1673,6 +1692,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const scoreBusy = composing || waitingToCompose !== null || bedBusy || melodyReading || assisting === 'score'
     || (currentScoreFix !== null && currentScoreFix.error === undefined);
   const scoreEditsDisabled = compositionLocked || scoreBusy;
+  const audioPlanning = audioPerformance && !scoreDisabled && !hasScore && !scoreEditsDisabled;
+  const invalidPlan = audioPlanning ? invalidSamplingKeys(audioAbcSampling) : [];
+  const invalidPerformance = audioPerformance ? invalidSamplingKeys(audioSemanticSampling) : [];
   const continueUnavailable = !yue;
   const continueDisabled = scoreEditsDisabled || continueUnavailable || !ready || !hasScore || scoreDisabled;
   const variantLimit = Math.min(maxBatch, 9);
@@ -2084,7 +2106,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           setCot(settings.cot === 'off' || settings.cot === 'melody' || settings.cot === 'full' ? settings.cot : '');
           setSemanticTokens(typeof settings.semantic_tokens === 'string' ? settings.semantic_tokens : '');
           setCompositionTitle(song.title);
-          setSemanticSampling(samplingText(settings.semantic_sampling));
+          if (song.ditModel === 'audio.cpp' && profile === audioCppYueProfile) {
+            setAudioAbcSampling(samplingText(settings.abc_sampling));
+            setAudioSemanticSampling(samplingText(settings.semantic_sampling));
+          } else {
+            setSemanticSampling(samplingText(settings.semantic_sampling));
+          }
         }
         if (profile === magentaModel) setMagentaOptions(restoreMagentaOptions(settings.magenta));
         if (profile === miDashengModel) setScene(restoreMiDashengPrompt(settings.midasheng));
@@ -2285,6 +2312,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     clearDraft();
     setTakeChoiceOpen(false);
     if (nativeEngine) native.resetSettings();
+    if (audioCppYue) {
+      setAudioAbcSampling(emptySampling());
+      setAudioSemanticSampling(emptySampling());
+    }
     if (!yue) return;
 
     instrumentalRun.current += 1;
@@ -3371,6 +3402,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           ...invalidRecipeFields.map(item => fieldLabel(item, language))];
         if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')),
           field: flashDuration && invalidControls.includes('duration_seconds') ? 'flash-duration' : 'parameters' });
+      } else if (audioPerformance) {
+        const invalid = [
+          ...invalidControls.map(() => `CFG · ${t('lyrics')}`),
+          ...invalidPlan.map(key => `${yueSamplingStrings[language].plan}: ${key}`),
+          ...invalidPerformance.map(key => `${yueSamplingStrings[language].reading}: ${key}`),
+        ];
+        if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')), field: 'parameters' });
       } else if (invalidControls.length) field.push({ kind: 'field', text: createText.checkFields(invalidControls.join(', ')), field: 'ace' });
       if (aceBaseTask && !effectiveAceDit?.includes('-base-')) {
         field.push({ kind: 'field', text: `${tt('aceBaseOnlyPick')} ${tt('aceVariant_base')} / ${tt('aceVariant_xl-base')}`, field: 'ace' });
@@ -3479,6 +3517,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         const trigger = installedNativeAdapters.find(installed => installed.id === adapter.name)?.trigger?.trim();
         return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
       });
+      const plan = audioPlanning ? samplingFrom(audioAbcSampling) : undefined;
+      const performance = audioPerformance ? samplingFrom(audioSemanticSampling) : undefined;
       const settings = nativeGenerationSettings(nativeEngine, recipe ? {
         duration_seconds: recipeAutoDuration ? undefined : native.settings.duration_seconds,
         seed: native.settings.seed, output_format: native.settings.output_format,
@@ -3505,7 +3545,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           ...(abc.trim() && effectiveCot !== 'off' ? { abc: abc.trim() } : {}),
           cot: effectiveCot,
           ...(semanticTokens.trim() ? { semantic_tokens: semanticTokens.trim() } : {}),
-          semantic_sampling: samplingFrom(semanticSampling),
+          ...(plan ? { abc_sampling: plan } : {}),
+          ...(performance ? { semantic_sampling: performance } : {}),
+          ...(hotstepYue ? { semantic_sampling: samplingFrom(semanticSampling) } : {}),
         } : {}),
         ...(stableAudio ? { stable_audio: stableAudioOptions(stableSettings) } : {}),
         ...(hotstepSa3 ? { hotstep_sa3: hotstepSa3Draft } : {}),
@@ -4501,6 +4543,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                       </label>
                     )}
                   </div>
+                  {audioPlanning && <fieldset className="mt-3 space-y-2" aria-label={yueSamplingStrings[language].plan}>
+                    <SamplingSelector stage="abc_sampling" value={audioAbcSampling} onChange={setAudioAbcSampling} strings={yueSamplingStrings[language]} />
+                    <SamplingGrid value={audioAbcSampling} onChange={setAudioAbcSampling} t={t as never} language={language} invalid={invalidPlan} />
+                  </fieldset>}
+                  {audioPerformance && <fieldset className="mt-3 space-y-2" aria-label={yueSamplingStrings[language].reading}>
+                    <SamplingSelector stage="semantic_sampling" value={audioSemanticSampling} onChange={setAudioSemanticSampling} strings={yueSamplingStrings[language]} />
+                    <SamplingGrid value={audioSemanticSampling} onChange={setAudioSemanticSampling} t={t as never} language={language} invalid={invalidPerformance} />
+                  </fieldset>}
                   {issueAt('parameters')}
                   </div>
                 </Card>
