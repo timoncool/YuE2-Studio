@@ -5,7 +5,7 @@ import { flashPassesForSteps, flashPresetEdits, type FlashPresetId } from '../se
 import { Select } from './kit/Select';
 
 type NumericField = {
-  [K in keyof FlashRecordingDraft]: FlashRecordingDraft[K] extends number ? K : never
+  [K in keyof FlashRecordingDraft]-?: FlashRecordingDraft[K] extends number | undefined ? K : never
 }[keyof FlashRecordingDraft];
 
 const grid = 'grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3';
@@ -30,11 +30,19 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
     ['balanced', words.balanced], ['thorough', words.thorough],
   ];
   const inputClass = control + ' min-w-0 w-full aria-invalid:border-red-500';
+  const { plan_lm = false, plan_depth = 2, no_bass_patch = false } = draft;
+  const checkbox = (key: 'plan_lm' | 'no_bass_patch' | 'soft', label: string, checked: boolean) =>
+    <label className="flex min-w-0 items-center gap-2 break-words text-xs">
+      <input name={key} type="checkbox" checked={checked} disabled={disabled}
+        aria-invalid={errors.includes(key) || undefined}
+        onChange={event => onChange({ ...draft, [key]: event.currentTarget.checked })} />
+      {label}
+    </label>;
   const field = (key: NumericField, label: string, min = 1, step: number | 'any' = 1, max?: number) =>
     <label className="block min-w-0 break-words text-xs">{label}
       <input name={key} type="number" required disabled={disabled} className={inputClass}
         min={min} step={step} max={max} aria-invalid={errors.includes(key) || undefined}
-        value={Number.isNaN(draft[key]) ? '' : draft[key]}
+        value={Number.isNaN(draft[key]) ? '' : key === 'plan_depth' ? plan_depth : draft[key]}
         onChange={event => onChange({ ...draft, [key]: event.currentTarget.valueAsNumber })} />
     </label>;
 
@@ -82,15 +90,13 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
             onChange={event => onChange({ ...draft, caption_filter: event.currentTarget.value })} />
         </label>
         {field('stats_every', words.stats, 0)}
+        {checkbox('plan_lm', words.planLm, plan_lm)}
+        {plan_lm && field('plan_depth', words.planDepth, 1, 1, 3)}
+        {!lm && checkbox('no_bass_patch', words.noBassPatch, no_bass_patch)}
         {lm && <>
           {field('chunk', words.chunk)}
           {field('depth', words.depth, 1, 1, 3)}
-          <label className="flex min-w-0 items-center gap-2 break-words text-xs">
-            <input name="soft" type="checkbox" checked={draft.soft} disabled={disabled}
-              aria-invalid={errors.includes('soft') || undefined}
-              onChange={event => onChange({ ...draft, soft: event.currentTarget.checked })} />
-            {words.soft}
-          </label>
+          {checkbox('soft', words.soft, draft.soft)}
           {field('abc_dropout', words.dropout, 0, 'any', 1)}
           {field('score_every', words.scoreEvery, 0)}
           {field('score_window', words.scoreWindow, 2)}

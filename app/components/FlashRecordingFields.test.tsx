@@ -87,6 +87,37 @@ it('disables only budget presets when tokens, window or score interval are unava
   expect(draft.steps).toBe(500);
 });
 
+it('keeps planning independent of LM presets and locks DiT preparation during training', async () => {
+  const details = host.querySelector('details')!;
+  await act(async () => details.querySelector('summary')!.click());
+  expect(details.contains(field('plan_lm'))).toBe(true);
+  expect(field('plan_lm').checked).toBe(false);
+  expect(field('plan_depth')).toBeNull();
+  expect(field('no_bass_patch')).toBeNull();
+  await act(async () => field('plan_lm').click());
+  expect(field('plan_depth').value).toBe('2');
+  await enter('plan_depth', '');
+  expect(field('plan_depth').getAttribute('aria-invalid')).toBe('true');
+  await act(async () => field('plan_lm').click());
+  expect(field('plan_depth')).toBeNull();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => field('plan_lm').click());
+  await enter('plan_depth', '3');
+  await act(async () => buttons()[0].click());
+  expect(draft).toMatchObject({ plan_lm: true, plan_depth: 3, depth: 2 });
+  draft = { ...draft, target: 'dit' };
+  await act(async () => render('ru'));
+  expect(details.textContent).toContain('Составить план каждой записи с помощью LM');
+  expect(details.textContent).toContain('Глубина планирования');
+  expect(details.textContent).toContain('Отключить коррекцию баса MS2');
+  await act(async () => field('no_bass_patch').click());
+  expect(draft.no_bass_patch).toBe(true);
+  await act(async () => render('ru', true));
+  expect(details.querySelector('input:enabled')).toBeNull();
+  expect(field('plan_depth').value).toBe('3');
+  expect(field('no_bass_patch').checked).toBe(true);
+});
+
 it('keeps advanced settings closed or open while disabled', async () => {
   const details = host.querySelector('details')!;
   const summary = host.querySelector('summary')!;

@@ -9,6 +9,29 @@ const dit = defaultsForFlashRecordings('dit');
 const lokr = { ...lm, adapter_type: 'lokr' } as const;
 
 for (const target of ['lm', 'dit'] as const) {
+  test(target + ' omits inactive preparation options and supports older drafts', () => {
+    const draft = defaultsForFlashRecordings(target);
+    const { plan_lm, plan_depth, no_bass_patch, ...old } = draft;
+    expect([plan_lm, plan_depth, no_bass_patch]).toEqual([false, 2, false]);
+    const defaults = flashRecordingSettings(draft, 1);
+    expect(flashRecordingSettings(old, 1)).toStrictEqual(defaults);
+    expect(flashRecordingSettings({ ...draft, plan_depth: NaN }, 1)).toStrictEqual(defaults);
+    expect(flashRecordingSettings({ ...old, plan_lm: true }, 1)).toMatchObject({
+      ok: true, settings: { plan_lm: true, plan_depth: 2 },
+    });
+    if (!defaults.ok) throw new Error('Invalid defaults');
+    for (const depth of [1, 3]) {
+      expect(flashRecordingSettings({ ...draft, plan_lm: true, plan_depth: depth, no_bass_patch: true }, 1))
+        .toStrictEqual({ ok: true, settings: {
+          ...defaults.settings, plan_lm: true, plan_depth: depth, ...(target === 'dit' ? { no_bass_patch: true } : {}),
+        } });
+    }
+    for (const depth of [0, 4, 1.5, NaN, Infinity]) {
+      expect(flashRecordingSettings({ ...draft, plan_lm: true, plan_depth: depth }, 1))
+        .toEqual({ ok: false, fields: ['plan_depth'] });
+    }
+  });
+
   test(target + ' uses rank as the LoKr dimension only for zero', () => {
     const draft = { ...defaultsForFlashRecordings(target), adapter_type: 'lokr', rank: 65537 } as const;
     expect(flashRecordingSettings(draft, 1)).toEqual({ ok: false, fields: ['rank'] });
@@ -96,6 +119,8 @@ test('target and adapter exceptions', () => {
 });
 
 test('invalid runtime types and NUL do not get replaced with defaults', () => {
+  expect(flashRecordingSettings({ ...dit, plan_lm: 1 as never, no_bass_patch: null as never }, 1))
+    .toEqual({ ok: false, fields: ['plan_lm', 'no_bass_patch'] });
   expect(flashRecordingSettings({ ...lm, target: 'other' as never, adapter_type: null as never }, 1))
     .toEqual({ ok: false, fields: ['target', 'adapter_type'] });
   expect(flashRecordingSettings({ ...lm, caption_filter: 'a\0b', soft: 0 as never }, 1))
@@ -171,7 +196,7 @@ test.each(['', '.wav', 'song.mp3', 'x.wav.txt', 'a/b.wav', 'a\\b.wav', 'c:x.wav'
 );
 
 test('LM presets use current budget and leave unrelated settings intact', () => {
-  const draft = Object.freeze({ ...lokr, window: 256, score_every: 2, lr: 0.001 });
+  const draft = Object.freeze({ ...lokr, window: 256, score_every: 2, lr: 0.001, plan_lm: true, plan_depth: 3 });
   expect(applyFlashRecordingPreset(draft, 'fast', 25600)).toEqual({ ...draft, steps: 1000, save_every: 250 });
   expect(applyFlashRecordingPreset(draft, 'balanced', 0)).toEqual(draft);
   expect(applyFlashRecordingPreset(draft, 'hot-approved', 0)).toEqual({

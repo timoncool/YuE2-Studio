@@ -7,6 +7,7 @@ const keys = [
   'advanced', 'saveEvery', 'warmup', 'window', 'chunk', 'depth', 'accum', 'holdout',
   'filter', 'count', 'check', 'decay', 'stats', 'dimension', 'factor', 'soft', 'dropout',
   'scoreEvery', 'scoreWindow', 'invalid',
+  'planLm', 'planDepth', 'noBassPatch',
 ];
 
 const locales = [
@@ -36,6 +37,8 @@ test.each(locales)('%s has complete recording labels and distinct targets', (lan
   expect(words.ownHint).toContain(audio);
   expect(words.lm).toBe(`LM · ${structure}`);
   expect(words.dit).toBe(`DiT · ${sound}`);
+  expect(words.planLm).toContain('LM');
+  expect(words.noBassPatch).toContain('MS2');
   for (const label of [words.saveEvery, words.stats, words.scoreEvery]) expect(label).toContain('N');
   for (const label of [words.dimension, words.factor]) expect(label).toContain('LoKr');
   for (const label of [words.dropout, words.scoreEvery, words.scoreWindow]) expect(label).toContain('ABC');

@@ -18,6 +18,9 @@ export interface FlashRecordingDraft {
   seed: number;
   stats_every: number;
   caption_filter: string;
+  plan_lm?: boolean;
+  plan_depth?: number;
+  no_bass_patch?: boolean;
   holdout: number;
   chunk: number;
   depth: number;
@@ -35,6 +38,7 @@ export function defaultsForFlashRecordings(target: Target): FlashRecordingDraft 
     target, adapter_type: 'lora', rank: 16, alpha: 16, lr: 0.0001, wd: 0,
     steps: 2000, save_every: 250, warmup: 50, window: target === 'lm' ? 512 : 768,
     seed: 1, stats_every: 0, caption_filter: '',
+    plan_lm: false, plan_depth: 2, no_bass_patch: false,
     holdout: 0, chunk: 1024, depth: 2, soft: false, abc_dropout: 0.5,
     score_every: 5, score_window: 256, accum: 1, lokr_dim: 0, lokr_factor: 8,
   };
@@ -81,6 +85,7 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
     target, adapter_type, rank, alpha, lr, wd, steps, save_every, warmup, window,
     seed, stats_every, caption_filter, holdout, chunk, depth, soft, abc_dropout,
     score_every, score_window, accum, lokr_dim, lokr_factor,
+    plan_lm = false, plan_depth = 2, no_bass_patch = false,
   } = draft;
   const fields: string[] = [];
   if (target !== 'lm' && target !== 'dit') fields.push('target');
@@ -98,6 +103,10 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
   if (!integer(seed, 0, 4294967295)) fields.push('seed');
   if (!integer(stats_every)) fields.push('stats_every');
   if (typeof caption_filter !== 'string' || caption_filter.includes('\0')) fields.push('caption_filter');
+
+  if (typeof plan_lm !== 'boolean') fields.push('plan_lm');
+  if (plan_lm === true && !integer(plan_depth, 1, 3)) fields.push('plan_depth');
+  if (target === 'dit' && typeof no_bass_patch !== 'boolean') fields.push('no_bass_patch');
 
   if (target === 'lm') {
     if (!integer(holdout) || (integer(tracks, 1) && holdout >= tracks)) fields.push('holdout');
@@ -118,13 +127,14 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
 
   const recipe = target === 'lm'
     ? { target, holdout, chunk, depth, soft, abc_dropout, score_every, score_window } as const
-    : { target, accum } as const;
+    : { target, accum, ...(no_bass_patch ? { no_bass_patch } : {}) } as const;
   const adapter = adapter_type === 'lokr'
     ? { adapter_type, lokr_dim, lokr_factor } as const
     : { adapter_type } as const;
   const settings = {
     ...recipe, ...adapter, rank, alpha, lr, wd, steps, save_every, warmup, window,
     seed, stats_every, caption_filter,
+    ...(plan_lm ? { plan_lm, plan_depth } : {}),
   };
   return { ok: true as const, settings };
 }
