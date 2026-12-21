@@ -42,6 +42,7 @@ it('keeps at least one matching Flash song for training without changing the req
     await act(async () => button('Three songs').click());
     await act(async () => button('2 · trainingStepTrain').click());
     await pick(host, 'Training engine', 'ACE Music V1 Flash · HOT-Step');
+    await act(async () => button('Generate new songs').click());
     await pick(host, 'ACE Music V1 Flash · HOT-Step', 'Q8');
     const holdout = host.querySelector<HTMLInputElement>('form input[aria-invalid="true"]')!;
     expect(holdout.value).toBe('3');
