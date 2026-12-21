@@ -6482,8 +6482,15 @@ fn require_stem_master_source(library: &library::Library, id: &str) -> Result<()
 async fn save_stem_master(
     State((library, revisions)): State<(library::Library, StemRevisions)>,
     Path(id): Path<String>,
-    Json(request): Json<processing::master::MasterRequest>,
+    input: Result<Json<processing::master::MasterRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
+    let Json(request) = input.map_err(|rejection| {
+        let status = match rejection.status() {
+            StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
+            status => status,
+        };
+        api_error(status, "Invalid stem mix.".into())
+    })?;
     require_stem_master_source(&library, &id)?;
     let (active, revision, publication) = active_stem_revision(&library, &revisions, &id).await?;
     let revision = revision.ok_or_else(stem_revision_conflict)?;
@@ -21237,7 +21244,7 @@ mod tests {
 
         // Poll past the source lookup, but prevent the snapshot until the song is in the trash.
         let guard = revisions.lock().await;
-        let save = save_stem_master(State((library.clone(), revisions.clone())), Path(song.id.clone()), Json(request));
+        let save = save_stem_master(State((library.clone(), revisions.clone())), Path(song.id.clone()), Ok(Json(request)));
         tokio::pin!(save);
         tokio::select! {
             biased;
@@ -21249,6 +21256,20 @@ mod tests {
         let (status, _) = save.await.unwrap_err();
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(library.list_songs().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stem_master_returns_public_errors_for_malformed_mixes() {
+        use serde_json::json;
+        let (_directory, library, song, _, app) = stem_master_fixture();
+        for body in [
+            json!({"revision":"test","levels":{}}),
+            json!({"revision":"test","levels":{"vocals":"not a level"},"pans":{"vocals":0}}),
+        ] {
+            let reply = stem_master_post(&app, &song.id, &body, StatusCode::BAD_REQUEST).await;
+            assert_eq!(reply["error"], "Invalid stem mix.");
+        }
+        assert_eq!(library.list_songs().unwrap().len(), 1);
     }
 
     #[tokio::test]
