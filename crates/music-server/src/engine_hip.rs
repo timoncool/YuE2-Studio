@@ -110,13 +110,13 @@ fn select_host(adapters: &[Adapter], card: Option<&HipCard>) -> Result<Host, Str
         let device = fields.split('&').next().and_then(|field| field.strip_prefix("DEV_")).unwrap_or_default();
         Some((device.to_owned(), adapter))
     }).collect();
-    let (device, adapter) = match amd.as_slice() {
+    let (device, driver) = match amd.as_slice() {
         [] => return Err("No AMD PCI display adapter was detected for HIP. Choose Vulkan or Auto.".into()),
         [(device, adapter)] => {
             if card.is_some_and(|card| format!("{:04X}", card.device_id) != *device) {
                 return Err("The chosen AMD adapter is no longer present.".into());
             }
-            (device.clone(), *adapter)
+            (device.clone(), adapter.driver_version.clone())
         }
         _ => {
             // Vulkan and ROCm number the adapters each their own way: only the chosen card's PCI address tells
@@ -125,13 +125,15 @@ fn select_host(adapters: &[Adapter], card: Option<&HipCard>) -> Result<Host, Str
                 return Err("Multiple AMD adapters were detected. Their ROCm order cannot be verified. Choose Vulkan or Auto.".into());
             };
             let device = format!("{:04X}", card.device_id);
-            let (_, adapter) = amd.iter().find(|(id, _)| *id == device)
+            let mut matching = amd.iter().filter(|(id, _)| *id == device);
+            let (_, adapter) = matching.next()
                 .ok_or("The chosen AMD adapter is no longer present.")?;
-            (device, *adapter)
+            let driver = if matching.next().is_none() { adapter.driver_version.clone() } else { None };
+            (device, driver)
         }
     };
     let gfx = gfx_of(&device).ok_or("No HIP package matches this AMD PCI device. Choose Vulkan or Auto.")?;
-    Ok(Host { gfx, driver: adapter.driver_version.clone(), several: amd.len() > 1 })
+    Ok(Host { gfx, driver, several: amd.len() > 1 })
 }
 
 fn query_adapters() -> Result<Vec<Adapter>, String> {
@@ -290,6 +292,15 @@ fn probe_devices(package: &Package, visible: Option<u32>) -> Result<Vec<HipDevic
 /// The HIP runtime library every published package carries beside its engine.
 const HIP_RUNTIME: &str = "amdhip64_7.dll";
 
+// Both pinned builds ship the same probe libraries, in dependency-first load order.
+const PROBE_LIBRARIES: &[(&str, u64, &str)] = &[
+    ("vcruntime140.dll", 124_544, "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"),
+    ("vcruntime140_1.dll", 49_792, "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"),
+    ("msvcp140.dll", 557_728, "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"),
+    ("rocm_kpack.dll", 181_248, "2e9734ffe6f6eefe1ff660a55dc85fffbcd2d66f794fce4878c6d95a55787b48"),
+    (HIP_RUNTIME, 16_380_416, "f20e2065cee5889789bf73df0c2d1f4efb481e74ade30488c352fd65ad80ac83"),
+];
+
 #[cfg(any(windows, test))]
 fn probe_package(mut args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<&'static Package> {
     let id = args.next().context("Missing HIP package ID")?;
@@ -302,19 +313,29 @@ pub(crate) fn print_devices(args: impl Iterator<Item = std::ffi::OsString>) -> a
     use std::ffi::{CStr, c_char};
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW, SetDefaultDllDirectories,
     };
     let package = probe_package(args)?;
     let root = crate::studio_data_root().context("Unknown studio data directory")?;
-    let (runtime, _verified_file) = Runtime::new(&root).probe_library(package)?;
-    let path: Vec<u16> = runtime.as_os_str().encode_wide().chain([0]).collect();
-    // The runtime and the libraries it needs come from the package folder, as the engine loads them. Each entry point
-    // is the HIP C function of that name; the process ends after printing, which unloads the runtime.
+    let libraries = Runtime::new(&root).probe_library(package)?;
+    // Only absolute, pinned modules come from bin. All other imports, including
+    // delayed loads, resolve against System32 in this worker process.
     let devices = unsafe {
-        let module = LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if module.is_null() {
-            return Err(std::io::Error::last_os_error()).with_context(|| format!("Load {}", runtime.display()));
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
+            return Err(std::io::Error::last_os_error()).context("Restrict HIP worker DLL search");
         }
+        let mut hip = None;
+        for (library, _handle) in &libraries {
+            let path: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
+            let module = LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if module.is_null() {
+                return Err(std::io::Error::last_os_error()).with_context(|| format!("Load {}", library.display()));
+            }
+            if library.file_name().is_some_and(|name| name == HIP_RUNTIME) {
+                hip = Some((library, module));
+            }
+        }
+        let (runtime, module) = hip.context("Missing verified HIP runtime")?;
         let entry = |name: &[u8]| GetProcAddress(module, name.as_ptr())
             .with_context(|| format!("{} has no {}", runtime.display(), String::from_utf8_lossy(&name[..name.len() - 1])));
         let count: unsafe extern "C" fn(*mut i32) -> i32 = std::mem::transmute(entry(b"hipGetDeviceCount\0")?);
@@ -418,7 +439,24 @@ struct Build {
     engine_sha256: String,
 }
 
-fn executable(root: &Path, package: &Package) -> anyhow::Result<PathBuf> {
+fn executable(root: &Path, package: &Package) -> anyhow::Result<(PathBuf, std::collections::HashMap<String, u64>)> {
+    // Inspect real directory entries, never paths supplied by the install record.
+    let mut files = std::collections::HashMap::new();
+    checked_component(root)?;
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            let metadata = checked_component(&path)?;
+            if metadata.is_dir() {
+                directories.push(path);
+            } else {
+                let relative = path.strip_prefix(root)?.to_str().context("Invalid HIP filename")?.replace('\\', "/");
+                ensure!(metadata.is_file() && files.insert(relative, metadata.len()).is_none(),
+                    "Unexpected HIP component: {}", path.display());
+            }
+        }
+    }
     let manifest =
         fs::read(root.join("BUILD.json")).context("Read installed HIP build metadata")?;
     let build: Build = serde_json::from_slice(&manifest)?;
@@ -435,25 +473,23 @@ fn executable(root: &Path, package: &Package) -> anyhow::Result<PathBuf> {
     for file in [
         "yue-server.exe",
         "ggml-hip.dll",
-        HIP_RUNTIME,
         "hipblas.dll",
         "rocblas.dll",
-        "rocm_kpack.dll",
         "libomp140.x86_64.dll",
-    ] {
+    ].into_iter().chain(PROBE_LIBRARIES.iter().map(|&(name, _, _)| name)) {
         ensure!(
-            root.join("bin").join(file).is_file(),
+            files.contains_key(&format!("bin/{file}")),
             "The HIP component is missing {file}."
         );
     }
     ensure!(
-        root.join("bin/rocblas/library").is_dir(),
+        files.keys().any(|path| path.starts_with("bin/rocblas/library/")),
         "The HIP component is missing its rocBLAS device data."
     );
-    Ok(root.join("bin/yue-server.exe"))
+    Ok((root.join("bin/yue-server.exe"), files))
 }
 
-fn checked_component(path: &Path) -> anyhow::Result<()> {
+fn checked_component(path: &Path) -> anyhow::Result<fs::Metadata> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(!metadata.is_symlink(), "Linked HIP component: {}", path.display());
     #[cfg(windows)]
@@ -479,44 +515,50 @@ fn checked_component(path: &Path) -> anyhow::Result<()> {
         use std::os::unix::fs::MetadataExt;
         ensure!(metadata.nlink() == 1, "Hard-linked HIP component: {}", path.display());
     }
-    Ok(())
+    Ok(metadata)
 }
 
 #[cfg(any(windows, test))]
-fn verified_runtime_file(archive: &Path, archive_sha: &str, library: &Path) -> anyhow::Result<fs::File> {
+fn verified_runtime_files(bin: &Path, pins: &[(&str, u64, &str)]) -> anyhow::Result<Vec<(PathBuf, fs::File)>> {
     use sha2::{Digest, Sha256};
-    use std::io::{Read, Seek};
+    use std::io::Read;
 
-    // Keep the verified DLL open without write/delete sharing through LoadLibraryExW.
+    checked_component(bin)?;
     let mut read_only = fs::OpenOptions::new();
     read_only.read(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        read_only.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
+        read_only.share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let digest = |input: &mut dyn Read| -> anyhow::Result<String> {
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut verified = Vec::with_capacity(pins.len());
+    for &(name, size, expected) in pins {
+        let path = bin.join(name);
+        checked_component(&path)?;
+        let mut file = read_only.open(&path).with_context(|| format!("Open HIP library {name}"))?;
+        let metadata = file.metadata()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            ensure!(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0, "Redirected HIP library: {name}");
+        }
+        ensure!(metadata.is_file() && metadata.len() == size, "Unexpected HIP library size: {name}");
         let mut hash = Sha256::new();
-        let mut buffer = vec![0u8; 1 << 20];
         loop {
-            let count = input.read(&mut buffer)?;
+            let count = file.read(&mut buffer)?;
             if count == 0 {
                 break;
             }
             hash.update(&buffer[..count]);
         }
-        Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-    };
-    checked_component(archive)?;
-    let mut file = read_only.open(archive).context("Open the pinned HIP archive")?;
-    ensure!(digest(&mut file)? == archive_sha, "The HIP archive checksum changed.");
-    file.rewind()?;
-    let mut zip = zip::ZipArchive::new(file)?;
-    let mut original = zip.by_name("bin/amdhip64_7.dll").context("Missing HIP runtime in the pinned archive")?;
-    let mut installed = read_only.open(library)?;
-    ensure!(installed.metadata()?.len() == original.size() && digest(&mut installed)? == digest(&mut original)?,
-        "The installed HIP runtime DLL differs from the pinned archive. Reinstall the HIP component.");
-    Ok(installed)
+        let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        ensure!(digest == expected, "HIP library checksum changed: {name}. Reinstall the HIP component.");
+        verified.push((path, file));
+    }
+    Ok(verified)
 }
 
 #[derive(Clone)]
@@ -552,12 +594,10 @@ impl Runtime {
     }
 
     #[cfg(any(windows, test))]
-    fn probe_library(&self, package: &Package) -> anyhow::Result<(PathBuf, fs::File)> {
+    fn probe_library(&self, package: &Package) -> anyhow::Result<Vec<(PathBuf, fs::File)>> {
         let engine = self.installed(package)?;
         ensure!(crate::pin_sha::holds(&engine, ENGINE_SHA), "The HIP executable checksum changed.");
-        let library = engine.with_file_name(HIP_RUNTIME);
-        let verified = verified_runtime_file(&self.downloads.path_of(&package.asset), package.sha256, &library)?;
-        Ok((library, verified))
+        verified_runtime_files(engine.parent().context("Missing HIP bin directory")?, PROBE_LIBRARIES)
     }
 
     fn installed(&self, package: &Package) -> anyhow::Result<PathBuf> {
@@ -565,24 +605,33 @@ impl Runtime {
         ensure!(self.data_root.is_absolute(), "Unknown studio data directory");
         let mut directory = self.data_root.clone();
         checked_component(&directory)?;
-        for component in root.join("bin").strip_prefix(&self.data_root)?.components() {
+        for component in root.strip_prefix(&self.data_root)?.components() {
             directory.push(component);
             checked_component(&directory)?;
         }
-        for file in [root.join("install.json"), root.join("BUILD.json"), directory.join("yue-server.exe"), directory.join(HIP_RUNTIME)] {
-            checked_component(&file)?;
-        }
+        let (binary, mut files) = executable(&root, package)?;
+        ensure!(files.remove("install.json").is_some() && !files.contains_key("install.json.installing"),
+            "The HIP component is absent or incomplete.");
         let record = crate::install_record::read(&root.join("install.json")).context("Missing HIP install record")?;
-        ensure!(record.sha256 == package.sha256
-            && ["bin/yue-server.exe", "bin/amdhip64_7.dll"].iter()
-                .all(|path| record.files.iter().any(|file| file.path == *path)),
+        ensure!(record.sha256 == package.sha256 && record.url == package.asset.url,
             "The HIP installation does not belong to this package.");
-        ensure!(
-            crate::install_record::matches(&root.join("install.json"), package.asset.url, &root)
-                == Some(true),
-            "The HIP component is absent or incomplete."
-        );
-        executable(&root, package)
+        for entry in record.files {
+            ensure!(files.remove(&entry.path) == Some(entry.size), "Missing or altered HIP component: {}", entry.path);
+        }
+        ensure!(files.is_empty(), "Unexpected files in the HIP installation.");
+        Ok(binary)
+    }
+
+    fn ready(&self, package: &Package) -> anyhow::Result<PathBuf> {
+        let binary = self.installed(package)?;
+        // Polling can reuse unchanged file hashes. The worker always hashes the open handles itself.
+        ensure!(crate::pin_sha::holds(&binary, ENGINE_SHA), "The HIP executable checksum changed.");
+        for &(name, size, pin) in PROBE_LIBRARIES {
+            let path = binary.with_file_name(name);
+            ensure!(fs::metadata(&path)?.len() == size && crate::pin_sha::holds(&path, pin),
+                "The HIP library {name} changed. Reinstall the HIP component.");
+        }
+        Ok(binary)
     }
 
     /// The installed engine for `card`, the card chosen for HIP, and the host it was chosen on.
@@ -612,12 +661,10 @@ impl Runtime {
             Err(error) => return Err(error.into()),
             Ok(_) => {}
         }
-        let binary = self.installed(package)?;
+        let binary = if verify { self.ready(package)? } else { self.installed(package)? };
+        #[cfg(windows)]
         if verify {
-            #[cfg(windows)]
             music_engine::yue_server::hip_tensile_directory(&binary)?;
-            ensure!(crate::pin_sha::holds(&binary, ENGINE_SHA),
-                "The HIP executable checksum changed. Reinstall the component or choose Vulkan.");
         }
         Ok(Some(binary))
     }
@@ -630,7 +677,7 @@ impl Runtime {
         fs::create_dir_all(parent)?;
         let stage = tempfile::tempdir_in(parent)?;
         let files = extract_package(&archive, stage.path())?;
-        let binary = executable(stage.path(), package)?;
+        let (binary, _) = executable(stage.path(), package)?;
         ensure!(
             crate::pin_sha::holds(&binary, ENGINE_SHA),
             "The HIP executable checksum does not match the build manifest."
@@ -724,7 +771,11 @@ impl Runtime {
                 output.tested_driver = (host.gfx == Gfx::Gfx1036).then_some("32.0.21034.41");
                 if let Some(package) = package(host.gfx) {
                     output.supported = true;
-                    output.installed = self.installed(package).is_ok();
+                    let runtime = self.clone();
+                    match tokio::task::spawn_blocking(move || runtime.ready(package)).await {
+                        Ok(result) => output.installed = result.is_ok(),
+                        Err(error) => output.reason = Some(error.to_string()),
+                    }
                     if !output.installed {
                         let asset = &package.asset;
                         output.missing_bytes = if self.downloads.is_installed(asset) {
@@ -834,27 +885,35 @@ mod tests {
     }
 
     #[test]
-    fn hip_probe_rejects_same_size_dll_substitution_and_replaced_archive() {
-        use std::io::Write;
+    fn hip_probe_checks_open_dll_and_dependencies_without_an_archive() {
         let temp = tempfile::tempdir().unwrap();
-        let archive = temp.path().join("runtime.zip");
-        let library = temp.path().join(HIP_RUNTIME);
-        let write_archive = |contents: &[u8]| {
-            let mut writer = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-            writer.start_file("bin/amdhip64_7.dll", zip::write::SimpleFileOptions::default()).unwrap();
-            writer.write_all(contents).unwrap();
-            writer.finish().unwrap();
-        };
-        write_archive(b"original");
-        let pin = crate::install_record::sha256_of(&archive).unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let library = bin.join(HIP_RUNTIME);
+        let dependency = bin.join("rocm_kpack.dll");
         fs::write(&library, b"original").unwrap();
-        drop(verified_runtime_file(&archive, &pin, &library).unwrap());
+        fs::write(&dependency, b"import").unwrap();
+        let library_sha = crate::install_record::sha256_of(&library).unwrap();
+        let dependency_sha = crate::install_record::sha256_of(&dependency).unwrap();
+        let pins = [
+            ("rocm_kpack.dll", 6, dependency_sha.as_str()),
+            (HIP_RUNTIME, 8, library_sha.as_str()),
+        ];
+        let handles = verified_runtime_files(&bin, &pins).unwrap();
+        assert_eq!(handles.len(), 2);
+        #[cfg(windows)]
+        assert!(fs::OpenOptions::new().write(true).open(&dependency).is_err());
+        drop(handles);
+
         fs::write(&library, b"replaced").unwrap();
-        let error = verified_runtime_file(&archive, &pin, &library).unwrap_err();
-        assert!(error.to_string().contains("DLL differs"));
-        write_archive(b"replaced");
-        let error = verified_runtime_file(&archive, &pin, &library).unwrap_err();
-        assert!(error.to_string().contains("archive checksum"));
+        let error = verified_runtime_files(&bin, &pins).unwrap_err().to_string();
+        assert!(error.contains("checksum") && error.contains(HIP_RUNTIME));
+        fs::write(&library, b"original").unwrap();
+        fs::write(&dependency, b"forged").unwrap();
+        let error = verified_runtime_files(&bin, &pins).unwrap_err().to_string();
+        assert!(error.contains("checksum") && error.contains("rocm_kpack.dll"));
+        fs::write(&dependency, b"short").unwrap();
+        assert!(verified_runtime_files(&bin, &pins).unwrap_err().to_string().contains("size"));
     }
 
     #[test]
@@ -870,8 +929,9 @@ mod tests {
             "gpu_target": package.gfx.name(), "rocm": "10.1.0",
             "engine_revision": package.revision, "engine_sha256": ENGINE_SHA,
         })).unwrap()).unwrap();
-        for name in ["yue-server.exe", HIP_RUNTIME, "hipblas.dll", "rocblas.dll", "ggml-hip.dll",
-            "rocm_kpack.dll", "libomp140.x86_64.dll"] {
+        for name in ["yue-server.exe", "hipblas.dll", "rocblas.dll", "ggml-hip.dll",
+            "libomp140.x86_64.dll", "rocblas/library/target.dat"].into_iter()
+            .chain(PROBE_LIBRARIES.iter().map(|&(name, _, _)| name)) {
             fs::write(bin.join(name), b"fixture").unwrap();
             files.push(bin.join(name));
         }
@@ -883,6 +943,24 @@ mod tests {
         record(package);
         assert_eq!(runtime.installed(package).unwrap(), bin.join("yue-server.exe"));
         assert!(runtime.probe_library(package).unwrap_err().to_string().contains("checksum"));
+        assert!(runtime.ready(package).is_err());
+
+        let unexpected = bin.join("SETUPAPI.dll");
+        fs::write(&unexpected, b"foreign").unwrap();
+        assert!(runtime.installed(package).unwrap_err().to_string().contains("Unexpected files"));
+        fs::rename(unexpected, temp.path().join("SETUPAPI.dll")).unwrap();
+
+        let nested = bin.join("rocblas/library/unrecorded.dat");
+        fs::hard_link(bin.join("rocblas/library/target.dat"), &nested).unwrap();
+        assert!(runtime.installed(package).unwrap_err().to_string().contains("Hard-linked"));
+        fs::remove_file(nested).unwrap();
+        #[cfg(unix)]
+        {
+            let link = bin.join("rocblas/library/redirect");
+            std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+            assert!(runtime.installed(package).unwrap_err().to_string().contains("Linked HIP"));
+            fs::remove_file(link).unwrap();
+        }
 
         let outside = temp.path().join("outside.dll");
         fs::rename(bin.join(HIP_RUNTIME), &outside).unwrap();
@@ -1029,6 +1107,20 @@ mod tests {
         assert!(chosen.require_unique_startup_identity(&devices).is_err());
         devices[0].memory_bytes = 16 << 30;
         chosen.require_unique_startup_identity(&devices).unwrap();
+    }
+
+    #[test]
+    fn hip_does_not_guess_the_driver_of_cards_with_the_same_device_id() {
+        let mut first = adapter(r"PCI\VEN_1002&DEV_744C&SUBSYS_00000001");
+        first.driver_version = Some("first".into());
+        let mut second = adapter(r"PCI\VEN_1002&DEV_744C&SUBSYS_00000002");
+        second.driver_version = Some("second".into());
+        let selected = card(0x744C, Some(xtx_address()));
+        let unique = select_host(std::slice::from_ref(&first), Some(&selected)).unwrap();
+        assert_eq!(unique.driver.as_deref(), Some("first"));
+        let ambiguous = select_host(&[first, second], Some(&selected)).unwrap();
+        assert_eq!(ambiguous.gfx, Gfx::Gfx1100);
+        assert_eq!(ambiguous.driver, None);
     }
 
     #[test]
