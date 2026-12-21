@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { SongHeart } from './SongHeart';
+import { FlashPlayback } from './FlashPreviewBar';
 import { LibraryWindow } from './LibraryWindow';
 import { isBrowseString, persistentLibraryStrings, useBrowsePreference } from '../services/libraryBrowsePreferences';
 import { Playlist, Song } from '../types';
@@ -970,12 +971,18 @@ interface SongItemProps {
     nested?: boolean;
 }
 
-/** Subscribe only after Play. Releasing the element also closes the streaming HTTP response. */
 function JobPreview({ jobId }: { jobId: string }) {
-    const { t, language } = useI18n();
+    const playback = React.useContext(FlashPlayback);
+    return playback?.jobId === jobId
+        ? <PreviewButton playing={!playback.paused} toggle={playback.toggle} />
+        : <ManualJobPreview jobId={jobId} />;
+}
+
+/** Subscribe only after Play. Releasing the element also closes the streaming HTTP response. */
+function ManualJobPreview({ jobId }: { jobId: string }) {
+    const { language } = useI18n();
     const audio = useRef<HTMLAudioElement>(null);
     const [playing, setPlaying] = useState(false);
-    const label = playing ? t('pause') : recipeText[language].listen;
     useEffect(() => {
         const player = audio.current;
         return () => {
@@ -1002,12 +1009,20 @@ function JobPreview({ jobId }: { jobId: string }) {
     return <>
         <audio ref={audio} preload="none" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)} onError={() => setPlaying(false)} />
+        <PreviewButton playing={playing} toggle={toggle} />
+    </>;
+}
+
+function PreviewButton({ playing, toggle }: { playing: boolean; toggle: () => void }) {
+    const { t, language } = useI18n();
+    const label = playing ? t('pause') : recipeText[language].listen;
+    return (
         <button type="button" title={label} aria-label={label} aria-pressed={playing}
             onClick={event => { event.stopPropagation(); toggle(); }}
             className="absolute inset-0 flex items-center justify-center text-white hover:bg-black/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-pink-500">
             {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
         </button>
-    </>;
+    );
 }
 
 export const SongItem: React.FC<SongItemProps> = ({

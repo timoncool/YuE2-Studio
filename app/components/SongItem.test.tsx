@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SongActionsProvider } from '../context/SongActionsContext';
 import type { Song } from '../types';
 import { recipeText } from '../i18n/musicRecipes';
+import { FlashPlayback, FlashPreviewBar } from './FlashPreviewBar';
 
 const queries = new QueryClient();
 
@@ -54,12 +55,12 @@ it('offers only local actions and asks before discarding a paid WAV', async () =
   expect(action.mock.calls).toEqual([['wav'], ['recover'], ['discard']]);
 });
 
-function item(isCurrent: boolean, isPlaying: boolean, onPlay: () => void, track = song) {
+function item(isCurrent: boolean, isPlaying: boolean, onPlay: () => void, track = song, onSelect: () => void = () => undefined) {
   const noop = () => undefined;
   return (
     <QueryClientProvider client={queries}>
       <SongItem song={track} isCurrent={isCurrent} isSelected={false} isSelectionMode={false} isChecked={false} isLiked={false}
-        isPlaying={isPlaying} isOwner={false} onPlay={onPlay} onSelect={noop} onToggleSelect={noop} onToggleLike={noop} onAddToPlaylist={noop} />
+        isPlaying={isPlaying} isOwner={false} onPlay={onPlay} onSelect={onSelect} onToggleSelect={noop} onToggleLike={noop} onAddToPlaylist={noop} />
     </QueryClientProvider>
   );
 }
@@ -84,6 +85,76 @@ it.each([
   act(() => root.render(item(false, false, vi.fn(), { ...song, ditModel, lmModel: 'balanced' })));
   expect(host.textContent).toContain(label);
   expect(host.textContent).not.toContain('YuE2');
+});
+
+const flashCard: Song = {
+  ...song, ditModel: 'audio.cpp', audioUrl: undefined, isGenerating: true,
+  stage: 'stageGeneratingTrack', streaming: true, jobId: 'night 7',
+};
+
+it('shares pause and resume with the Flash bar and keeps the bar after the card disappears', () => {
+  const toggle = vi.fn();
+  const stop = vi.fn();
+  const onSelect = vi.fn();
+  const onPlay = vi.fn();
+  const render = (paused: boolean, showCard = true) => act(() => root.render(
+    <FlashPlayback.Provider value={{ jobId: 'night 7', paused, toggle, stop }}>
+      {showCard && item(false, false, onPlay, flashCard, onSelect)}
+      <FlashPreviewBar />
+    </FlashPlayback.Provider>
+  ));
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  render(false);
+  expect(host.querySelector('audio')).toBeNull();
+  expect(host.querySelectorAll('button[aria-label="pause"]')).toHaveLength(2);
+  const cover = host.querySelector<HTMLButtonElement>('button[aria-label="pause"][aria-pressed="true"]')!;
+  act(() => cover.click());
+  expect(toggle.mock.calls).toEqual([[]]);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onPlay).not.toHaveBeenCalled();
+
+  render(true);
+  expect(button(recipeText.en.listen).getAttribute('aria-pressed')).toBe('false');
+  expect(host.querySelector('audio')).toBeNull();
+  expect(button('play').title).toBe('play');
+  act(() => button('play').click());
+  expect(toggle.mock.calls).toEqual([[], []]);
+
+  render(false, false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('ACE Music V1 Flash');
+  expect(host.textContent).toContain(recipeText.en.listen);
+  expect(button('pause').title).toBe('pause');
+  act(() => button('pause').click());
+  expect(toggle.mock.calls).toEqual([[], [], []]);
+  act(() => button('close').click());
+  expect(stop.mock.calls).toEqual([[]]);
+  act(() => root.render(<FlashPreviewBar />));
+  expect(host.firstChild).toBeNull();
+});
+
+it('keeps a manual preview for a different job and releases it when playback matches', async () => {
+  const toggle = vi.fn();
+  const stop = vi.fn();
+  const render = (jobId: string) => act(() => root.render(
+    <FlashPlayback.Provider value={{ jobId, paused: false, toggle, stop }}>
+      {item(false, false, vi.fn(), flashCard)}
+    </FlashPlayback.Provider>
+  ));
+  render('another job');
+  const audio = host.querySelector('audio')!;
+  expect(audio.hasAttribute('src')).toBe(false);
+  const play = vi.spyOn(audio, 'play').mockResolvedValue();
+  vi.spyOn(audio, 'pause').mockImplementation(() => {});
+  vi.spyOn(audio, 'load').mockImplementation(() => {});
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${recipeText.en.listen}"]`)!.click());
+  expect(play).toHaveBeenCalledOnce();
+  expect(audio.src).toContain('/v1/music/jobs/night%207/preview');
+  render('night 7');
+  expect(audio.hasAttribute('src')).toBe(false);
+  expect(host.querySelector('audio')).toBeNull();
+  expect(toggle).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
 });
 
 it('opens the recipe preview only on Play and releases the HTTP audio source on completion', async () => {
