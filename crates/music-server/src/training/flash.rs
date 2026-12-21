@@ -139,6 +139,9 @@ pub struct Settings {
     pub accum: u32,
     pub chunk: u32,
     pub depth: u32,
+    pub plan_lm: bool,
+    pub plan_depth: u32,
+    pub no_bass_patch: bool,
     pub seed: u64,
     pub caption_filter: String,
 }
@@ -168,6 +171,9 @@ impl Default for Settings {
             accum: 1,
             chunk: 1024,
             depth: 2,
+            plan_lm: false,
+            plan_depth: 2,
+            no_bass_patch: false,
             seed: 1,
             caption_filter: String::new(),
         }
@@ -308,6 +314,22 @@ impl Settings {
 
     fn validate(&self, source: Source) -> Result<()> {
         let defaults = Self::default();
+        ensure!(
+            !self.plan_lm || source == Source::Recordings,
+            "Flash LM planning requires recordings"
+        );
+        ensure!(
+            (1..=3).contains(&self.plan_depth),
+            "Flash plan depth must be 1, 2 or 3"
+        );
+        ensure!(
+            self.plan_lm || self.plan_depth == defaults.plan_depth,
+            "Custom Flash plan depth requires LM planning"
+        );
+        ensure!(
+            !self.no_bass_patch || (source == Source::Recordings && self.target == Target::Dit),
+            "Disabling the MS2 bass patch requires Flash DiT training on recordings"
+        );
         ensure!(
             (source == Source::Recordings && self.target == Target::Lm)
                 || (!self.soft && self.abc_dropout == defaults.abc_dropout
@@ -714,10 +736,12 @@ enum Tools {
 
 fn prepare_stage(
     dir: &Path,
-    target: Target,
+    settings: &Settings,
     tools: &pack::Resolved,
+    lm: &Path,
     decoder: &Path,
 ) -> Result<TrainingStage> {
+    settings.validate(Source::Recordings)?;
     let corpus = dir.join("corpus");
     ensure!(!corpus.try_exists()?, "Flash preparation needs a new corpus folder");
     let mut args = vec![
@@ -727,7 +751,13 @@ fn prepare_stage(
         "--mert".into(), tools.mert.as_os_str().to_owned(),
         "--head".into(), tools.head.as_os_str().to_owned(),
     ];
-    if target == Target::Dit {
+    if settings.plan_lm {
+        args.extend([
+            "--plan-lm".into(), lm.as_os_str().to_owned(),
+            "--plan-depth".into(), settings.plan_depth.to_string().into(),
+        ]);
+    }
+    if settings.target == Target::Dit {
         let encoder = tools.encoder.as_deref().context("Missing Flash latent encoder")?;
         let filename = format!("{LATENT_ENCODER}.gguf");
         ensure!(
@@ -749,6 +779,9 @@ fn prepare_stage(
             "--model-registry".into(), registry.into_os_string(),
             "--decoder".into(), decoder.as_os_str().to_owned(),
         ]);
+        if settings.no_bass_patch {
+            args.push("--no-bass-patch".into());
+        }
     }
     Ok(TrainingStage { id: PREPARE, args })
 }
@@ -1254,7 +1287,7 @@ impl Training {
                 (trainer, identity, render)
             }
             Tools::Recordings(resolved) => {
-                let prepare = prepare_stage(&dir, settings.target, &resolved, &decoder)?;
+                let prepare = prepare_stage(&dir, &settings, &resolved, &lm, &decoder)?;
                 fs::File::create_new(dir.join("dataset.json"))?.write_all(&data)?;
                 (resolved.trainer, resolved.identity, prepare)
             }
@@ -1841,15 +1874,128 @@ mod tests {
     }
 
     #[test]
+    fn flash_prepare_legacy_defaults_and_saved_run_round_trip() -> Result<()> {
+        let mut saved: RunSettings = serde_json::from_str(
+            r#"{"profile":"flash","source":"recordings","settings":{}}"#,
+        )?;
+        let settings = &mut saved.settings;
+        assert!(!settings.plan_lm && !settings.no_bass_patch);
+        assert_eq!(settings.plan_depth, 2);
+        settings.validate(Source::Prompts)?;
+        settings.validate(Source::Recordings)?;
+
+        settings.target = Target::Dit;
+        settings.plan_lm = true;
+        settings.plan_depth = 3;
+        settings.no_bass_patch = true;
+        settings.validate(Source::Recordings)?;
+        let mut run = recording_run();
+        run.flash_settings = Some(saved);
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        training.save_run(&run)?;
+        let restored = training.run(&run.id)?.flash_settings.unwrap().settings;
+        assert!(restored.plan_lm && restored.no_bass_patch);
+        assert_eq!(restored.plan_depth, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn flash_prepare_rejects_invalid_depth_source_target_and_client_paths() {
+        use serde_json::json;
+        for invalid in [
+            json!({"plan_lm":"model.gguf"}), json!({"plan_lm":1}),
+            json!({"plan_depth":-1}), json!({"plan_depth":1.5}),
+            json!({"no_bass_patch":"true"}), json!({"plan_lm_path":"model.gguf"}),
+        ] {
+            assert!(serde_json::from_value::<Settings>(invalid).is_err());
+        }
+        for target in [Target::Lm, Target::Dit] {
+            let mut settings = Settings { target, ..Settings::default() };
+            for depth in [0, 1, 3, 4, u32::MAX] {
+                settings.plan_depth = depth;
+                assert!(settings.validate(Source::Recordings).is_err());
+                assert!(settings.validate(Source::Prompts).is_err());
+            }
+            settings.plan_lm = true;
+            for depth in [0, 1, 2, 3, 4, u32::MAX] {
+                settings.plan_depth = depth;
+                assert_eq!(settings.validate(Source::Recordings).is_ok(), (1..=3).contains(&depth));
+                assert!(settings.validate(Source::Prompts).is_err());
+            }
+            let bass = Settings { target, no_bass_patch: true, ..Settings::default() };
+            assert_eq!(bass.validate(Source::Recordings).is_ok(), target == Target::Dit);
+            assert!(bass.validate(Source::Prompts).is_err());
+        }
+    }
+
+    #[test]
+    fn flash_prepare_uses_selected_lm_and_independent_depth_only_for_preparation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let tools = recording_tools(dir);
+        let lm = dir.join("selected LM.gguf");
+        let decoder = dir.join("decoder.gguf");
+        fs::write(&lm, b"lm")?;
+        let settings = Settings {
+            depth: 1, holdout: 0, plan_lm: true, ..Settings::default()
+        };
+        let prepare = prepare_stage(dir, &settings, &tools, &lm, &decoder)?;
+        let mut expected = prepare_stage(dir, &Settings::default(), &tools, &lm, &decoder)?.args;
+        expected.extend([
+            "--plan-lm".into(), lm.as_os_str().to_owned(),
+            "--plan-depth".into(), "2".into(),
+        ]);
+        assert_eq!(prepare.args, expected);
+
+        let folder = corpus(512, 1);
+        let manifest = folder.path().join("manifest.jsonl");
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        row["n_tokens"] = 512.into();
+        fs::write(manifest, row.to_string())?;
+        let train = settings.training_stage(
+            &lm, &decoder, folder.path(), &dir.join("out"), 1, Source::Recordings, "",
+        )?;
+        assert!(train.args.windows(2).any(|pair| pair[0] == "--depth" && pair[1] == "1"));
+        assert!(!train.args.iter().any(|arg| arg == "--plan-lm" || arg == "--plan-depth"));
+        Ok(())
+    }
+
+    #[test]
+    fn flash_prepare_dit_planning_and_ms2_bass_opt_out() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let mut tools = recording_tools(dir);
+        tools.encoder = Some(dir.join("flash-latent-encoder-ms2-f16.gguf"));
+        let lm = dir.join("selected LM.gguf");
+        let decoder = dir.join("decoder.gguf");
+        let settings = Settings {
+            target: Target::Dit, plan_lm: true, plan_depth: 3, no_bass_patch: true,
+            ..Settings::default()
+        };
+        let prepare = prepare_stage(dir, &settings, &tools, &lm, &decoder)?;
+        assert!(prepare.args.windows(4).any(|args| {
+            args[0] == "--plan-lm" && args[1] == lm.as_os_str()
+                && args[2] == "--plan-depth" && args[3] == "3"
+        }));
+        assert!(prepare.args.windows(3).any(|args| {
+            args[0] == "--decoder" && args[1] == decoder.as_os_str() && args[2] == "--no-bass-patch"
+        }));
+        Ok(())
+    }
+
+    #[test]
     fn preparation_uses_music_train_and_only_the_target_resources() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path().join("Мои записи");
         fs::create_dir(&dir)?;
         let mut tools = recording_tools(&dir);
+        let model = dir.join("lm.gguf");
         let decoder = dir.join("decoder.gguf");
         let registry = dir.join("model-registry.json");
         let corpus = dir.join("corpus");
-        let lm = prepare_stage(&dir, Target::Lm, &tools, &decoder)?;
+        let mut settings = Settings::default();
+        let lm = prepare_stage(&dir, &settings, &tools, &model, &decoder)?;
         assert_eq!(lm.id, "flash-prepare");
         assert!(companion_program(&tools.trainer, lm.id).is_none());
         assert_eq!(companion_program(&tools.trainer, CORPUS), Some(corpus_program(&tools.trainer)));
@@ -1862,13 +2008,14 @@ mod tests {
         ];
         assert_eq!(lm.args, expected);
         assert!(!registry.exists() && !corpus.exists());
-        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        settings.target = Target::Dit;
+        assert!(prepare_stage(&dir, &settings, &tools, &model, &decoder).is_err());
         let models = dir.join("models/flash-training");
         tools.encoder = Some(models.join("unexpected.gguf"));
-        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        assert!(prepare_stage(&dir, &settings, &tools, &model, &decoder).is_err());
         assert!(!registry.exists());
         tools.encoder = Some(models.join("flash-latent-encoder-ms2-f16.gguf"));
-        let dit = prepare_stage(&dir, Target::Dit, &tools, &decoder)?;
+        let dit = prepare_stage(&dir, &settings, &tools, &model, &decoder)?;
         assert_eq!(dit.id, "flash-prepare");
         assert!(companion_program(&tools.trainer, dit.id).is_none());
         expected.extend([
@@ -1884,9 +2031,10 @@ mod tests {
             "id":"flash-latent-encoder-ms2-f16","role":"flash","variant":"latent-encoder",
             "filename":"flash-latent-encoder-ms2-f16.gguf"
         }]}));
-        assert!(prepare_stage(&dir, Target::Dit, &tools, &decoder).is_err());
+        assert!(prepare_stage(&dir, &settings, &tools, &model, &decoder).is_err());
         fs::create_dir(&corpus)?;
-        assert!(prepare_stage(&dir, Target::Lm, &tools, &decoder).is_err());
+        settings.target = Target::Lm;
+        assert!(prepare_stage(&dir, &settings, &tools, &model, &decoder).is_err());
         Ok(())
     }
 
