@@ -540,12 +540,18 @@ export const EngineSettings: React.FC = () => {
               options={[
                 { value: '', label: backend === 'hip' ? gpuText[language].hipAuto : t('gpuChoiceFirst') },
                 ...(cardMissing ? [{ value: String(chosenCard), label: t('gpuChoiceMissing').replace('{index}', String(chosenCard)) }] : []),
-                ...(cards?.cards ? cards.cards.map(card => ({ value: card.uuid, label: backend === 'hip'
+                ...(cards?.cards ? cards.cards.map(card => {
+                  const memory = formatSize(card.memory_gb * 1024 ** 3, language, 0);
                   // HIP numbers cards its own way: the card is named by its PCI slot, not by Vulkan's index.
-                  ? `${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)} · PCI ${card.pci}`
-                  : `${card.index}: ${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)}` })) : []),
+                  return backend === 'hip'
+                    ? { value: card.uuid, label: `PCI ${card.pci} · ${memory}`, hint: card.name }
+                    : { value: card.uuid, label: `${card.index}: ${card.name} · ${memory}` };
+                }) : []),
               ]}
             />
+          )}
+          {backend === 'hip' && showGpuChoice && selectedCard && (
+            <p className="mt-1 wrap-anywhere text-xs leading-5 text-zinc-600 dark:text-zinc-300">{selectedCard.name}</p>
           )}
           {runningGpu && <p className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{gpuText[language].running}: {runningGpu}</p>}
           {showGpuChoice && cardMissing && (

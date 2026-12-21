@@ -564,6 +564,61 @@ it.each(['late status', 'late error', 'queued status', 'queued error', 'conflict
   }
 });
 
+it('keeps PCI and memory first for identical long HIP names in the list and selected field', async () => {
+  const name = 'AMD Radeon RX 7900 XTX Phantom Gaming 24GB OC Limited Edition';
+  const first = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const second = 'vulkan:00000000-0400-0000-0000-000000000000';
+  let gpu = first;
+  settingsLanguage = 'ru';
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options') {
+      if (init?.method === 'PUT') gpu = JSON.parse(String(init.body)).gpu;
+      return Response.json({ options: { backend: 'hip', gpu }, platform: 'windows' });
+    }
+    if (url === '/engine/hip') return Response.json({ platform_supported: true, installed: true });
+    if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
+    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+      { index: 0, uuid: first, name, memory_gb: 24, pci: '03:00.0' },
+      { index: 1, uuid: second, name, memory_gb: 24, pci: '04:00.0' },
+      { index: 2, uuid: 'vulkan:00000000-0500-0000-0000-000000000000', name: 'Missing PCI', memory_gb: 24 },
+    ] });
+    return Response.json({ cards: [] });
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const picker = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!;
+    expect(picker.value).toMatch(/^PCI 03:00\.0 · 24\s*ГБ$/);
+    expect(host.textContent).toContain(name);
+    act(() => picker.click());
+    const list = document.querySelector('[role="listbox"][aria-label="gpuChoice"]')!;
+    const options = list.querySelectorAll<HTMLElement>('[role="option"]');
+    expect(options).toHaveLength(3);
+    expect(list.textContent).not.toContain('undefined');
+    expect(options[1].textContent).toMatch(/^PCI 03:00\.0 · 24\s*ГБ/);
+    expect(options[2].textContent).toMatch(/^PCI 04:00\.0 · 24\s*ГБ/);
+    expect(options[1].textContent).toContain(name);
+    expect(options[2].textContent).toContain(name);
+    act(() => options[2].click());
+    expect(picker.value).toMatch(/^PCI 04:00\.0 · 24\s*ГБ$/);
+    expect(host.textContent).toContain(name);
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Сохранить')!;
+    await act(async () => save.click());
+    expect(gpu).toBe(second);
+    act(() => picker.click());
+    act(() => document.querySelector<HTMLElement>('[role="listbox"][aria-label="gpuChoice"] [role="option"]')!.click());
+    expect(host.textContent).not.toContain(name);
+  } finally {
+    settingsLanguage = 'en';
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('lists the HIP cards by their PCI slot and saves the chosen one', async () => {
   const xtx = 'vulkan:00000000-0300-0000-0000-000000000000';
   const put = vi.fn();
