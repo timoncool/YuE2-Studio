@@ -213,6 +213,177 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('separator on the models page', () => {
+  const capabilities = {
+    deformer_m: { ready: true, stems: ['vocals', 'drums', 'bass'] },
+    deformer_s: { ready: false, stems: ['vocals', 'bass'] },
+    bs_roformer_sw: { ready: true, stems: ['vocals', 'drums', 'bass', 'other', 'guitar', 'piano'] },
+  };
+  const settings = { engine: 'deformer_m', runtime: 'cpu', stems: ['bass'], overlap_seconds: 0, num_overlap: 4 };
+  const choice = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label);
+  const pick = async (label: string) => { await act(async () => choice(label)!.click()); };
+  const writes = (path: string) => calls.filter(call => call.url === '/v1/separation/' + path && call.init?.method)
+    .map(call => JSON.parse(String(call.init!.body)));
+
+  async function showSeparator(overrides: Record<string, unknown> = {}, legacySettings?: typeof settings) {
+    calls = [];
+    save = async () => response({});
+    readStatus = undefined;
+    status = {
+      settings, engines: capabilities,
+      assets: [
+        { id: 'htdemucs', kind: 'model', installed: true, bytes: 100 },
+        { id: 'deformer_m', kind: 'model', installed: true, bytes: 200 },
+      ],
+      set: { ready: true, bytes: 200, installed_bytes: 200, files: 1 },
+      ...overrides,
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url === '/setup/catalog') return response({ components: [], profiles: [] });
+      if (url === '/v1/separation/runtime') return readStatus ? readStatus() : response(structuredClone(status));
+      if (url === '/v1/separation/settings' && !init?.method && legacySettings) return response(legacySettings);
+      if (url === '/v1/separation/settings' && init?.method === 'PUT') {
+        const result = await save();
+        if (result.ok) status.settings = JSON.parse(String(init.body));
+        return result;
+      }
+      return response({});
+    }));
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<SetupGate mode="settings" renderSettings={parts => parts.extras} />));
+    const panel = host.querySelector('details')!;
+    await act(async () => {
+      panel.open = true;
+      panel.dispatchEvent(new Event('toggle'));
+    });
+  }
+
+  it('offers only the two original engines without capabilities', async () => {
+    const legacy = { ...settings, engine: 'roformer', stems: ['vocals'] };
+    await showSeparator({ engines: undefined, settings: { engine: legacy.engine, runtime: legacy.runtime } }, legacy);
+    expect([...host.querySelectorAll('[aria-pressed]')].map(item => item.textContent))
+      .toEqual(['HT-Demucs', 'Mel-Band RoFormer']);
+    expect(choice('Mel-Band RoFormer')?.getAttribute('aria-pressed')).toBe('true');
+    await pick('separationRuntimeGpu');
+    expect(writes('settings')).toEqual([{ ...legacy, runtime: 'cuda' }]);
+    await start();
+    expect(writes('runtime/install')).toEqual([{ asset_id: 'roformer' }]);
+  });
+
+  it('restores M, preserves the stem subset on a device change and resets it for S and SW', async () => {
+    await showSeparator();
+    expect(choice('DeFormer M')?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[role="combobox"]')).toBeNull();
+    await act(async () => button('remove')!.click());
+    expect(writes('remove')).toEqual([{ asset_id: 'deformer_m' }]);
+    await pick('separationRuntimeGpu');
+    const gpu = { ...settings, runtime: 'cuda' };
+    expect(writes('settings')).toEqual([gpu]);
+    status.set = { ready: false, bytes: 100, installed_bytes: 0, files: 1 };
+    await pick('DeFormer S');
+    expect(writes('settings')[1]).toEqual({ ...gpu, engine: 'deformer_s', stems: capabilities.deformer_s.stems });
+    expect(button('remove')).toBeNull();
+    status.active_download = { done: true };
+    await start();
+    expect(writes('runtime/install')).toEqual([{ asset_id: 'deformer_s' }]);
+    status.set = { ready: true, bytes: 300, installed_bytes: 300, files: 1 };
+    await pick('BS-RoFormer-SW');
+    expect(writes('settings')[2]).toEqual({ ...gpu, engine: 'bs_roformer_sw', stems: capabilities.bs_roformer_sw.stems });
+    await act(async () => button('remove')!.click());
+    expect(writes('remove')[1]).toEqual({ asset_id: 'bs_roformer_sw' });
+  });
+
+  it('locks actions through PUT and refresh, ignores an older GET and keeps the confirmed engine on rejection', async () => {
+    await showSeparator();
+    const old = structuredClone(status);
+    const stale = deferred<Response>();
+    readStatus = () => stale.promise;
+    await act(async () => button('remove')!.click());
+    const pending = deferred<Response>();
+    save = () => pending.promise;
+    await pick('DeFormer S');
+    await pick('HT-Demucs');
+    await pick('separationRuntimeGpu');
+    expect(writes('settings')).toHaveLength(1);
+    expect(button('download')!.disabled).toBe(true);
+    expect(button('remove')!.disabled).toBe(true);
+    const fresh = deferred<Response>();
+    readStatus = () => fresh.promise;
+    await act(async () => pending.resolve(response({})));
+    expect(button('download')!.disabled).toBe(true);
+    await act(async () => fresh.resolve(response(structuredClone(status))));
+    await act(async () => stale.resolve(response(old)));
+    expect(button('download')!.disabled).toBe(false);
+    expect(choice('DeFormer S')?.getAttribute('aria-pressed')).toBe('true');
+    save = async () => response({ error: 'separator refused' }, 409);
+    await pick('BS-RoFormer-SW');
+    await openDetails(host);
+    expect(host.textContent).toContain('separator refused');
+    expect(choice('DeFormer S')?.getAttribute('aria-pressed')).toBe('true');
+    await start();
+    expect(writes('runtime/install')).toEqual([{ asset_id: 'deformer_s' }]);
+  });
+
+  it.each([true, false])('retries a failed confirmation before allowing another PUT (downloading: %s)', async downloading => {
+    vi.useFakeTimers();
+    await showSeparator({ active_download: downloading ? { done: false, downloaded_bytes: 1, total_bytes: 10 } : null });
+    readStatus = async () => response({ error: 'refresh failed' }, 503);
+    await pick('DeFormer S');
+    expect(choice('separationRuntimeGpu')).toBeUndefined();
+    expect(button('download')).toBeNull();
+    expect(button('remove')).toBeNull();
+    await pick('HT-Demucs');
+    expect(writes('settings')).toHaveLength(1);
+    readStatus = undefined;
+    status.active_download = null;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(choice('DeFormer S')?.getAttribute('aria-pressed')).toBe('true');
+    expect(choice('separationRuntimeGpu')).toBeDefined();
+    expect(button('download')!.disabled).toBe(false);
+    expect(writes('settings')).toHaveLength(1);
+    await act(async () => button('remove')!.click());
+    expect(writes('remove')).toEqual([{ asset_id: 'deformer_s' }]);
+  });
+
+  it('adopts an external engine and device change from a fresh download poll', async () => {
+    vi.useFakeTimers();
+    await showSeparator({ active_download: { done: false, downloaded_bytes: 1, total_bytes: 10 } });
+    status.settings = { ...settings, engine: 'bs_roformer_sw', runtime: 'cuda', stems: ['guitar'] };
+    status.active_download = null;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(choice('BS-RoFormer-SW')?.getAttribute('aria-pressed')).toBe('true');
+    expect(choice('DeFormer M')?.getAttribute('aria-pressed')).toBe('false');
+    expect(choice('separationRuntimeGpu')?.className).toContain('border-pink-400');
+    expect(button('download')!.disabled).toBe(false);
+    await act(async () => button('remove')!.click());
+    expect(writes('remove')).toEqual([{ asset_id: 'bs_roformer_sw' }]);
+    await pick('separationRuntimeCpu');
+    expect(writes('settings')).toEqual([{ ...settings, engine: 'bs_roformer_sw', stems: ['guitar'] }]);
+  });
+
+  it.each(['future_engine', 'deformer_m'])('requires explicit selection for unavailable %s but allows cancellation', async engine => {
+    await showSeparator({
+      engines: { deformer_s: capabilities.deformer_s }, settings: { ...settings, engine },
+      active_download: { done: false, downloaded_bytes: 1, total_bytes: 10 },
+    });
+    expect(choice('DeFormer M')).toBeUndefined();
+    status.active_download = null;
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="cancelDownload"]')!.click());
+    expect(calls.some(call => call.url === '/v1/separation/runtime/cancel')).toBe(true);
+    expect(host.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect(button('download')).toBeNull();
+    expect(button('remove')).toBeNull();
+    expect(choice('separationRuntimeGpu')).toBeUndefined();
+    expect(writes('settings')).toEqual([]);
+    await pick('DeFormer S');
+    await start();
+    expect(writes('runtime/install')).toEqual([{ asset_id: 'deformer_s' }]);
+  });
+});
+
 it('leaves connection notes to the settings window and reloads the setup catalogue once on reconnect', async () => {
   let offline = false;
   let reachable = false;

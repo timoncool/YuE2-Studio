@@ -113,6 +113,8 @@ type OptionalAsset = { id: string; label: string; bytes: number; note: string; i
 type SetProgress = { bytes: number; installed_bytes: number; ready: boolean; files: number; with_model?: boolean };
 type OptionalStatus = {
   assets: OptionalAsset[];
+  settings?: { engine: string; runtime: Device; stems?: string[]; overlap_seconds?: number; num_overlap?: number };
+  engines?: Record<string, { ready: boolean; stems: string[] }>;
   /// What the chosen engine is made of, as the server counts it: the panel
   /// used to add up every file in the group and show whichever download the
   /// shared counter happened to hold.
@@ -185,11 +187,18 @@ export const OptionalGroup: React.FC<{
   focused?: boolean;
   /** Why the page was sent here, shown on top when it was. */
   focusNote?: string;
-}> = ({ libraryRevision = 0, title, purpose, statusUrl, installUrl, removeUrl, engines, settingsUrl, serverField, cancelUrl, embedded, modelPage, children, focused, focusNote }) => {
+}> = ({ libraryRevision = 0, title, purpose, statusUrl, installUrl, removeUrl, engines: configuredEngines, settingsUrl, serverField, cancelUrl, embedded, modelPage, children, focused, focusNote }) => {
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const box = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<OptionalStatus | null>(null);
+  const separation = settingsUrl?.endsWith('/separation/settings') === true;
+  const engines = separation ? SEPARATION_ENGINES.filter(choice =>
+    choice.id === 'htdemucs' || choice.id === 'roformer' || status?.engines?.[choice.id]
+  ) : configuredEngines;
+  const writingSeparator = useRef(false);
+  const [savingSeparator, setSavingSeparator] = useState(false);
+  const [separatorConfirmed, setSeparatorConfirmed] = useState(false);
   const [open, setOpen] = useState(Boolean(embedded || focused));
   const loaded = status !== null;
   const hasCloudProvider = engines?.some(choice => choice.id === 'open_router');
@@ -211,7 +220,7 @@ export const OptionalGroup: React.FC<{
   // thrown away, and the button simply did nothing twice in a row.
   const [failed, setFailedNote] = useState<{ key: FailureKey; detail: string } | null>(null);
   const setFailed = (detail: string | null, key: FailureKey = 'component') => setFailedNote(detail === null ? null : { key, detail });
-  const [engine, setEngine] = useState<string>(engines?.[0]?.id ?? '');
+  const [engine, setEngine] = useState<string>(separation ? '' : engines?.[0]?.id ?? '');
   const [device, setDevice] = useState<Device>('cuda');
   const [model, setModel] = useState('');
   const [savingModel, setSavingModel] = useState(false);
@@ -240,13 +249,25 @@ export const OptionalGroup: React.FC<{
       setFailed(error instanceof Error ? error.message : String(error), 'componentCancel');
     }
   };
-  const engineIds = (engines ?? []).map((choice) => choice.id).join('\n');
-  const load = useCallback(async () => {
-    const generation = statusGeneration.current;
+  const engineIds = (configuredEngines ?? []).map((choice) => choice.id).join('\n');
+  const load = useCallback(async (confirmSeparator = false) => {
+    if (writingSeparator.current && !confirmSeparator) return;
+    const generation = separation ? ++statusGeneration.current : statusGeneration.current;
     const response = await fetch(statusUrl, { headers: SELF_READ });
     if (response.ok) {
       const body = await response.json();
       if (generation !== statusGeneration.current) return;
+      if (separation) {
+        const next: OptionalStatus = body;
+        const saved = next.settings;
+        if (!saved) throw new Error('Missing separation settings');
+        setEngine(saved.engine);
+        setDevice(saved.runtime);
+        setSeparatorConfirmed(true);
+        setFailedNote(current => current?.key === 'componentStatus' ? null : current);
+        setStatus(next);
+        return next;
+      }
       setStatus(body);
       const savedEngine = body.provider ?? body.settings?.engine;
       if (!choiceRead.current && savedEngine && engineIds.split('\n').includes(savedEngine)) {
@@ -264,11 +285,54 @@ export const OptionalGroup: React.FC<{
       return body;
     }
     throw new Error(await errorMessage(response));
-  }, [statusUrl, engineIds]);
+  }, [statusUrl, engineIds, separation]);
+
+  const separatorSelected = !separation || (separatorConfirmed && status?.settings?.engine === engine
+    && status.settings.runtime === device && engines?.some(choice => choice.id === engine));
 
   /// The engine and the device are a setting before they are a download: they
   /// decide which files the one button fetches.
   const remember = async (next: { engine?: string; device?: Device }) => {
+    if (separation && settingsUrl) {
+      if (!separatorConfirmed || !status?.settings || writingSeparator.current || (!next.engine && !separatorSelected)) return;
+      let saved = status.settings;
+      const target = next.engine ?? saved.engine;
+      if (separatorSelected && target === saved.engine && (!next.device || next.device === saved.runtime)) return;
+      writingSeparator.current = true;
+      setSavingSeparator(true);
+      setFailed(null);
+      statusGeneration.current++;
+      let written = false;
+      try {
+        if (!saved.stems || saved.overlap_seconds === undefined || saved.num_overlap === undefined) {
+          const response = await fetch(settingsUrl, { headers: SELF_READ });
+          if (!response.ok) throw new Error(await errorMessage(response));
+          const full: OptionalStatus['settings'] = await response.json();
+          if (!full || !Array.isArray(full.stems) || full.engine !== saved.engine) {
+            throw new Error('Invalid separation settings');
+          }
+          saved = full;
+        }
+        // Older servers expand an empty selection to the engine's full stem list.
+        const description = status.engines?.[target];
+        const stems = target === saved.engine ? saved.stems : description ? description.stems : [];
+        const response = await fetch(settingsUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...saved, engine: target, runtime: next.device ?? saved.runtime, stems }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        written = true;
+        if (!await load(true)) throw new Error('Missing separation status');
+      } catch (error) {
+        if (written) setSeparatorConfirmed(false);
+        setFailed(error instanceof Error ? error.message : String(error), written ? 'componentStatus' : 'componentSave');
+      } finally {
+        writingSeparator.current = false;
+        setSavingSeparator(false);
+      }
+      return;
+    }
     const choice = next.engine === undefined ? providerChoice.current : ++providerChoice.current;
     if (next.engine !== undefined) {
       choiceRead.current = true;
@@ -283,11 +347,9 @@ export const OptionalGroup: React.FC<{
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          settingsUrl.endsWith('/separation/settings')
-            ? { ...(status as unknown as { settings?: object })?.settings, runtime: next.device ?? device, engine: next.engine ?? engine }
-            : assistant
-              ? { provider: next.engine ?? engine }
-              : { provider: next.engine ?? engine, runtime: next.device ?? device },
+          assistant
+            ? { provider: next.engine ?? engine }
+            : { provider: next.engine ?? engine, runtime: next.device ?? device },
         ),
       });
     };
@@ -314,6 +376,7 @@ export const OptionalGroup: React.FC<{
   };
 
   useEffect(() => {
+    if (writingSeparator.current) return;
     statusGeneration.current++;
     void load().catch(() => undefined);
   }, [load, libraryRevision]);
@@ -373,10 +436,16 @@ export const OptionalGroup: React.FC<{
   // keyed on whether a download runs, not on its figures: every answer brings a new object, and a poll started
   // again on each would ask at once, over and over, with no pause between
   const downloadRunning = Boolean(status?.active_download && !status.active_download.done);
+  const awaitingSeparator = separation && loaded && !separatorConfirmed;
   useEffect(() => {
-    if (!downloadRunning && !starting) return;
-    return poll(() => load().catch(() => undefined), 1000);
-  }, [downloadRunning, starting, load]);
+    if (!downloadRunning && !starting && !awaitingSeparator) return;
+    return poll(() => load().catch(reason => {
+      if (awaitingSeparator) {
+        const detail = reason instanceof Error ? reason.message : String(reason);
+        setFailedNote({ key: 'componentStatus', detail });
+      }
+    }), 1000);
+  }, [downloadRunning, starting, awaitingSeparator, load]);
 
   // The moment the server admits a download is running, the press has landed
   // and the real figures take over. If it never does - a refusal, a dead
@@ -398,12 +467,13 @@ export const OptionalGroup: React.FC<{
   // Ready means what the server says the chosen engine needs is on disk. A
   // runtime shared with another role (the karaoke's ONNX and CUDA libraries
   // serve the stem separator too) is not the role being installed.
-  const roleReady = !savingModel && (status?.set ? status.set.ready : assets.some((asset) => asset.kind === 'model' && asset.installed));
+  const roleReady = separation ? Boolean(separatorSelected && status?.set?.ready)
+    : !savingModel && (status?.set ? status.set.ready : assets.some((asset) => asset.kind === 'model' && asset.installed));
   // The models the chosen engine can run. A recogniser or an assistant is a
   // runtime plus one of these; the runtime is the studio's business, the model
   // is the user's choice.
   const models = assets.filter((asset) => {
-    if (asset.kind !== 'model') return false;
+    if (separation || asset.kind !== 'model') return false;
     if (!engines || engines.length === 0) return false;
     // CrisperWhisper is one model, its weights the row that stands for the whole folder.
     if (engine === 'whisper') return asset.id === 'crisperwhisper-turbo';
@@ -419,20 +489,21 @@ export const OptionalGroup: React.FC<{
 
   const ActionButton = modelPage ? PrimaryButton : 'button';
   const SideButton = modelPage ? SecondaryButton : 'button';
+  const EngineControls = separation ? 'fieldset' : 'div';
   const content = open && (
     <div className={embedded || modelPage ? 'space-y-2' : 'space-y-2 border-t border-zinc-100 p-3 dark:border-white/5'}>
       {focused && focusNote && (
         <p className="rounded-lg border border-pink-500/30 bg-pink-500/10 px-3 py-2 text-xs leading-5 text-zinc-700 dark:text-zinc-200">{focusNote}</p>
       )}
       {engines && engines.length > 0 && (
-        <div className="space-y-2 pb-1">
-          <div className="grid grid-cols-3 gap-1.5">
+        <EngineControls disabled={savingSeparator || awaitingSeparator || undefined} className="space-y-2 pb-1">
+          <div className={separation ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-1.5 [&_button]:whitespace-normal [&_button]:wrap-anywhere' : 'grid grid-cols-3 gap-1.5'}>
             {engines.map((choice) => (
               <SideButton
                 key={choice.id}
                 type="button"
                 onClick={() => void remember({ engine: choice.id })}
-                aria-pressed={modelPage ? engine === choice.id : undefined}
+                aria-pressed={modelPage || separation ? engine === choice.id : undefined}
                 className={modelPage ? 'aria-pressed:border-pink-500 aria-pressed:bg-pink-500/10' : `rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   engine === choice.id
                     ? 'border-pink-500 bg-pink-500/10 text-zinc-900 dark:text-white'
@@ -443,10 +514,10 @@ export const OptionalGroup: React.FC<{
               </SideButton>
             ))}
           </div>
-          {engines.find((choice) => choice.id === engine)?.device !== false && engines.find((choice) => choice.id === engine)?.devicePicker !== false && (
+          {separatorSelected && engines.find((choice) => choice.id === engine)?.device !== false && engines.find((choice) => choice.id === engine)?.devicePicker !== false && (
             <DevicePicker value={device} onChange={(next) => void remember({ device: next })} />
           )}
-        </div>
+        </EngineControls>
       )}
       {engines && engines.length > 0 ? (
         // One recogniser, one button. What it is made of - a runtime and
@@ -457,7 +528,7 @@ export const OptionalGroup: React.FC<{
           // Off is a choice, not a thing to install: no files, no key, no
           // server. Without it here the only way to switch the assistant
           // off was the page this control replaced.
-          if (engine === 'none') return null;
+          if (!separation && engine === 'none') return null;
           if (chosen?.device === false) {
             // The cloud recogniser downloads nothing and needs one thing:
             // the key. Sending the user to another page to type it, and
@@ -503,6 +574,7 @@ export const OptionalGroup: React.FC<{
           }
           const running = status?.active_download && !status.active_download.done ? status.active_download : null;
           const busy = Boolean(running) || starting;
+          if (!separatorSelected && !busy) return null;
           const chosenAsset = models.find((asset) => asset.id === chosenModel);
           const modelBytes = status?.set?.with_model ? 0 : chosenAsset?.variant_bytes ?? chosenAsset?.bytes ?? 0;
           const setBytes = (status?.set?.bytes ?? 0) + modelBytes;
@@ -630,7 +702,7 @@ export const OptionalGroup: React.FC<{
                           .catch((error: Error) => { setStarting(false); setFailed(error.message, 'component'); });
                       }}
                       title={t('download')}
-                      disabled={savingModel}
+                      disabled={savingModel || savingSeparator}
                       className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-600 transition-colors hover:border-pink-400 hover:bg-pink-500/10 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"}
                     >
                       <Download size={13} />
@@ -638,6 +710,7 @@ export const OptionalGroup: React.FC<{
                     {removeUrl && ready && (
                       <SideButton
                         type="button"
+                        disabled={savingSeparator}
                         onClick={() => {
                           setFailed(null);
                           void fetch(removeUrl, {
@@ -816,7 +889,13 @@ export const OptionalGroup: React.FC<{
  */
 // one list for the life of the module: a group's status poll is keyed on its engines, and a list made anew on every
 // render of the page would start the poll again each time
-const SEPARATION_ENGINES: EngineChoice[] = [{ id: 'htdemucs', label: 'HT-Demucs' }, { id: 'roformer', label: 'Mel-Band RoFormer' }];
+const SEPARATION_ENGINES: EngineChoice[] = [
+  { id: 'htdemucs', label: 'HT-Demucs' },
+  { id: 'roformer', label: 'Mel-Band RoFormer' },
+  { id: 'bs_roformer_sw', label: 'BS-RoFormer-SW' },
+  { id: 'deformer_s', label: 'DeFormer S' },
+  { id: 'deformer_m', label: 'DeFormer M' },
+];
 const KARAOKE_ENGINES: EngineChoice[] = [
   { id: 'whisper', label: 'CrisperWhisper 2.0 Turbo' },
   { id: 'parakeet', label: 'Parakeet' },
