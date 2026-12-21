@@ -2356,6 +2356,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/training/runs/{id}/checkpoints/{step}/install", post(install_training_checkpoint))
         .route("/v1/training/runs/{id}/checkpoints/listen", post(checkpoint_listening::listen))
         .route("/v1/library/songs/{id}/stems", get(read_stems).post(start_separation).delete(cancel_separation))
+        .route("/v1/library/songs/{id}/stems/master", post(save_stem_master))
         .route("/v1/library/songs/{id}/stems/{stem}", get(read_stem_audio))
         .route("/v1/library/songs/{id}/cover/auto", post(draw_cover_now))
         .route("/v1/activity", get(read_activity))
@@ -2943,6 +2944,14 @@ impl axum::extract::FromRef<AppState> for library::Library {
 impl axum::extract::FromRef<AppState> for (library::Library, StemRevisions) {
     fn from_ref(state: &AppState) -> Self {
         (state.library.clone(), state.stem_revisions.clone())
+    }
+}
+
+type StemStatusState = (library::Library, StemRevisions, Arc<RwLock<Option<SeparationRun>>>);
+
+impl FromRef<AppState> for StemStatusState {
+    fn from_ref(state: &AppState) -> Self {
+        (state.library.clone(), state.stem_revisions.clone(), state.separation_run.clone())
     }
 }
 
@@ -6380,24 +6389,127 @@ async fn install_training_checkpoint(
     Ok(Json(meta))
 }
 
-async fn read_stems(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let songs = state.library.list_songs().map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+async fn read_stems(
+    State((library, revisions, separation_run)): State<StemStatusState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let songs = library.list_songs().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot list library songs.".into()))?;
     let in_library: Vec<Value> = songs
         .iter()
         .filter(|song| derived_from(song) == Some((id.as_str(), "stems")))
         .map(|song| serde_json::json!({ "stem": song.metadata.pointer("/derived/settings/stem"), "song_id": song.id, "title": song.title }))
         .collect();
+    let (stems, revision, publication) = active_stem_revision(&library, &revisions, &id).await?;
+    drop(publication);
     Ok(Json(serde_json::json!({
         "song_id": id,
-        "stems": stems_on_disk(&state, &id),
+        "stems": stems,
+        "revision": revision,
         "library_songs": in_library,
-        "run": with_elapsed(serde_json::to_value(state.separation_run.read().await.clone()).unwrap_or(Value::Null)),
+        "run": with_elapsed(serde_json::to_value(separation_run.read().await.clone()).unwrap_or(Value::Null)),
     })))
 }
 
 // Keep the active-name check and opening the HTTP body on the same publication,
 // without ever taking the snapshot lock while holding revisions.
 static STEM_PUBLICATION: RwLock<()> = RwLock::const_new(());
+
+async fn stem_file_revision(
+    revisions: &mut HashMap<PathBuf, StemRevision>,
+    path: PathBuf,
+) -> std::io::Result<(PathBuf, HeaderValue)> {
+    let path = std::path::absolute(path)?;
+    let metadata = match tokio::fs::metadata(&path).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            revisions.remove(&path);
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    let size = metadata.len();
+    let modified = metadata.modified()?;
+    let etag = match revisions.get(&path) {
+        Some(revision) if revision.size == size && revision.modified == modified => revision.etag.clone(),
+        _ => {
+            let etag = HeaderValue::from_str(&format!("\"{}\"", uuid::Uuid::now_v7()))
+                .expect("a quoted UUID is a valid ETag");
+            revisions.insert(path.clone(), StemRevision { size, modified, etag: etag.clone() });
+            etag
+        }
+    };
+    Ok((path, etag))
+}
+
+fn stem_revision_conflict() -> (StatusCode, Json<ApiError>) {
+    api_error(StatusCode::CONFLICT, "Active stems changed or disappeared. Reload the stems.".into())
+}
+
+async fn active_stem_revision(
+    library: &library::Library,
+    revisions: &StemRevisions,
+    id: &str,
+) -> Result<(Vec<String>, Option<String>, tokio::sync::RwLockReadGuard<'static, ()>), (StatusCode, Json<ApiError>)> {
+    let publication = STEM_PUBLICATION.read().await;
+    let names = separation::active::names(library.media_dir(), id);
+    if names.is_empty() {
+        return Ok((names, None, publication));
+    }
+    let mut revisions = revisions.lock().await;
+    let mut entries = Vec::with_capacity(names.len());
+    for name in &names {
+        let (_, etag) = stem_file_revision(&mut revisions, library_stem_path(library, id, name)).await
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => stem_revision_conflict(),
+                _ => api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read stem metadata.".into()),
+            })?;
+        entries.push((name, etag.to_str().expect("quoted UUID is ASCII").to_owned()));
+    }
+    drop(revisions);
+    let revision = serde_json::to_string(&(id, entries)).expect("stem names and ETags are strings");
+    Ok((names, Some(revision), publication))
+}
+
+fn require_stem_master_source(library: &library::Library, id: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let song = library.get_song(id)
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read the source song.".into()))?;
+    if song.as_ref().is_none_or(library::is_trashed) {
+        return Err(api_error(StatusCode::NOT_FOUND, "Source song not found.".into()));
+    }
+    Ok(())
+}
+
+async fn save_stem_master(
+    State((library, revisions)): State<(library::Library, StemRevisions)>,
+    Path(id): Path<String>,
+    Json(request): Json<processing::master::MasterRequest>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
+    require_stem_master_source(&library, &id)?;
+    let (active, revision, publication) = active_stem_revision(&library, &revisions, &id).await?;
+    let revision = revision.ok_or_else(stem_revision_conflict)?;
+    if !request.revision.trim().is_empty() && request.revision != revision {
+        return Err(stem_revision_conflict());
+    }
+    request.validate(&active).map_err(|_| api_error(StatusCode::BAD_REQUEST, "Invalid stem mix.".into()))?;
+    let snapshot = capture_stems(&library, &id, &active, publication).await.map_err(|error| {
+        if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            stem_revision_conflict()
+        } else {
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot capture the active stems.".into())
+        }
+    })?;
+    let saved = tokio::task::spawn_blocking(move || {
+        match processing::master::save(&library, &id, snapshot.path(), &active, &request) {
+            Ok(saved) => Ok(saved),
+            Err(_) => {
+                require_stem_master_source(&library, &id)?;
+                Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot save the stem mix.".into()))
+            }
+        }
+    }).await
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Stem mix worker failed.".into()))??;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": saved }))))
+}
 
 async fn read_stem_audio(
     State((library, revisions)): State<(library::Library, StemRevisions)>,
@@ -6411,28 +6523,12 @@ async fn read_stem_audio(
     if !separation::active::names(library.media_dir(), &id).contains(&stem) {
         return Err(api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()));
     }
-    let read_error = |error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read stem audio: {error}"));
-    let path = std::path::absolute(library_stem_path(&library, &id, &stem)).map_err(read_error)?;
     let mut revisions = revisions.lock().await;
-    let metadata = match tokio::fs::metadata(&path).await {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            revisions.remove(&path);
-            return Err(api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()));
-        }
-        Err(error) => return Err(read_error(error)),
-    };
-    let size = metadata.len();
-    let modified = metadata.modified().map_err(read_error)?;
-    let etag = match revisions.get(&path) {
-        Some(revision) if revision.size == size && revision.modified == modified => revision.etag.clone(),
-        _ => {
-            let etag = HeaderValue::from_str(&format!("\"{}\"", uuid::Uuid::now_v7()))
-                .expect("a quoted UUID is a valid ETag");
-            revisions.insert(path.clone(), StemRevision { size, modified, etag: etag.clone() });
-            etag
-        }
-    };
+    let (path, etag) = stem_file_revision(&mut revisions, library_stem_path(&library, &id, &stem)).await
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()),
+            _ => api_error(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read stem audio.".into()),
+        })?;
     // Open the response's file handle before a publisher can change the path.
     let mut response = serve_audio_file(&path, request).await;
     drop(revisions);
@@ -21020,6 +21116,167 @@ mod tests {
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         let body = axum::body::to_bytes(missing.into_body(), 512).await.unwrap();
         assert!(serde_json::from_slice::<Value>(&body).unwrap()["error"].is_string());
+    }
+
+    fn stem_master_fixture() -> (tempfile::TempDir, library::Library, library::Song, StemRevisions, Router) {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media).unwrap();
+        let song = library.import_audio_song(library::AudioImportInput {
+            title: "Source".into(),
+            caption: String::new(),
+            lyrics: String::new(),
+            metadata: serde_json::json!({}),
+            generation_settings: Value::Null,
+            engine_id: "test".into(),
+            profile_id: None,
+            source: "test".into(),
+            audio_extension: "wav".into(),
+            audio: audio_pcm::wav24_bytes(&audio_post::Stereo::new(vec![0.2; 48], vec![0.2; 48], 44_100)).unwrap(),
+        }).unwrap().song;
+        let revisions = StemRevisions::default();
+        let status: StemStatusState = (library.clone(), revisions.clone(), Arc::new(RwLock::new(None)));
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/stems", get(read_stems))
+            .with_state(status)
+            .route("/v1/library/songs/{id}/stems/master", post(save_stem_master))
+            .route("/v1/library/songs/{id}/stems/{stem}", get(read_stem_audio))
+            .with_state((library.clone(), revisions.clone()));
+        (directory, library, song, revisions, app)
+    }
+
+    async fn stem_master_status(app: &Router, id: &str) -> Value {
+        let response = app.clone().oneshot(Request::builder()
+            .uri(format!("/v1/library/songs/{id}/stems"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    }
+
+    async fn stem_master_post(app: &Router, id: &str, mix: &Value, expected: StatusCode) -> Value {
+        let response = app.clone().oneshot(Request::builder()
+            .method(Method::POST)
+            .uri(format!("/v1/library/songs/{id}/stems/master"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(mix.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), expected);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        if !expected.is_success() {
+            assert!(body["error"].is_string());
+        }
+        body
+    }
+
+    #[tokio::test]
+    async fn stem_master_same_size_republication_invalidates_the_mix_and_saves_only_the_current_one() {
+        use serde_json::json;
+        let (_directory, library, song, revisions, app) = stem_master_fixture();
+        let id = &song.id;
+        assert_eq!(stem_master_status(&app, id).await, json!({
+            "song_id": id, "stems": [], "revision": null, "library_songs": [], "run": null
+        }));
+        let publish = |level: f32| {
+            let library = library.clone();
+            let revisions = revisions.clone();
+            let song = song.clone();
+            tokio::task::spawn_blocking(move || {
+                let audio = std::path::Path::new(song.audio_path.as_ref().unwrap());
+                let stems = vec![separation::Stem {
+                    name: "vocals",
+                    samples: [level, level, -level, -level].repeat(24),
+                }];
+                publish_song_stems(&library, &revisions, &song.id, audio, &["vocals".into()], stems, &|| false).unwrap();
+            })
+        };
+        publish(0.25).await.unwrap();
+        let path = library_stem_path(&library, id, "vocals");
+        let before = fs::metadata(&path).unwrap();
+        let first = stem_master_status(&app, id).await;
+        assert_eq!(first["stems"], json!(["vocals"]));
+        assert!(!first["revision"].as_str().unwrap().is_empty());
+        assert_eq!(stem_master_status(&app, id).await, first);
+        let audio = || app.clone().oneshot(Request::builder()
+            .uri(format!("/v1/library/songs/{id}/stems/vocals"))
+            .header(header::RANGE, "bytes=0-3").body(Body::empty()).unwrap());
+        let old_etag = audio().await.unwrap().headers()[header::ETAG].clone();
+        publish(0.5).await.unwrap();
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(before.modified().unwrap()).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), before.len());
+        let current = stem_master_status(&app, id).await;
+        assert_eq!(current["stems"], first["stems"]);
+        assert_ne!(current["revision"], first["revision"]);
+        let response = audio().await.unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_ne!(response.headers()[header::ETAG], old_etag);
+        assert_eq!(&axum::body::to_bytes(response.into_body(), 4).await.unwrap()[..], b"RIFF");
+
+        let mut mix = json!({"revision": first["revision"], "levels": {"vocals": 1.0}, "pans": {"vocals": 0.0}});
+        stem_master_post(&app, id, &mix, StatusCode::CONFLICT).await;
+        assert_eq!(library.list_songs().unwrap().len(), 1);
+        mix["revision"] = current["revision"].clone();
+        let saved = stem_master_post(&app, id, &mix, StatusCode::CREATED).await;
+        let new_id = saved["id"].as_str().unwrap();
+        assert_ne!(new_id, id.as_str());
+        let new_song = library.get_song(new_id).unwrap().unwrap();
+        assert_eq!(new_song.metadata["derived"]["settings"], mix);
+        assert_eq!(library.list_songs().unwrap().len(), 2);
+        assert_eq!(stem_master_status(&app, id).await, current);
+    }
+
+    #[tokio::test]
+    async fn stem_master_returns_not_found_if_the_source_is_trashed_after_lookup() {
+        use serde_json::json;
+        let (_directory, library, song, revisions, app) = stem_master_fixture();
+        let path = library_stem_path(&library, &song.id, "vocals");
+        separation::write_wav_stereo(&path, &[0.25, 0.25, -0.25, -0.25].repeat(24)).unwrap();
+        let status = stem_master_status(&app, &song.id).await;
+        let request = serde_json::from_value(json!({
+            "revision": status["revision"], "levels": {"vocals": 1}, "pans": {"vocals": 0}
+        })).unwrap();
+
+        // Poll past the source lookup, but prevent the snapshot until the song is in the trash.
+        let guard = revisions.lock().await;
+        let save = save_stem_master(State((library.clone(), revisions.clone())), Path(song.id.clone()), Json(request));
+        tokio::pin!(save);
+        tokio::select! {
+            biased;
+            _ = &mut save => panic!("save completed while revisions were locked"),
+            _ = std::future::ready(()) => {}
+        }
+        library.set_song_trashed(&song.id, true, None).unwrap().unwrap();
+        drop(guard);
+        let (status, _) = save.await.unwrap_err();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(library.list_songs().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stem_master_rejects_missing_or_trashed_songs_bad_controls_and_disappeared_stems() {
+        use serde_json::json;
+        let (_directory, library, song, _, app) = stem_master_fixture();
+        let trashed = library.create_song(serde_json::from_value(json!({
+            "title": "Trashed", "engine_id": "test", "metadata": {"deleted_at": "1"}
+        })).unwrap()).unwrap();
+        let path = library_stem_path(&library, &song.id, "vocals");
+        separation::write_wav_stereo(&path, &[0.25; 96]).unwrap();
+        let status = stem_master_status(&app, &song.id).await;
+        let mut mix = json!({"revision": status["revision"], "levels": {"vocals": 1}, "pans": {"vocals": 0}});
+        for id in ["missing", trashed.id.as_str()] {
+            stem_master_post(&app, id, &mix, StatusCode::NOT_FOUND).await;
+        }
+        mix["pans"] = json!({"bass": 0});
+        stem_master_post(&app, &song.id, &mix, StatusCode::BAD_REQUEST).await;
+        mix["pans"] = json!({"vocals": 0});
+        // The constant signal fails audio validation while the source is still present.
+        stem_master_post(&app, &song.id, &mix, StatusCode::INTERNAL_SERVER_ERROR).await;
+        let bass = library_stem_path(&library, &song.id, "bass");
+        separation::write_wav_stereo(&bass, &[0.1; 96]).unwrap();
+        stem_master_post(&app, &song.id, &mix, StatusCode::CONFLICT).await;
+        fs::remove_file(bass).unwrap();
+        fs::remove_file(path).unwrap();
+        stem_master_post(&app, &song.id, &mix, StatusCode::CONFLICT).await;
+        assert_eq!(library.list_songs().unwrap().len(), 1);
     }
 
     fn stem_media_fixture() -> (tempfile::TempDir, PathBuf, StemRevisions, Router) {

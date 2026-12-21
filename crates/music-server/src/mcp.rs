@@ -546,6 +546,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("playlist_delete", "deleted", "playlist"),
     ("stems_split", "started", "stems"),
     ("stems_cancel", "cancelled", "stems"),
+    ("stems_master_save", "created", "song"),
     ("karaoke_make", "started", "karaoke"),
     ("karaoke_delete", "deleted", "karaoke"),
     ("karaoke_set", "updated", "karaoke"),
@@ -818,6 +819,22 @@ async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
     let target = match name {
         "engine_pause" => "YuE2 engine paused".into(),
         "engine_resume" => "YuE2 engine resumed".into(),
+        "stems_master_save" => {
+            let Ok(response) = serde_json::from_str::<Value>(reply) else {
+                eprintln!("[ERROR] invalid reply for {name}");
+                return;
+            };
+            let Ok(id) = text(&response, "id") else {
+                eprintln!("[ERROR] missing created song id for {name}");
+                return;
+            };
+            let song = fetch(&format!("/v1/library/songs/{}", segment(&id))).await;
+            let Some(title) = named_in(kind, &song) else {
+                eprintln!("[ERROR] cannot read the created song title for {name}");
+                return;
+            };
+            title
+        }
         "song_import_zip" => {
             let Ok(response) = serde_json::from_str::<Value>(reply) else {
                 eprintln!("[ERROR] invalid reply for {name}");
@@ -2466,9 +2483,20 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "stems_get",
-                description: "The stems of a library song and the split at work or the last one (run: stage queued or separating, done, error, code - cancelled, separation_failed or stems_not_in_library).",
+                description: "The active stems of a library song, their opaque revision for stems_master_save (null without stems) and the split at work or the last one (run: stage queued or separating, done, error, code - cancelled, separation_failed or stems_not_in_library).",
                 schema: || id_only("song_id", "library song id"),
                 call: |args| get(format!("/v1/library/songs/{}/stems", segment(&text(args, "song_id")?))),
+            },
+            Tool {
+                name: "stems_master_save",
+                description: "Save a mix as a new library song and return its id. Pass the exact revision from stems_get and a level and pan for every active stem. At least one level must be positive. On 409, call stems_get again and review the mix before retrying.",
+                schema: || object(json!({
+                    "song_id": { "type": "string" },
+                    "revision": { "type": "string", "minLength": 1 },
+                    "levels": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0, "maximum": 2 } },
+                    "pans": { "type": "object", "additionalProperties": { "type": "number", "minimum": -1, "maximum": 1 } }
+                }), &["song_id", "revision", "levels", "pans"]),
+                call: |args| post(format!("/v1/library/songs/{}/stems/master", segment(&text(args, "song_id")?)), body_without(args, &["song_id"])),
             },
             Tool {
                 name: "stems_cancel",
@@ -4516,8 +4544,8 @@ pub async fn handle(headers: HeaderMap, body: axum::body::Bytes) -> Response {
                 },
                 Ok(call) => {
                     let before = match journal_facts(name, &args) {
-                        Some((verb, kind)) => name_before_change(verb, kind, &args).await,
-                        None => String::new(),
+                        Some((verb, kind)) if name != "stems_master_save" => name_before_change(verb, kind, &args).await,
+                        _ => String::new(),
                     };
                     match call_route(call).await {
                         Ok((status, text)) if status.is_success() => {
@@ -4733,6 +4761,16 @@ mod tests {
             assert_eq!(line.text, text);
         }
 
+        let mix = make_song("Saved mix title");
+        journal_change(
+            "stems_master_save", &json!({"song_id": high.id}), &high.title, &json!({"id": mix.id}).to_string(),
+        ).await;
+        let entries = library.journal(10).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].verb, "created");
+        assert_eq!(entries[0].kind, "song");
+        assert_eq!(entries[0].target, mix.title);
+
         let _seed_fixture = crate::seed_vc::MOCK_INSTALL_LOCK.lock().await;
         let check_cancel = |tool, cancelled, newly_cancelled| async move {
             let reply = call(tool, json!({})).await;
@@ -4871,6 +4909,39 @@ mod tests {
     fn every_tool_is_in_the_skill() {
         let missing: Vec<&str> = tools().iter().map(|tool| tool.name).filter(|name| !SKILL.contains(&format!("`{name}`"))).collect();
         assert!(missing.is_empty(), "docs/mcp-skill.md does not name {missing:?}");
+    }
+
+    #[test]
+    fn stem_master_save_posts_the_mix_with_an_encoded_song_id() {
+        let tool = tools().iter().find(|tool| tool.name == "stems_master_save").unwrap();
+        let args = json!({
+            "song_id": "a/b ?#%",
+            "revision": r#"["song","tag"]"#,
+            "levels": {"vocals": 0.5, "instrumental": 2},
+            "pans": {"vocals": -1, "instrumental": 1}
+        });
+        let call = (tool.call)(&args).unwrap();
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(call.path, "/v1/library/songs/a%2Fb%20%3F%23%25/stems/master");
+        assert_eq!(journal_facts(tool.name, &args), Some(("created", "song")));
+        let Payload::Json(body) = call.payload else { panic!("expected a JSON mix") };
+        assert_eq!(body, json!({
+            "revision": args["revision"], "levels": args["levels"], "pans": args["pans"]
+        }));
+        assert!((tool.call)(&body).is_err());
+    }
+
+    #[test]
+    fn stem_master_save_requires_revision_and_bounded_control_maps() {
+        let tool = tools().iter().find(|tool| tool.name == "stems_master_save").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["required"], json!(["song_id", "revision", "levels", "pans"]));
+        assert_eq!(schema["properties"]["revision"]["type"], "string");
+        for (name, min, max) in [("levels", 0, 2), ("pans", -1, 1)] {
+            let map = &schema["properties"][name];
+            assert_eq!(map["type"], "object");
+            assert_eq!(map["additionalProperties"], json!({"type": "number", "minimum": min, "maximum": max}));
+        }
     }
 
     #[test]
