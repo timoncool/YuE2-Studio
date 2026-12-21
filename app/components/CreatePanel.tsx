@@ -107,7 +107,7 @@ import { recordingRange } from '../i18n/referenceRange';
 import type { YueArtistReference } from '../types';
 import { reuseSeedStrings } from '../i18n/songMenu';
 import { studioAdditions } from '../i18n/studioAdditions';
-import { SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
 import { Segments } from './kit/Segments';
 import { SliderField } from './kit/SliderField';
@@ -3976,6 +3976,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         </>}
         {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
           <>
+            {!recipe && <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
+              <PrimaryButton
+                onClick={() => void runComposition()}
+                disabled={scoreEditsDisabled || !ready}
+                className="w-full whitespace-normal max-md:min-h-11 @[480px]:w-auto"
+              >
+                <FileMusic size={13} aria-hidden />
+                {hasScore ? tt('composeScoreAgain') : tt('composeScore')}
+              </PrimaryButton>
+              <div inert={scoreEditsDisabled} className="flex [&>div]:w-full [&_[role=spinbutton]]:flex-1 @[480px]:[&>div]:w-auto">
+                <Stepper value={variantCount} min={1} max={variantLimit} onChange={setPlanCount} label={tt('scoreVariantCountLabel')}
+                  format={count => tt('scoreVariantCount').replace('{count}', String(count))} />
+              </div>
+            </div>}
             {fileProblem?.field === 'score' && <div className="mt-2">
               <ErrorNote compact text={fileProblem.text} action={{ label: tt('scoreChooseAnother'), run: () => openMelodySource('abc'), disabled: scoreEditsDisabled }} />
             </div>}
@@ -4116,23 +4130,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
             </label>}
             {!recipe && !hasScore && !editingEmptyAbc && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreEmptyTitle')}</p>}
             <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
-              {!recipe && <>
-              <SecondaryButton
-                onClick={() => void runComposition()}
-                disabled={scoreEditsDisabled || !ready}
-                className="max-md:min-h-11"
-              >
-                <FileMusic size={13} aria-hidden />
-                {hasScore ? tt('composeScoreAgain') : tt('composeScore')}
-              </SecondaryButton>
-              <div inert={scoreEditsDisabled} className="flex [&>div]:w-full [&_[role=spinbutton]]:flex-1 @[480px]:[&>div]:w-auto">
-                <Stepper value={variantCount} min={1} max={variantLimit} onChange={setPlanCount} label={tt('scoreVariantCountLabel')}
-                  format={count => tt('scoreVariantCount').replace('{count}', String(count))} />
-              </div>
-              {hasScore && <SecondaryButton onClick={scoreContinueAction.run} disabled={scoreContinueAction.disabled} title={tt('continueScoreHint')}>
+              {!recipe && hasScore && <SecondaryButton onClick={scoreContinueAction.run} disabled={scoreContinueAction.disabled} title={tt('continueScoreHint')}>
                 {scoreContinueAction.label}
               </SecondaryButton>}
-              </>}
               {scoreEditsDisabled
                 ? <SecondaryButton disabled aria-label={hasScore ? tt('scoreMore') : undefined}>
                   {hasScore ? <Ellipsis size={16} aria-hidden /> : tt('scoreOwnMelodyMenu')}

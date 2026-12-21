@@ -1546,7 +1546,15 @@ describe('Create score card', () => {
     expect(host.textContent).toContain('scoreEmptyTitle');
     expect(host.textContent).not.toContain('scoreEmptyHint');
     expect(abcField()).toBeNull();
-    expect(buttonNamed('composeScore')).toBeDefined();
+    const compose = buttonNamed('composeScore');
+    expect(compose).toBeDefined();
+    expect([...host.querySelectorAll('button')].filter(button => button.textContent?.trim() === 'composeScore')).toEqual([compose]);
+    expect(compose!.classList.contains('bg-linear-to-r')).toBe(true);
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let title = walker.nextNode();
+    while (title && title.textContent !== 'scoreEmptyTitle') title = walker.nextNode();
+    expect(title).not.toBeNull();
+    expect(compose!.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     click(buttonNamed('scoreOwnMelodyMenu')!);
     expect([...document.querySelectorAll<HTMLElement>('[data-score-card-menu] [role="menuitem"]')].map(item => item.dataset.value))
       .toEqual(['mic', 'track', 'midi', 'abc', 'bed']);

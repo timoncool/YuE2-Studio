@@ -33,6 +33,7 @@ Windows build.
 
 ### Changed
 
+- **Find Compose Melody above the score** ([#775](https://github.com/timoncool/YuE2-Studio/issues/775)): the YuE2 score card now highlights its main action and keeps the number of variations beside it. You no longer need to scroll past the notes to compose again.
 - **Hear the start of a Flash track while it renders**: when nothing is playing, playback can begin with the first available audio. If you’re already listening to a song, the new one waits.
 - **Tell the three ACE Flash engines apart**: the choices use the project names acemusic.cpp, HOT-Step-CPP and audio.cpp.
 - **Check a training run before starting another** ([#763](https://github.com/timoncool/YuE2-Studio/issues/763), [#764](https://github.com/timoncool/YuE2-Studio/issues/764), [#772](https://github.com/timoncool/YuE2-Studio/issues/772)): open the active run from Training to see its progress. If preparation stops, Studio shows the reason instead of leaving only a stopped status.
