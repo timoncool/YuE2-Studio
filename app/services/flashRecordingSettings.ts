@@ -13,6 +13,7 @@ export interface FlashRecordingDraft {
   wd: number;
   steps: number;
   save_every: number;
+  pause_at?: number;
   warmup: number;
   window: number;
   seed: number;
@@ -36,7 +37,7 @@ export interface FlashRecordingDraft {
 export function defaultsForFlashRecordings(target: Target): FlashRecordingDraft {
   return {
     target, adapter_type: 'lora', rank: 16, alpha: 16, lr: 0.0001, wd: 0,
-    steps: 2000, save_every: 250, warmup: 50, window: target === 'lm' ? 512 : 768,
+    steps: 2000, save_every: 250, pause_at: 0, warmup: 50, window: target === 'lm' ? 512 : 768,
     seed: 1, stats_every: 0, caption_filter: '',
     plan_lm: false, plan_depth: 2, no_bass_patch: false,
     holdout: 0, chunk: 1024, depth: 2, soft: false, abc_dropout: 0.5,
@@ -82,7 +83,7 @@ export function flashRecordingDataset(
 
 export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: number) {
   const {
-    target, adapter_type, rank, alpha, lr, wd, steps, save_every, warmup, window,
+    target, adapter_type, rank, alpha, lr, wd, steps, save_every, pause_at = 0, warmup, window,
     seed, stats_every, caption_filter, holdout, chunk, depth, soft, abc_dropout,
     score_every, score_window, accum, lokr_dim, lokr_factor,
     plan_lm = false, plan_depth = 2, no_bass_patch = false,
@@ -96,8 +97,9 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
   if (!positiveFloat(alpha)) fields.push('alpha');
   if (!positiveFloat(lr)) fields.push('lr');
   if (wd !== 0 && !positiveFloat(wd)) fields.push('wd');
-  if (!integer(steps, 1)) fields.push('steps');
+  if (!integer(steps, 1, pause_at > 0 ? 2147483646 : 2147483647)) fields.push('steps');
   if (!integer(save_every, 1)) fields.push('save_every');
+  if (!integer(pause_at) || (pause_at > 0 && pause_at >= steps)) fields.push('pause_at');
   if (!integer(warmup)) fields.push('warmup');
   if (!integer(window, target === 'lm' ? 2 : 8)) fields.push('window');
   if (!integer(seed, 0, 4294967295)) fields.push('seed');
@@ -134,6 +136,7 @@ export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: numbe
   const settings = {
     ...recipe, ...adapter, rank, alpha, lr, wd, steps, save_every, warmup, window,
     seed, stats_every, caption_filter,
+    ...(pause_at > 0 ? { pause_at } : {}),
     ...(plan_lm ? { plan_lm, plan_depth } : {}),
   };
   return { ok: true as const, settings };

@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Language } from '../i18n/translations';
 import { defaultsForFlashRecordings, type FlashRecordingDraft } from '../services/flashRecordingSettings';
+import type { TrainingState } from '../services/training';
 import { FlashRecordingFields } from './FlashRecordingFields';
+import { FlashTraining } from './FlashTraining';
 
 const labels = { steps: 'Steps', rank: 'Rank', alpha: 'Alpha', lr: 'LR', seed: 'Seed' };
 const submit = vi.fn();
@@ -116,6 +118,56 @@ it('keeps planning independent of LM presets and locks DiT preparation during tr
   expect(details.querySelector('input:enabled')).toBeNull();
   expect(field('plan_depth').value).toBe('3');
   expect(field('no_bass_patch').checked).toBe(true);
+});
+
+it('removes the pause control when switching from recordings to prompts', async () => {
+  const profile = { id: 'q4', label: 'Q4', ready: true, recipe: { trainer: 'flash-lm-train' } };
+  vi.stubGlobal('fetch', async () => Response.json({ engine: 'hotstep', profiles: [profile] }));
+  const tools = { ready: true, missing_bytes: 0 };
+  const state = {
+    card_trains: true, flash_trainer_ready: true,
+    flash_limits: { max_seconds: 600, frames_per_second: 25, dit_min_frames: 8, recordings: { lm: tools, dit: tools } },
+  } as TrainingState;
+  await act(async () => root.render(
+    <FlashTraining dataset={{ id: 'set', name: 'Takes', trigger: '', created_at: '', items: [] }}
+      state={state} busy={false} language="en" card="" control="" primary="" labels={{ ...labels, start: 'Start' }}
+      onStarted={vi.fn()} onError={vi.fn()} onRefresh={vi.fn()} />,
+  ));
+  await enter('pause_at', '250');
+  await act(async () => buttons().find(button => button.textContent?.includes('Generate new songs'))!.click());
+  expect(host.querySelector('input[required][type="checkbox"]')).not.toBeNull();
+  expect(field('pause_at')).toBeNull();
+  expect(host.textContent).not.toContain('Pause at step');
+  await act(async () => buttons().find(button => button.textContent?.includes('My tracks'))!.click());
+  expect(field('pause_at').value).toBe('250');
+});
+
+it('keeps the chosen pause visible and flags it when a preset shortens training', async () => {
+  delete draft.pause_at;
+  await act(async () => render('ru'));
+  const details = host.querySelector('details')!;
+  await act(async () => details.querySelector('summary')!.click());
+  const pause = field('pause_at');
+  expect(details.contains(pause)).toBe(true);
+  expect(pause.value).toBe('0');
+  expect(pause.labels![0].textContent).toBe('Пауза на шаге');
+  expect(document.getElementById(pause.getAttribute('aria-describedby')!)?.textContent)
+    .toBe('0 — без паузы. Тренер сохранит состояние и остановится. Продолжить можно из истории');
+  await enter('pause_at', '1000');
+  expect(pause.hasAttribute('aria-invalid')).toBe(false);
+  await act(async () => buttons()[0].click());
+  expect(pause.value).toBe('1000');
+  expect(pause.max).toBe('999');
+  expect(pause.getAttribute('aria-invalid')).toBe('true');
+  await enter('pause_at', '');
+  expect(draft.pause_at).toBeNaN();
+  expect(pause.getAttribute('aria-invalid')).toBe('true');
+  await enter('pause_at', '999');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  draft = { ...draft, target: 'dit' };
+  await act(async () => render('en', true));
+  expect(field('pause_at').disabled).toBe(true);
+  expect(field('pause_at').value).toBe('999');
 });
 
 it('keeps advanced settings closed or open while disabled', async () => {

@@ -120,6 +120,7 @@ export interface FlashRecordingSettings {
   wd?: number;
   steps?: number;
   save_every?: number;
+  pause_at?: number;
   warmup?: number;
   window?: number | null;
   accum?: number;
@@ -156,6 +157,7 @@ export interface TrainingRun {
   trigger: string;
   recipe: Recipe;
   status: RunStatus;
+  code?: string | null;
   stage: string | null;
   stages: string[];
   steps: { step: number; loss: number; ar_kl?: number | null; step_ms?: number | null }[];
@@ -178,11 +180,14 @@ export interface TrainingRun {
   f32_path?: boolean;
 }
 
-/** The steps "train further" goes up to unless another number is typed: a run the studio closed on goes on to the
- *  steps it was started for, a finished or stopped one four checkpoints past where it goes on from. */
-export function continueTarget(run: Pick<TrainingRun, 'status' | 'recipe'>, from: number): number {
+/** Interrupted runs and scheduled Flash pauses keep the original goal if it is still ahead. */
+export function continueTarget(
+  run: Pick<TrainingRun, 'status' | 'recipe' | 'code' | 'engine' | 'flash_settings'>, from: number,
+): number {
   const planned = Number(run.recipe.steps);
-  if (run.status === 'interrupted' && Number.isInteger(planned) && planned > from) return planned;
+  const paused = run.status === 'cancelled' && run.code === 'flash_paused'
+    && run.engine === 'hotstep' && run.flash_settings?.source === 'recordings';
+  if ((run.status === 'interrupted' || paused) && Number.isInteger(planned) && planned > from) return planned;
   return from + Math.max(Number(run.recipe.save_every) || 1, 1) * 4;
 }
 

@@ -1,4 +1,5 @@
-import { flashRecordingWords } from '../i18n/flashRecordingWords';
+import { useId } from 'react';
+import { flashRecordingPauseWords, flashRecordingWords } from '../i18n/flashRecordingWords';
 import type { Language } from '../i18n/translations';
 import { applyFlashRecordingPreset, flashRecordingSettings, type FlashRecordingDraft } from '../services/flashRecordingSettings';
 import { flashPassesForSteps, flashPresetEdits, type FlashPresetId } from '../services/flashTrainingPresets';
@@ -21,6 +22,8 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
   control: string;
 }) {
   const words = flashRecordingWords[language];
+  const pause = flashRecordingPauseWords[language];
+  const pauseHintId = useId();
   const lm = draft.target === 'lm';
   const validation = flashRecordingSettings(draft, tracks);
   const errors = validation.ok ? [] : validation.fields.filter(key => key !== 'tracks');
@@ -30,7 +33,8 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
     ['balanced', words.balanced], ['thorough', words.thorough],
   ];
   const inputClass = control + ' min-w-0 w-full aria-invalid:border-red-500';
-  const { plan_lm = false, plan_depth = 2, no_bass_patch = false } = draft;
+  const { plan_lm = false, plan_depth = 2, no_bass_patch = false, pause_at = 0 } = draft;
+  const values = { ...draft, plan_depth, pause_at };
   const checkbox = (key: 'plan_lm' | 'no_bass_patch' | 'soft', label: string, checked: boolean) =>
     <label className="flex min-w-0 items-center gap-2 break-words text-xs">
       <input name={key} type="checkbox" checked={checked} disabled={disabled}
@@ -42,7 +46,8 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
     <label className="block min-w-0 break-words text-xs">{label}
       <input name={key} type="number" required disabled={disabled} className={inputClass}
         min={min} step={step} max={max} aria-invalid={errors.includes(key) || undefined}
-        value={Number.isNaN(draft[key]) ? '' : key === 'plan_depth' ? plan_depth : draft[key]}
+        aria-describedby={key === 'pause_at' ? pauseHintId : undefined}
+        value={Number.isNaN(values[key]) ? '' : values[key]}
         onChange={event => onChange({ ...draft, [key]: event.currentTarget.valueAsNumber })} />
     </label>;
 
@@ -60,7 +65,7 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
       {passes !== null && <span>{words.passes}: ≈ {passes.toLocaleString(language, { maximumFractionDigits: 2 })}</span>}
     </div>}
     <div className={grid}>
-      {field('steps', labels.steps)}
+      {field('steps', labels.steps, 1, 1, pause_at > 0 ? 2147483646 : undefined)}
       {field('rank', labels.rank)}
       {field('alpha', labels.alpha, 0, 'any')}
       {field('lr', labels.lr, 0, 'any')}
@@ -81,6 +86,8 @@ export function FlashRecordingFields({ draft, onChange, tracks, tokens, disabled
         }}>{words.advanced}</summary>
       <div className={grid + ' mt-2'}>
         {field('save_every', words.saveEvery)}
+        {field('pause_at', pause.label, 0, 1, draft.steps > 0 ? draft.steps - 1 : undefined)}
+        <p id={pauseHintId} className="min-w-0 break-words text-xs">{pause.hint}</p>
         {field('warmup', words.warmup, 0)}
         {field('wd', words.decay, 0, 'any')}
         {field('window', words.window, lm ? 2 : 8)}

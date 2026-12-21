@@ -423,3 +423,42 @@ export const flashRecordingWords: Record<Language, FlashRecordingWords> = {
     invalid: 'Preverite označena polja',
   },
 };
+
+export const flashRecordingPauseWords: Record<Language, { label: string; hint: string }> = {
+  en: {
+    label: 'Pause at step',
+    hint: '0 means no pause. The trainer will save its state and stop. Resume from history.',
+  },
+  ru: {
+    label: 'Пауза на шаге',
+    hint: '0 — без паузы. Тренер сохранит состояние и остановится. Продолжить можно из истории',
+  },
+  de: {
+    label: 'Pause bei Schritt',
+    hint: '0 bedeutet keine Pause. Der Trainer speichert den Zustand und hält an. Sie können das Training im Verlauf fortsetzen.',
+  },
+  hu: {
+    label: 'Szünet ennél a lépésnél',
+    hint: '0 esetén nincs szünet. A tanítóprogram menti az állapotot és leáll. Az előzményekből folytathatod a tanítást.',
+  },
+  pt: {
+    label: 'Pausar no passo',
+    hint: '0 desativa a pausa. O treinador salvará o estado e parará. Retome o treino pelo histórico.',
+  },
+  ja: {
+    label: '一時停止するステップ',
+    hint: '0 の場合は一時停止しません。指定したステップで状態を保存して停止します。履歴から再開できます。',
+  },
+  ko: {
+    label: '일시 정지할 단계',
+    hint: '0이면 일시 정지하지 않습니다. 지정한 단계에서 학습 상태를 저장하고 멈춥니다. 기록에서 다시 시작할 수 있습니다.',
+  },
+  zh: {
+    label: '暂停步数',
+    hint: '0 表示不暂停。训练器将在指定步骤保存状态并停止。可从历史记录中继续训练。',
+  },
+  sl: {
+    label: 'Premor pri koraku',
+    hint: '0 pomeni brez premora. Program bo shranil stanje in se ustavil. Treniranje lahko nadaljujete iz zgodovine.',
+  },
+};

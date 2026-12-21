@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import {
   applyFlashRecordingPreset, defaultsForFlashRecordings, flashRecordingDataset, flashRecordingSettings,
 } from './flashRecordingSettings';
-import type { DatasetItem } from './training';
+import { continueTarget, type DatasetItem } from './training';
 
 const lm = defaultsForFlashRecordings('lm');
 const dit = defaultsForFlashRecordings('dit');
@@ -88,6 +88,45 @@ test('uses filtered track count and preserves whitespace, false and zero', () =>
 });
 
 const max = 2147483647;
+test.each([lm, dit])('$target sends only a valid pause before the last step', draft => {
+  const { pause_at, ...old } = draft;
+  expect(pause_at).toBe(0);
+  const defaults = flashRecordingSettings(old, 1);
+  expect(defaults).toStrictEqual(flashRecordingSettings(draft, 1));
+  if (!defaults.ok) throw new Error('Invalid defaults');
+  expect(defaults.settings).not.toHaveProperty('pause_at');
+  for (const value of [1, draft.steps - 1]) {
+    expect(flashRecordingSettings({ ...draft, pause_at: value }, 1))
+      .toStrictEqual({ ok: true, settings: { ...defaults.settings, pause_at: value } });
+  }
+  for (const value of [-1, 1.5, NaN, Infinity, draft.steps, draft.steps + 1, null as never]) {
+    expect(flashRecordingSettings({ ...draft, pause_at: value }, 1))
+      .toEqual({ ok: false, fields: ['pause_at'] });
+  }
+  expect(flashRecordingSettings({ ...draft, steps: max }, 1).ok).toBe(true);
+  expect(flashRecordingSettings({ ...draft, steps: max, pause_at: 1 }, 1))
+    .toEqual({ ok: false, fields: ['steps'] });
+  expect(flashRecordingSettings({ ...draft, steps: max - 1, pause_at: max - 2 }, 1).ok).toBe(true);
+});
+
+test('only scheduled pauses on Flash recordings keep an unreached goal among cancelled runs', () => {
+  const flash_settings = { profile: 'flash', source: 'recordings', settings: { target: 'lm' } } as const;
+  const run = {
+    status: 'cancelled', code: 'flash_paused', engine: 'hotstep', flash_settings,
+    recipe: { steps: 2000, save_every: 250 },
+  } as const;
+  expect(continueTarget(run, 750)).toBe(2000);
+  expect(continueTarget(run, 2000)).toBe(3000);
+  expect(continueTarget(run, 2100)).toBe(3100);
+  for (const change of [
+    { status: 'done' }, { code: null }, { code: 'cancelled' }, { engine: 'other' },
+    { flash_settings: undefined }, { flash_settings: { ...flash_settings, source: 'prompts' } },
+    { flash_settings: { profile: 'flash', settings: flash_settings.settings } },
+  ] as const) {
+    expect(continueTarget({ ...run, ...change }, 750)).toBe(1750);
+  }
+});
+
 test.each([0, -1, 1.5, NaN, Infinity, max + 1])('invalid track count %s', tracks => {
   expect(flashRecordingSettings(dit, tracks)).toEqual({ ok: false, fields: ['tracks'] });
 });
