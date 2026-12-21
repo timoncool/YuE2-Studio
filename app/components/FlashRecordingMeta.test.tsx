@@ -141,6 +141,33 @@ it('locks during save and refreshes instead of applying a late response after sw
   expect(patch()).toEqual({ flash_meta: { ...saved.flash_meta, bpm: 102 } });
 });
 
+it('locks A across A → B → A until the full-block PATCH and refresh finish', async () => {
+  let finish!: (response: Response) => void;
+  let refreshed!: () => void;
+  request.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  refresh.mockReturnValueOnce(new Promise<void>(resolve => { refreshed = resolve; }));
+  await enter('keyscale', 'Bb minor');
+  await save();
+  await render({ ...item, id: 'other' });
+  expect(field('bpm').disabled).toBe(false);
+  await render(item);
+  expect(field('bpm').disabled).toBe(true);
+  const saved = { ...item, flash_meta: { ...meta, keyscale: 'Bb minor' } };
+  await act(async () => finish(Response.json({ id: 'set', items: [saved] })));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(changed).not.toHaveBeenCalled();
+  expect(field('bpm').disabled).toBe(true);
+  await save();
+  expect(request).toHaveBeenCalledOnce();
+  await render(saved);
+  await act(async () => refreshed());
+  expect(field('bpm').disabled).toBe(false);
+  await enter('bpm', '102');
+  await save();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(patch().flash_meta).toEqual({ ...saved.flash_meta, bpm: 102 });
+});
+
 it('rejects invalid formats, markers, controls and excessive UTF-8 bytes, allowing boundary values', async () => {
   const abc = 'я'.repeat(32768);
   const cases: [keyof typeof meta, string[], string][] = [

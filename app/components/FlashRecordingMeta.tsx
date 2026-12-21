@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { updateItem, type Dataset, type DatasetItem } from '../services/training';
 
@@ -17,6 +17,20 @@ const labels = {
 type Fields = Record<keyof NonNullable<DatasetItem['flash_meta']>, string>;
 const encoder = new TextEncoder();
 const MAX_U32 = 4294967295;
+
+// SongEditor is keyed by recording. The PATCH outlives that editor, not the recording.
+const pending = new Set<string>();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function markSaving(key: string, busy: boolean) {
+  if (busy) pending.add(key);
+  else pending.delete(key);
+  for (const listener of listeners) listener();
+}
 
 function invalidFields(values: Fields) {
   const { bpm, language, timesignature, keyscale, abc } = values;
@@ -39,7 +53,7 @@ interface Props {
   control: string;
   outline: string;
   onChanged: (dataset: Dataset) => void;
-  onRefresh: () => void;
+  onRefresh: () => void | Promise<void>;
   onError: (message: string) => void;
 }
 
@@ -47,7 +61,8 @@ export function FlashRecordingMeta({ datasetId, item, disabled, label, control, 
   const { language } = useI18n();
   const [tempo, lang, meter, key, score, saveLabel, check] = labels[language];
   const [draft, setDraft] = useState<Partial<Fields>>({});
-  const [saving, setSaving] = useState(false);
+  const saveKey = JSON.stringify([datasetId, item.id]);
+  const saving = useSyncExternalStore(subscribe, () => pending.has(saveKey));
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -65,14 +80,14 @@ export function FlashRecordingMeta({ datasetId, item, disabled, label, control, 
   const canSave = !disabled && !saving && !hasError && Object.keys(draft).length > 0;
 
   async function save() {
-    if (!canSave) return;
-    setSaving(true);
+    if (!canSave || pending.has(saveKey)) return;
+    markSaving(saveKey, true);
     try {
       const dataset = await updateItem(datasetId, item.id, {
         flash_meta: { ...values, bpm: values.bpm === '' ? null : Number(values.bpm) },
       });
       if (!mounted.current) {
-        onRefresh();
+        await onRefresh();
         return;
       }
       setDraft({});
@@ -80,7 +95,7 @@ export function FlashRecordingMeta({ datasetId, item, disabled, label, control, 
     } catch (error) {
       if (mounted.current) onError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (mounted.current) setSaving(false);
+      markSaving(saveKey, false);
     }
   }
 

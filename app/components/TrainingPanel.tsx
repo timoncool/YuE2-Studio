@@ -1635,7 +1635,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           canTrainAfter={canTrainAfter}
           timingConflict={timingConflict}
           onChanged={replace}
-          onRefresh={() => void refresh()}
+          onRefresh={refresh}
           onError={setError}
         />
       )}
