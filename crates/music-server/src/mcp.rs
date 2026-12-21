@@ -1270,7 +1270,16 @@ fn flash_compose_request_schema() -> Value {
         }
     });
     fields["style"] = json!({"type":"string","pattern":r"\S"});
-    fields["semantic_tokens"] = json!(false);
+    for key in ["semantic_tokens", "backing_song_id", "cfg_scale", "lm_seed"] {
+        fields[key] = json!(false);
+    }
+    for key in ["abc_continue", "vocals_only"] {
+        fields[key] = json!({"type":"boolean","const":false});
+    }
+    for key in ["lm_batch_size", "synth_batch_size"] {
+        fields[key] = json!({"type":"integer","const":1});
+    }
+    fields["adapters"] = json!({"type":"array","const":[]});
     fields["instrumental_only"] = json!({"type":"boolean"});
     fields["client_ref"] = json!({"type":"string"});
     json!({
@@ -2110,7 +2119,7 @@ fn tools() -> &'static [Tool] {
                         "description": "Select local YuE2, a native profile, an audio.cpp model, an installed signed music adapter and its model, or an OpenRouter music model. OpenRouter submits a paid request to the selected model.",
                         "oneOf": [
                             { "type": "object", "properties": { "kind": { "const": "local" } }, "required": ["kind"] },
-                            { "type": "object", "properties": { "kind": { "const": "native" }, "engine": { "enum": ["acestep-cpp", "minimaxmusic-cpp"] }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "engine", "model"] },
+                            { "type": "object", "properties": { "kind": { "const": "native" }, "engine": { "enum": ["acestep-cpp", "minimaxmusic-cpp", "acemusic-cpp"] }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "engine", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "signed" }, "engine": { "type": "string", "minLength": 1 }, "model": { "type": "string", "minLength": 1 }, "generation": { "type": "string", "description": "Optional verified engine generation. Omit to use the active engine." }, "model_generation": { "type": "string", "description": "Optional verified model generation. Omit to use the active model." } }, "required": ["kind", "engine", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "audio_cpp" }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "model"] },
                             { "type": "object", "properties": { "kind": { "const": "openrouter" }, "model": { "type": "string", "minLength": 1 } }, "required": ["kind", "model"] }
@@ -2968,8 +2977,11 @@ fn tools() -> &'static [Tool] {
                     }
                     let schema = flash_compose_request_schema();
                     let allowed = &schema["properties"];
-                    if request.as_object().is_none_or(|fields| fields.keys().any(|key|
-                        allowed.get(key).is_none_or(|field| field == false)))
+                    let fields = request.as_object().ok_or("Expected a song_create object.")?;
+                    if fields.iter().any(|(key, value)| {
+                        let Some(field) = allowed.get(key) else { return true };
+                        field == false || field.get("const").is_some_and(|expected| value != expected)
+                    })
                         || serde_json::from_value::<crate::CreateMusicJobRequest>(request.clone()).is_err()
                         || request.get("abc").is_some_and(|abc| !abc.is_string())
                         || text(request, "style").is_err()
@@ -4134,7 +4146,13 @@ fn tools() -> &'static [Tool] {
                             }}
                         },
                         "if":{"properties":{"generate_from_prompts":{"const":false}}},
-                        "then":{"properties":{"flash":{"required":["source"],"properties":{"source":{"const":"recordings"}}}}},
+                        "then":{"properties":{"flash":{"required":["source"],"properties":{
+                            "source":{"const":"recordings"},
+                            "settings":{
+                                "if":{"required":["target"],"properties":{"target":{"const":"dit"}}},
+                                "then":{"properties":{"depth":false}}
+                            }
+                        }}}},
                         "else":{"properties":{"flash":{"properties":{"source":{"const":"prompts"}}}}}
                     })
                 },
@@ -4148,7 +4166,11 @@ fn tools() -> &'static [Tool] {
                     }
                     text(args, "dataset_id")?;
                     text(flash, "profile")?;
-                    if !flash["settings"].is_object()
+                    let settings = &flash["settings"];
+                    if flash["source"] == "recordings" && settings["target"] == "dit" && settings.get("depth").is_some() {
+                        return Err("DiT recording training does not use depth. For LM planning use plan_lm and plan_depth.".into());
+                    }
+                    if !settings.is_object()
                         || serde_json::from_value::<crate::training::flash::Start>(args.clone()).is_err()
                     {
                         return Err("Invalid Flash training request or settings.".into());
@@ -6012,7 +6034,8 @@ mod tests {
             assert!(tool.description.contains(term), "{term}");
         }
         let create = tools().iter().find(|tool| tool.name == "song_create").unwrap();
-        let parameters = &(create.schema)()["properties"]["parameters"]["properties"];
+        let create_schema = (create.schema)();
+        let parameters = &create_schema["properties"]["parameters"]["properties"];
         assert_eq!(parameters["hoppou_v3_scale"]["type"], "number");
         assert_eq!(parameters["music_tokens"]["type"], "string");
         assert_eq!(parameters["source_song_id"]["type"], "string");
@@ -6023,6 +6046,10 @@ mod tests {
             "music_source":{"kind":"native","engine":"acemusic-cpp","model":"acemusic-flash-q8_0"},
             "style":"piano","parameters":{"source_song_id":"song-1","stream":true}
         });
+        let source = &continuation["music_source"];
+        let choices = create_schema["properties"]["music_source"]["oneOf"].as_array().unwrap();
+        let native = choices.iter().find(|choice| choice["properties"]["kind"]["const"] == source["kind"]).unwrap();
+        assert!(native["properties"]["engine"]["enum"].as_array().unwrap().contains(&source["engine"]));
         assert_json_post(create, &continuation, "/v1/music/jobs", &continuation);
         let base = json!({"model":"acemusic-flash-q8_0","song_id":"S".repeat(128)});
         let mut full = base.clone();
@@ -6099,6 +6126,38 @@ mod tests {
             let expected = json!({"model":args["model"],"stop_after":args["stop_after"],"request":args["request"]});
             assert_json_post(tool, &args, path, &expected);
             assert_eq!(journal_facts(tool.name, &args), None);
+        }
+    }
+
+    #[test]
+    fn flash_compose_excludes_incompatible_song_controls_on_both_engines() {
+        let tool = tools().iter().find(|tool| tool.name == "music_recipe_compose").unwrap();
+        let fields = &(tool.schema)()["properties"]["request"]["properties"];
+        for key in ["cfg_scale", "lm_seed", "semantic_tokens", "backing_song_id"] {
+            assert_eq!(fields[key], false);
+        }
+        assert!(fields.get("artist_reference").is_none());
+        let neutral = json!({
+            "abc_continue":false, "vocals_only":false, "adapters":[],
+            "lm_batch_size":1, "synth_batch_size":1
+        });
+        for (key, value) in neutral.as_object().unwrap() {
+            assert_eq!(&fields[key]["const"], value);
+        }
+        for mut args in flash_compose_samples() {
+            args["request"].as_object_mut().unwrap().extend(neutral.as_object().unwrap().clone());
+            assert!((tool.call)(&args).is_ok());
+            for (key, invalid) in [
+                ("cfg_scale", json!(1.0)), ("lm_seed", json!(0)), ("semantic_tokens", json!("1,2")),
+                ("backing_song_id", json!("track")), ("artist_reference", json!({})),
+                ("abc_continue", json!(true)), ("vocals_only", json!(true)),
+                ("adapters", json!([{"id":"adapter"}])),
+                ("lm_batch_size", json!(2)), ("synth_batch_size", json!(2)),
+            ] {
+                let mut bad = args.clone();
+                bad["request"][key] = invalid;
+                assert!((tool.call)(&bad).is_err(), "{key} on {}", args["engine"]);
+            }
         }
     }
 
@@ -6218,6 +6277,32 @@ mod tests {
             assert_json_post(tool, &args, "/v1/training/hotstep-flash", &args);
         }
         assert_eq!(exercised, keys(fields));
+    }
+
+    #[test]
+    fn flash_recordings_mcp_dit_depth_is_only_for_synthetic_generation() {
+        let tool = tools().iter().find(|tool| tool.name == "hotstep_flash_training_start").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["if"]["properties"]["generate_from_prompts"]["const"], false);
+        let recordings = &schema["then"]["properties"]["flash"]["properties"]["settings"];
+        assert_eq!(recordings["if"]["required"], json!(["target"]));
+        assert_eq!(recordings["if"]["properties"]["target"]["const"], "dit");
+        assert_eq!(recordings["then"]["properties"]["depth"], false);
+        let mut args = json!({
+            "dataset_id":"demo", "generate_from_prompts":false,
+            "flash":{"source":"recordings","profile":"hotstep-flash-q4_k_m",
+                "settings":{"target":"dit","plan_lm":true,"plan_depth":3}}
+        });
+        let path = "/v1/training/hotstep-flash";
+        assert_json_post(tool, &args, path, &args);
+        args["flash"]["settings"]["depth"] = json!(1);
+        assert!((tool.call)(&args).is_err());
+        args["flash"]["settings"] = json!({"target":"dit","depth":1});
+        args["generate_from_prompts"] = json!(true);
+        args["flash"]["source"] = json!("prompts");
+        assert_json_post(tool, &args, path, &args);
+        args["flash"].as_object_mut().unwrap().remove("source");
+        assert_json_post(tool, &args, path, &args);
     }
 
     #[test]

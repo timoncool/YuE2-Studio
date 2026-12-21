@@ -329,7 +329,9 @@ LM defaults need four matching songs (three held out), 512 tokens each at
 25 Hz; use `holdout:0` for one song. DiT requires
 `recipe.dit_adapter_format = "flash-dit-lora-v1"`, at least one song and
 uses a 768-frame window (minimum 8) and `accum:1`. Omit `holdout` and `chunk`
-for DiT, and `accum` for LM. Monitor both stages via `training_status`.
+for DiT, and `accum` for LM. Use `depth` only for LM training or synthetic
+generation. For LM planning on DiT recordings, use `plan_lm:true` and
+`plan_depth` (1–3) instead. Monitor both stages via `training_status`.
 
 For inference, refresh `hotstep_cover_profiles`. In `song_create`, set
 `parameters.adapter` to one compatible LM or DiT name from the profile's
