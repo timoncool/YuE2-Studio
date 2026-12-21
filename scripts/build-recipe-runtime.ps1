@@ -4,11 +4,46 @@ param(
     [Parameter(Mandatory)][string]$BuildDirectory,
     [Parameter(Mandatory)][ValidateSet('cpu','vulkan','cuda13','cuda12','cuda12-volta')][string]$Backend,
     [string]$Cuda12Root = 'D:\Projects\_tools\cuda-12.9',
-    [int]$Parallelism = [Environment]::ProcessorCount
+    [int]$Parallelism = [Environment]::ProcessorCount,
+    [string]$NvmlIncludeDirectory
 )
 # Use a clean, pinned source tree with its own submodules, never the development binary.
 # This stage only builds; distribution and pin updates are separate after compatibility checks.
 $ErrorActionPreference = 'Stop'
+
+function Set-RecipeNvmlInclude($Target, $Backend, $Compiler, $BuildDirectory, $NvmlIncludeDirectory, $ChangedEnvironment) {
+    if ($Target -ne 'am-server' -or $Backend -notin 'cuda12','cuda13') { return }
+
+    $toolkitInclude = Join-Path (Split-Path (Split-Path $Compiler)) 'include'
+    foreach ($directory in @($toolkitInclude) + ($env:INCLUDE -split ';')) {
+        $directory = $directory.Trim().Trim('"')
+        if (!$directory) { continue }
+        $header = [IO.Path]::GetFullPath("$directory\nvml.h", $BuildDirectory)
+        if (!(Test-Path -LiteralPath $header -PathType Leaf)) { continue }
+        if ((Get-Item -LiteralPath $header -Force).Length -gt 0) { return }
+        if ($directory -eq $toolkitInclude) {
+            throw "Empty CUDA toolkit header: $header. The toolkit -I path takes precedence over INCLUDE; -NvmlIncludeDirectory cannot override it."
+        }
+        # The compiler stops at the first matching header, even if it is empty.
+        break
+    }
+
+    $message = "Missing NVML header for $Target $Backend. Pass -NvmlIncludeDirectory with a directory containing only one regular, non-empty nvml.h file."
+    if (!$NvmlIncludeDirectory -or !(Test-Path -LiteralPath $NvmlIncludeDirectory -PathType Container)) {
+        throw $message
+    }
+    $directory = Get-Item -LiteralPath $NvmlIncludeDirectory -Force
+    if ($directory -isnot [IO.DirectoryInfo] -or $directory.FullName.Contains(';') -or
+        ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw $message }
+    $entries = $directory.GetFileSystemInfos()
+    if ($entries.Count -ne 1 -or $entries[0] -isnot [IO.FileInfo] -or $entries[0].Name -ne 'nvml.h' -or
+        ($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries[0].Length -eq 0) {
+        throw $message
+    }
+    [void]$ChangedEnvironment.Add('INCLUDE')
+    $env:INCLUDE = if ($env:INCLUDE) { "$($directory.FullName);$env:INCLUDE" } else { $directory.FullName }
+}
+
 if ($Backend -eq 'cuda12-volta' -and $Target -ne 'ace-server') {
     throw 'The dedicated Volta profile is specific to HOT-Step.'
 }
@@ -61,6 +96,7 @@ try {
         $compiler = (Get-Command nvcc.exe).Source
         $version = & $compiler --version
         if ($LASTEXITCODE -or !(($version -join ' ') -match ('release ' + $Backend.Substring(4,2) + '\.'))) { throw "Wrong nvcc: $compiler" }
+        Set-RecipeNvmlInclude $Target $Backend $compiler $BuildDirectory $NvmlIncludeDirectory $changedEnvironment
         $flags += @('-DGGML_CUDA=ON','-DGGML_CUDA_NCCL=OFF','-DGGML_CUDA_GRAPHS=ON',
             "-DCMAKE_CUDA_COMPILER=$compiler","-DCUDAToolkit_ROOT=$(Split-Path (Split-Path $compiler))",
             "-DCMAKE_CUDA_ARCHITECTURES=$arch")
