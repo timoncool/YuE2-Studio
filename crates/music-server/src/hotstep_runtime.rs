@@ -447,6 +447,22 @@ pub(super) fn configure_device(
                 command.env_remove("GGML_BACKEND");
             }
             apply_gpu_plan(command, &plan);
+            if device == LaunchDevice::Planned
+                && plan.resolved_cuda_gpu.as_ref().is_some_and(|card| card.compute < (8, 0))
+            {
+                // ACE Flash can overflow FP16 before Ampere. An explicit device
+                // must target the card exposed as CUDA0 by the UUID mask.
+                let mut args = command.get_args();
+                while let Some(arg) = args.next() {
+                    if arg == "--clamp-fp16"
+                        || (arg == "--device" && args.next() != Some(std::ffi::OsStr::new("CUDA0")))
+                        || (arg.as_encoded_bytes().starts_with(b"--device=") && arg != "--device=CUDA0")
+                    {
+                        return Ok(());
+                    }
+                }
+                command.arg("--clamp-fp16");
+            }
         }
         LaunchDevice::CpuOnly => {
             command.env("GGML_BACKEND", "CPU");
@@ -503,6 +519,69 @@ mod tests {
             assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
             assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("CUDA0")));
             assert_eq!(command.get_args().len(), 0);
+        }
+    }
+
+    #[test]
+    fn planned_flash_clamps_only_pre_ampere_cuda() {
+        for (compute, clamp) in [
+            ((6, 1), true),
+            ((7, 0), true),
+            ((7, 5), true),
+            ((8, 0), false),
+            ((8, 9), false),
+        ] {
+            for args in [
+                &["--models", "models"][..],
+                &["--device", "CUDA0", "--port", "1234"],
+                &["--device=CUDA0"],
+            ] {
+                let mut command = std::process::Command::new("flash");
+                command.args(args);
+                configure_device(&mut command, LaunchDevice::Planned, || {
+                    Ok(gpu_plan_fixtures::cuda(compute, Some(CudaBuild::Cuda12)))
+                }).unwrap();
+                let mut expected = args.to_vec();
+                if clamp {
+                    expected.push("--clamp-fp16");
+                }
+                assert_eq!(gpu_plan_fixtures::args(&command), expected, "CC {compute:?}");
+                assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(gpu_plan_fixtures::UUID)));
+                assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+                assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("CUDA0")));
+            }
+        }
+    }
+
+    #[test]
+    fn planned_flash_respects_other_devices_and_existing_clamp() {
+        for args in [
+            &["--device", "CPU"][..],
+            &["--device", "Vulkan1"],
+            &["--device", "MTL0"],
+            &["--device", "CUDA1"],
+            &["--device=CPU"],
+            &["--device", "CUDA0", "--clamp-fp16"],
+        ] {
+            let mut command = std::process::Command::new("flash");
+            command.args(args);
+            configure_device(&mut command, LaunchDevice::Planned, || {
+                Ok(gpu_plan_fixtures::cuda((7, 5), Some(CudaBuild::Cuda13)))
+            }).unwrap();
+            assert_eq!(gpu_plan_fixtures::args(&command), args);
+            assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(gpu_plan_fixtures::UUID)));
+            assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("CUDA0")));
+        }
+    }
+
+    #[test]
+    fn planned_flash_requires_a_resolved_cuda_card() {
+        for plan in [EngineOptions::default(), gpu_plan_fixtures::vulkan()] {
+            let mut command = std::process::Command::new("flash");
+            command.args(["--device", "CUDA0"]);
+            configure_device(&mut command, LaunchDevice::Planned, || Ok(plan)).unwrap();
+            assert_eq!(gpu_plan_fixtures::args(&command), ["--device", "CUDA0"]);
+            assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
         }
     }
 
