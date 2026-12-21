@@ -58,5 +58,59 @@
     "sha256": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
     "finding": "[Avx512 { place: \"code no symbol names\", count: 88, first: \"kmovq at 0x18001b370\" }]",
     "evidence": "Microsoft signed VC runtime. CPUID 0x18001C19A, XGETBV 0x18001C2F3; masks 0x06 and 0xE0, CPUID mask 0xD0030000."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "5de38dace1fd0d2207f6f689a770ba75d1d870e7e2cc31799a37e205c8610bd7",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405fcc6b\" }]",
+    "evidence": "audio.cpp 9ffd5b13: Earshot VAD AVX512 sections matched by COFF bytes, CPUID and XGETBV (XCR0 mask E6) at 1405FA307: 1713 EVEX in 24 sections. Four after 140B3700C cmp [142B5AAD8],6 / jl 140B37081; ISA 6 set at 141CED43D after XGETBV 141CED3A3. 141216ED9 belongs to a switch RVA table (141216259 indexes 1216ED8, jmp rcx at 141216264)."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "c24fd9f1ff2ecb42342aec21755f2f8dab42d59f24fc541dd81422a90b82b8d4",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1456, first: \"vbroadcastss at 0x1405bf6a3\" }]",
+    "evidence": "audio.cpp 9ffd5b13: Earshot VAD AVX512 sections matched by COFF bytes, CPUID and XGETBV (XCR0 mask E6) at 1405BB17A: 1456 EVEX in 23 sections. Other 36 after nine cmp [142B27420],6 / jl; ISA 6 set at 141C91721 after XGETBV 141C91689."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "dbfc682a15e630929a9a1efec90fd2654eb83c6743a8dd76188d73bef39fdd47",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405fce0b\" }]",
+    "evidence": "audio.cpp 9ffd5b13: Earshot VAD AVX512 sections matched by COFF bytes, CPUID and XGETBV (XCR0 mask E6) at 1405FA4A7: 1713 EVEX in 24 sections. Four after 140B3719C cmp [142B6FB18],6 / jl 140B37211; ISA 6 set at 141CFF0DD after XGETBV 141CFF043."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "8b3beb5ab6b2e562cb5d34e0791c05cb9e77ae06dd0d9d8a141287ec208e0043",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405fcc6b\" }]",
+    "evidence": "audio.cpp 9ffd5b13: Earshot VAD AVX512 sections matched by COFF bytes, CPUID and XGETBV (XCR0 mask E6) at 1405FA307: 1713 EVEX in 24 sections. Four after 140B3700C cmp [142B5AAD8],6 / jl 140B37081; ISA 6 set at 141CED43D after XGETBV 141CED3A3. 141216ED9 belongs to a switch RVA table (141216259 indexes 1216ED8, jmp rcx at 141216264)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "9e9c057719e938098dc768f3ec8d879673e5e6af8f7cbac522b68ffd61bc94c3",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044e122\" }]",
+    "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DFB7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481539 to 1404815D1)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "fc26f4f86585177e0fe9f161ec9cb1af8461cbb2fb1a3fe37050087110c720c3",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044e122\" }]",
+    "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DFB7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481539 to 1404815D1)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "ff1451f09f408522b03512fe024ca5ddd59f6e918513b02dae6318497920c035",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044de52\" }]",
+    "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DCE7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481269 to 140481301)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "7608bf3a428629642c2646db2f9ba97aaabfb4039e33fed820b281d0747c50d8",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044e122\" }]",
+    "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DFB7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481539 to 1404815D1)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "47f267bc390a4baf648d0563c5504e4ddefa6a756e82e64017e87fdc8f947f64",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044e122\" }]",
+    "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DFB7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481539 to 1404815D1)."
   }
 ]

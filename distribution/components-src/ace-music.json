@@ -1,19 +1,19 @@
 {
   "audio_tool_servers": {
     "windows": {
-      "audiocpp": "recipe-acpp-a6aca20a-windows-x86_64-cuda13",
-      "audiocpp-cuda12": "recipe-acpp-a6aca20a-windows-x86_64-cuda12",
-      "audiocpp-cpu": "recipe-acpp-a6aca20a-windows-x86_64-cpu",
-      "audiocpp-vulkan": "recipe-acpp-a6aca20a-windows-x86_64-vulkan"
+      "audiocpp": "recipe-acpp-9ffd5b13-windows-x86_64-cuda13",
+      "audiocpp-cuda12": "recipe-acpp-9ffd5b13-windows-x86_64-cuda12",
+      "audiocpp-cpu": "recipe-acpp-9ffd5b13-windows-x86_64-cpu",
+      "audiocpp-vulkan": "recipe-acpp-9ffd5b13-windows-x86_64-vulkan"
     },
     "linux": {
-      "audiocpp": "recipe-acpp-a6aca20a-linux-x86_64-cuda13",
-      "audiocpp-cuda12": "recipe-acpp-a6aca20a-linux-x86_64-cuda12",
-      "audiocpp-cpu": "recipe-acpp-a6aca20a-linux-x86_64-cpu",
-      "audiocpp-vulkan": "recipe-acpp-a6aca20a-linux-x86_64-vulkan"
+      "audiocpp": "recipe-acpp-9ffd5b13-linux-x86_64-cuda13",
+      "audiocpp-cuda12": "recipe-acpp-9ffd5b13-linux-x86_64-cuda12",
+      "audiocpp-cpu": "recipe-acpp-9ffd5b13-linux-x86_64-cpu",
+      "audiocpp-vulkan": "recipe-acpp-9ffd5b13-linux-x86_64-vulkan"
     },
     "macos": {
-      "audiocpp-metal": "recipe-acpp-a6aca20a-macos-aarch64-metal"
+      "audiocpp-metal": "recipe-acpp-9ffd5b13-macos-aarch64-metal"
     }
   },
   "files": {
@@ -97,14 +97,14 @@
       "url": "https://huggingface.co/scragnog/ACE-Music-V1-Flash-GGUF/resolve/66bd6d189cfbf04cac6190e1fff9ea33c3f9b983/flash-lm-bf16.gguf",
       "path": "models/recipes/hotstep-flash/flash-lm-bf16.gguf"
     },
-    "recipe-hotstep-d8a79c3e-windows-x86_64-cpu": {
+    "recipe-hotstep-b31997c1-windows-x86_64-cpu": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e windows-x86_64-cpu",
-      "bytes": 7010926,
-      "sha256": "9308e28735f8366b568dc95ad4b9095f85721179cee2871fa1880e253ea2b654",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-windows-x64-cpu.zip",
-      "path": "hotstep-server-d8a79c3e-windows-x64-cpu.zip",
-      "unzip_into": "recipe-hotstep-d8a79c3e-windows-x86_64-cpu",
+      "label": "HOT-Step b31997c1 windows-x86_64-cpu",
+      "bytes": 7128239,
+      "sha256": "ee3195277ed04e677c86f9502b292e4666eb9d9c95741a1753a6be2553188356",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-windows-x64-cpu.zip",
+      "path": "hotstep-server-b31997c1-windows-x64-cpu.zip",
+      "unzip_into": "recipe-hotstep-b31997c1-windows-x86_64-cpu",
       "marker": "ace-server.exe",
       "pick": [
         "ace-server.exe",
@@ -131,38 +131,38 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "ace-server.exe": "72e02308df1868b454edbfe79a21ef1a0fd7dc6365a529762e185436c3110077",
-        "ggml-base.dll": "0f955fe2ce13307b7ffa3ef0176c71a35b8664bf1f658628e124ae72ed6c7158",
-        "ggml-cpu-alderlake.dll": "76afed20c2e9336a0b92751810efd61f7e7f8dbb9d1ad6f126b197e3cac07e9d",
-        "ggml-cpu-cannonlake.dll": "7d9d4d05fccf1f18fe107e172a69aa4449e9d8ed7bbdd9b8e0f9de7dbdffca16",
-        "ggml-cpu-cascadelake.dll": "03727fcd6081e9d3827d23ed541aca04533328deec96825fcdb9396405a81cdb",
-        "ggml-cpu-haswell.dll": "e1c22d574f66ab1beb20e5e5e92fd320785fac6aa0815c85a58f763f84411987",
-        "ggml-cpu-icelake.dll": "adf9369dad53e9459bea164c353e34c5a1c2f395555a7307d9fb62f59133d7cd",
-        "ggml-cpu-sandybridge.dll": "e0daaf5799d340f1363f20de141a51cc93a4095cc2dc90bc441d3caba04f4efa",
-        "ggml-cpu-skylakex.dll": "eb3a4e5dbb2e5df41c3a515266e0baa7d6706dbecc1137d7502d9f2d331b8970",
-        "ggml-cpu-sse42.dll": "10e626648caeb3fcba20795de80b79d01ebfd24c04f3d74d680d4e751d8b3ef8",
-        "ggml-cpu-x64.dll": "9c29fbf87b76ed6f8674d30ff0b64a90f255ae48ac09f2f7c584796225aafffb",
-        "ggml.dll": "085b6d71bce948cd5fd8f2afee583834c819d09eaaf3019654fc592fff31351f",
+        "ace-server.exe": "9e9c057719e938098dc768f3ec8d879673e5e6af8f7cbac522b68ffd61bc94c3",
+        "ggml-base.dll": "2c763280a9e21bdd2187c6e3f7c0553edb56f31c91ebfa553ca4c965bf67cde5",
+        "ggml-cpu-alderlake.dll": "dbb597ce194e06ce599d3b9bdfdbef85f25eef4d8bca59dd60d182d4453b85ed",
+        "ggml-cpu-cannonlake.dll": "6d88045e3bb3e56f45dd2243a9cadb1e63906ebb2e074649545e5143e37b3ad8",
+        "ggml-cpu-cascadelake.dll": "9553d2dc9d9a2a5b93ad2084426fe3f1e045285cf41ccf1fbaa83bef28c17cbf",
+        "ggml-cpu-haswell.dll": "2457a166f38a615e4b6ae5759f2db500fe666499619e9c49802319b7b9d30e73",
+        "ggml-cpu-icelake.dll": "2c3285ea5105199d850260d9b1617c6498f556fc8c041c0abe84a052cb85d6ed",
+        "ggml-cpu-sandybridge.dll": "114602dddbc344eb3970d2cd86a7993a6d3f721165804bbfcbc8b958a9f32061",
+        "ggml-cpu-skylakex.dll": "22739bc1a893ac039af3afe3dbaab6b50021f5b2242c91a4fe6729e31c595ae8",
+        "ggml-cpu-sse42.dll": "9a88165f3621b418559858c72c3a47ee09162edde9225674c986b496583fa3f2",
+        "ggml-cpu-x64.dll": "8a5f9c3d12b42c7cbc2f365a023e78e7a810ef793c90105acfdf4470712499a6",
+        "ggml.dll": "be3c6c026acf580208b227473fb5d9ad9c3cdba6210cb8b18d92ba0d8d7f4944",
         "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "LICENSE-HOT-Step.txt": "e25a44db8c591b812585f2751a1cdbf160e17ed351f03dc50c9d5849be238b53",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "1552c105374b4c1f81c0cf919271b0a21358d4659b8b351a1ade37f3eb9f713a",
+        "runtime.json": "7dae0bda54b3233efe403fba050ed2d5bf8a983aa24d5706e3bf4b2facdb0c2a",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12-volta": {
+    "recipe-hotstep-b31997c1-windows-x86_64-cuda12-volta": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e windows-x86_64-cuda12-volta",
-      "bytes": 25782514,
-      "sha256": "6b1cee2f7efdd2474d72d295d97928e02edca505543189ef358269be8110dacd",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-windows-x64-cuda12-volta.zip",
-      "path": "hotstep-server-d8a79c3e-windows-x64-cuda12-volta.zip",
-      "unzip_into": "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12-volta",
+      "label": "HOT-Step b31997c1 windows-x86_64-cuda12-volta",
+      "bytes": 25916842,
+      "sha256": "f3c8870840a7921ec7be09c110ee1f1a1182df767dc838c562ec492eff21b0f9",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-windows-x64-cuda12-volta.zip",
+      "path": "hotstep-server-b31997c1-windows-x64-cuda12-volta.zip",
+      "unzip_into": "recipe-hotstep-b31997c1-windows-x86_64-cuda12-volta",
       "marker": "ace-server.exe",
       "pick": [
         "ace-server.exe",
@@ -192,41 +192,41 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "ace-server.exe": "26f1a8cf8410fa52292728370509a637e6af2fca2ccc6c407131df3ab2e62e2a",
+        "ace-server.exe": "ff1451f09f408522b03512fe024ca5ddd59f6e918513b02dae6318497920c035",
         "CUDA-LICENSE.txt": "213f2f1cc4bfecd53eb1579edc89d6e3a024ddd2f77413b69b40e2bf3c114d84",
         "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
-        "ggml-base.dll": "4363da24585bec5b2811b8bd04628b9ae04678d1db6784da0aa33b7e92a9847b",
-        "ggml-cpu-alderlake.dll": "48d94af73659195116866ed05b1d05acd97fe5d38022be1f85a19e936203b06a",
-        "ggml-cpu-cannonlake.dll": "aacd3429e313166e07cd9623e9b5e5280798822eb43f4cf1d1b2b7f66c8ec0a4",
-        "ggml-cpu-cascadelake.dll": "3389a66271cce8885bee0789391aac2cab19585342a8ed0b772ae438846c4988",
-        "ggml-cpu-haswell.dll": "f575990a7fa2076ea238c94ed7623a1dab064df6aba5a6c2531c92eaed1a22ca",
-        "ggml-cpu-icelake.dll": "100bf16f640fb27efe3cfb1c866d2b3fc0b50ff762d984ca76aa9edfddc7e7c3",
-        "ggml-cpu-sandybridge.dll": "d8ec94336aeef5936ba485d52817af6b69d5a80a7c2d13e470951039f0a4769c",
-        "ggml-cpu-skylakex.dll": "5fa0096009576a9851f40a2d34cb88ad6d68325c4d7d2962f15da83dabb39650",
-        "ggml-cpu-sse42.dll": "9b9df09098ae87a117c1a32fb3c52fc75b7d0dc57b6b22f4982e953244e15b86",
-        "ggml-cpu-x64.dll": "f4a8b1216ccbd8ab7233eec30eab3f79862ee351f8e8a6cf5d22341877c20387",
-        "ggml-cuda.dll": "9c8245a95dac2495a9de99b39c2b40414ac7598b5815b4d2ea08b69f18cd6eba",
-        "ggml.dll": "aad8d152b70025a041f90b4f98b154af5e9f9b9d7936b2c442d960547662706d",
+        "ggml-base.dll": "c1d9ce156f42b947fe201dd341c9953867aa6e69c1ba4dfa5e981617c18219d8",
+        "ggml-cpu-alderlake.dll": "604dc6bed396f27d517c86512746e16c8d1e98df758c1fc7a1f19f76b11fbe6e",
+        "ggml-cpu-cannonlake.dll": "191f15bde05caf7fecc90cb1c29d5300c9b65c333eba7a0816b187158cb1cc7f",
+        "ggml-cpu-cascadelake.dll": "81331325512489a7e9ba36a886bb77aa9e7ad5f9f706c8e30d25c9c3962df9c0",
+        "ggml-cpu-haswell.dll": "2f8e9c1539a543e3bb02dae40f0da894d951bf0e55239ce52ade582dbdafe2a1",
+        "ggml-cpu-icelake.dll": "7e338f8c16a844a9d4fd10a118a1538d4b3cc4ec88320ef35f16223339af5839",
+        "ggml-cpu-sandybridge.dll": "4b80e1b6101ef1f96417e951e3f79eb3074e8b90a994313174f0e6d4bced4a32",
+        "ggml-cpu-skylakex.dll": "6d2acfefa4319a5873e1b9cfbe0106d66f3092c37183a5068059803db94db63e",
+        "ggml-cpu-sse42.dll": "088b393d4fd2cae5782d7022cf087d0b43d8951cba149787f1c90fbfed8598d3",
+        "ggml-cpu-x64.dll": "62c7eddad13541add644861f31468a4401144653f910a85b921237710c96fab7",
+        "ggml-cuda.dll": "9d515f23281883fb45b0a7e364c330e50b881dbd3ffdff792b3d196d2562381a",
+        "ggml.dll": "132911942c10be8921020d31bd4dfec8374f7e37ce3f2dd83d56b0554bf34f3f",
         "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "LICENSE-HOT-Step.txt": "e25a44db8c591b812585f2751a1cdbf160e17ed351f03dc50c9d5849be238b53",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "26cf72eaf11a046bef0263cb063f1dc4273c8336d6895adeaa9a79d8012ebe6a",
+        "runtime.json": "c13992fde0dbd12cd0406a4fa2435dd3db1f60aa6bc458a9aeeb627ee0d5a6f2",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12": {
+    "recipe-hotstep-b31997c1-windows-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e windows-x86_64-cuda12",
-      "bytes": 157234256,
-      "sha256": "76d4ba80c372f19fdce2a520dcb4c8e2f58ea59ab0ba47b848a7124c4d672482",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-windows-x64-cuda12.zip",
-      "path": "hotstep-server-d8a79c3e-windows-x64-cuda12.zip",
-      "unzip_into": "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12",
+      "label": "HOT-Step b31997c1 windows-x86_64-cuda12",
+      "bytes": 157632551,
+      "sha256": "635b52d58efa422ed154c1f2d1134118fbb4cdc2b6b5828f07ad1a9198951468",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-windows-x64-cuda12.zip",
+      "path": "hotstep-server-b31997c1-windows-x64-cuda12.zip",
+      "unzip_into": "recipe-hotstep-b31997c1-windows-x86_64-cuda12",
       "marker": "ace-server.exe",
       "pick": [
         "ace-server.exe",
@@ -256,41 +256,41 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "ace-server.exe": "28437cbbfc2d6989f5abf48d232241623b1b9236c0f453c6b667e4f20788b48c",
+        "ace-server.exe": "fc26f4f86585177e0fe9f161ec9cb1af8461cbb2fb1a3fe37050087110c720c3",
         "CUDA-LICENSE.txt": "213f2f1cc4bfecd53eb1579edc89d6e3a024ddd2f77413b69b40e2bf3c114d84",
         "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
-        "ggml-base.dll": "87b1ce5ca10c85b694efe7a26c8e45b64378f12b10da4ba5bab2650aa58e8842",
-        "ggml-cpu-alderlake.dll": "eb2b5ab91ea7bbc9720bbe208e087d071101f45743e0336ad21ff21f8723d5f5",
-        "ggml-cpu-cannonlake.dll": "90492d95293892a83ab62f3b6e1706c5b8e718335099106bed8039dc8a697499",
-        "ggml-cpu-cascadelake.dll": "c09c4ac1067aad3fc006c31158846783879d0e58842c5f158c5c3a044c8f6728",
-        "ggml-cpu-haswell.dll": "6f0651a8d25f4161a272e3293747a383c1dc39e7cbbdf14ce7b96f66101e4e86",
-        "ggml-cpu-icelake.dll": "a693535a8cc0a38a133cdc76efe692d9d36658b2ee1314bd1659c62dedcea53b",
-        "ggml-cpu-sandybridge.dll": "b7b846d2382719a2c92cbd8376521335c0cd66e88e5b25f0a1e99e36d2eb6d3b",
-        "ggml-cpu-skylakex.dll": "b3541e081dcf5808232a191eaf3cd768f96315d0a6e092070534069af7495756",
-        "ggml-cpu-sse42.dll": "37b557cb1a0811acc22f77d247dd2476fd71f60706a2012d385494b2737c51cc",
-        "ggml-cpu-x64.dll": "a4f0d96cd8631e3d91f7886eebcb24d7c645782779a0c7fcc8dc4ac3f76d73c3",
-        "ggml-cuda.dll": "dae823204b84ad468742ee6570af01e625eccfa663bb7751b641d5f1168f805f",
-        "ggml.dll": "a9820d5e75ebfc3717bbf0d34b29dfdffcaa39ab273bb0482e15ba8b6df55001",
+        "ggml-base.dll": "fbfd200b4355820bad7127207dec31b9d67f6d9f030c4a004019a9a18286e403",
+        "ggml-cpu-alderlake.dll": "ba4379a3d5dab9cfb5bd86b77d716b24a7b09ba76e1099d8f1c012ccf4f46db6",
+        "ggml-cpu-cannonlake.dll": "7480601a01c3878db29636e195346181e04127e18cefd7348f3bfad98cb69ffa",
+        "ggml-cpu-cascadelake.dll": "a8bd6c36811a0adb43b2c237856212fa7313d42131f2702ae36335e48206017a",
+        "ggml-cpu-haswell.dll": "81952ab86a98bbbd29422a8fb125bfeb4a417d7c08cbafe3bbf442746b73c632",
+        "ggml-cpu-icelake.dll": "e9289af015db37935dcd3a237597f23d5badb459f88ea024d8b3672f9a6d44c1",
+        "ggml-cpu-sandybridge.dll": "6b7dc1140c73dc3fef563e80ab6d4e82f94d816fd8ff6fffbc761a438559f95f",
+        "ggml-cpu-skylakex.dll": "d2c3bdd56d3eb523b54e8f8a461bb8614b0530634f1201e318276cf486259eb8",
+        "ggml-cpu-sse42.dll": "a3b0f7ec9039eca1b9dc41e463dd77236e966bd5d4e040b8ab32c87fb6bc2983",
+        "ggml-cpu-x64.dll": "1050eca613a696caa614c91b0611186071b4bd328c7f903714c6611b61164e5a",
+        "ggml-cuda.dll": "cc5799b08db4574d5b7146922c2432f7b9ec8e67019b7b3eacc39bf72e38e1e5",
+        "ggml.dll": "92ddd9236c395e8ef82bc29ecc3bdcf91b480ff5cd8ce4710046e415bd794def",
         "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "LICENSE-HOT-Step.txt": "e25a44db8c591b812585f2751a1cdbf160e17ed351f03dc50c9d5849be238b53",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "dbc70814b1260572163d9de5da49b8cfccf5bc265719bc8f20eeb144bb277bd8",
+        "runtime.json": "4cd2d2988cbf8c8c519a17f47e7753fc63fd31b7f22b7ac5c86af5c878f73b3c",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-hotstep-d8a79c3e-windows-x86_64-cuda13": {
+    "recipe-hotstep-b31997c1-windows-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e windows-x86_64-cuda13",
-      "bytes": 124115712,
-      "sha256": "6a98e9193d1e61b8be548b4c1919cb7720df075fba63bb9c953094ab6a6c8bc6",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-windows-x64-cuda13.zip",
-      "path": "hotstep-server-d8a79c3e-windows-x64-cuda13.zip",
-      "unzip_into": "recipe-hotstep-d8a79c3e-windows-x86_64-cuda13",
+      "label": "HOT-Step b31997c1 windows-x86_64-cuda13",
+      "bytes": 124400823,
+      "sha256": "83583337bf5d62a80fa8bdb6b8609fb6e0023568b99b552ddd34f5dc48b94f73",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-windows-x64-cuda13.zip",
+      "path": "hotstep-server-b31997c1-windows-x64-cuda13.zip",
+      "unzip_into": "recipe-hotstep-b31997c1-windows-x86_64-cuda13",
       "marker": "ace-server.exe",
       "pick": [
         "ace-server.exe",
@@ -319,40 +319,40 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "ace-server.exe": "1ce4aeb723b007659ddfeac633a0a840a6b3e30d8399ae5648f25e8a1fa1b3cf",
+        "ace-server.exe": "7608bf3a428629642c2646db2f9ba97aaabfb4039e33fed820b281d0747c50d8",
         "CUDA-LICENSE.txt": "b305b6a8403837284106bed3b03aca0f7692ee321895a21aa9091757a5eebd64",
-        "ggml-base.dll": "1a07f82c3f6703ecdd92cad13c52f8df38e55d6bfb8a302ca7f03575a1cefa37",
-        "ggml-cpu-alderlake.dll": "6a333f6b77b327c722f0f11d7829490223e4134443680eb2010145f083c8916c",
-        "ggml-cpu-cannonlake.dll": "452f06c30eb4a04e4aebca46ce138b9317a21e8d757f574950ec254933ca2b5c",
-        "ggml-cpu-cascadelake.dll": "ae593ac51b37f6ec1717959c28c3acaf0f11d57d2af25cb02a1ca6694441b47f",
-        "ggml-cpu-haswell.dll": "5b2cdcf7fef27dfbece8cc5f60abd1ae62bcca677bbb5e4fcddd7d2d5c821b23",
-        "ggml-cpu-icelake.dll": "19cc7de1cc1ef02349722b65935f121019c10914b86cf5e21e03f2456892faf1",
-        "ggml-cpu-sandybridge.dll": "fff0f4638aba55b47270434f25976c93a9c297267ae7e4cbfa7c00fea19370a8",
-        "ggml-cpu-skylakex.dll": "11ebf2980cceca296a103224174ea73b310a84bf9b10ae7eb6b98b0c3d665b9c",
-        "ggml-cpu-sse42.dll": "8eb5789154e2cfc7de1a7eeecbf8a1ac8a2db32cf709a2cfb663f40aaaf594d6",
-        "ggml-cpu-x64.dll": "379a17fb55d8453de4cba79a97d86e75a9ea62c0252cfeacd438e1d35d5867f5",
-        "ggml-cuda.dll": "08cebf81f8d3a2aaf21b5493febdd46b9b513910f28bf4af9ae24d66446ce5dc",
-        "ggml.dll": "ef62d4fa38b13ea67d3a90ff152b61df23c2a388bcda7c6c5c87b531912072f0",
+        "ggml-base.dll": "08d8a831b952065bf0d78197bccf3141a746a997a890d42d7275511b5af4dfa8",
+        "ggml-cpu-alderlake.dll": "76f4d507b9788703644d53dabc8a023b5778c8a4ef328f2d59d21e9c4d554066",
+        "ggml-cpu-cannonlake.dll": "c1abe1125cb730654dc4ce80116f64d0c6e1641d9d047a9787aecdc018b164e1",
+        "ggml-cpu-cascadelake.dll": "1ccf46cc004dc1f4e359fd4ccc5aa883b394485caeb1f6098549eb2db51e7894",
+        "ggml-cpu-haswell.dll": "649ba1b0b42b011876780080c08aeef145713ad6ca0968b243e5601bcaef5cf4",
+        "ggml-cpu-icelake.dll": "f71b94700e1becd80b143de4ecbd25d24e990bb841ddda15737cbbec4eb9cf93",
+        "ggml-cpu-sandybridge.dll": "0ea37291edecc8848631053277fad186581c2765c739ad79763e0f6a1606c31d",
+        "ggml-cpu-skylakex.dll": "48a28546701dd4dc8c6d6b63211c6b4d437837d83ad623c2ebe93ddedd504b21",
+        "ggml-cpu-sse42.dll": "867bc5c790e69984c01f40fb48c724980c4f325994aaeece9e443b40ff374cea",
+        "ggml-cpu-x64.dll": "b52ec5262b72c113974cee46e113d43b54f0db072e07caccd0d22472ffaaed96",
+        "ggml-cuda.dll": "54badd3eff2e8d0357173c3e36d418de30a882bf39aa354c6a031b4f28834d97",
+        "ggml.dll": "54513835fa6ad958a79b54a65e38e4129b3560f710c51e7c4260a6a6beba48e3",
         "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "LICENSE-HOT-Step.txt": "e25a44db8c591b812585f2751a1cdbf160e17ed351f03dc50c9d5849be238b53",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "a50874732972d88877c1d1b37e085f3dd8b4410c4debd450c8f216b8bd42c13e",
+        "runtime.json": "9562c579c3cc1d6beda3a2633799cf655865a407f9bf5aeea451f2a7d1e14b1d",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-hotstep-d8a79c3e-windows-x86_64-vulkan": {
+    "recipe-hotstep-b31997c1-windows-x86_64-vulkan": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e windows-x86_64-vulkan",
-      "bytes": 19921636,
-      "sha256": "fbb5f189edab6df1ad5db363b26a8b8a7df74adfb87cb78cbb96eb435ee83ee6",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-windows-x64-vulkan.zip",
-      "path": "hotstep-server-d8a79c3e-windows-x64-vulkan.zip",
-      "unzip_into": "recipe-hotstep-d8a79c3e-windows-x86_64-vulkan",
+      "label": "HOT-Step b31997c1 windows-x86_64-vulkan",
+      "bytes": 20038945,
+      "sha256": "946ea5926037ee0e139142a4cbd701fc90c560fb4d53700a9d1466a9a129b2c2",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-windows-x64-vulkan.zip",
+      "path": "hotstep-server-b31997c1-windows-x64-vulkan.zip",
+      "unzip_into": "recipe-hotstep-b31997c1-windows-x86_64-vulkan",
       "marker": "ace-server.exe",
       "pick": [
         "ace-server.exe",
@@ -380,39 +380,39 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "ace-server.exe": "d5ec3ff7c13aecd3d457dbf380c3851794d264f5ba6c1d378534253710a50938",
-        "ggml-base.dll": "cba5f4d0ee5b9ed235b94e627d00b471dad9f19b8225aedecbb4f5c456fd3617",
-        "ggml-cpu-alderlake.dll": "8cf735e1dcb990f37265ed78f278bc97a693ffbd366a157bf657598b8d348f98",
-        "ggml-cpu-cannonlake.dll": "8508ca022ee7111501e9a0292128daea8f22ae58646d08d0e0f3a026846e73ad",
-        "ggml-cpu-cascadelake.dll": "bcc6716b81897fcd5c03e7d127bf25195d863f872849d918c7297384dd176da7",
-        "ggml-cpu-haswell.dll": "6c64b268698d2a56a4031ed05a115bbd15f88e213e78141c32160b1983757681",
-        "ggml-cpu-icelake.dll": "1bc459728a27dcd37787cc85949c1ac2d28ec4a30cbd84d42e603824dfcd018a",
-        "ggml-cpu-sandybridge.dll": "03dd62b6ec9e47c209c4918f96e43dfc8462ff8ae718ea40f58c09025a899649",
-        "ggml-cpu-skylakex.dll": "7f34ec1816cb4bea9265addcf69ca5944ac850f5474f299053f47f4d163ddb2d",
-        "ggml-cpu-sse42.dll": "4254d771d052e8c53a466b85971ff974c895d7bb2f7214c542f785e77e209dd7",
-        "ggml-cpu-x64.dll": "ce4eb79aa7dc7d05464b6d1ae8cffd82d798e79521149ed619fe881271a7bd7d",
-        "ggml-vulkan.dll": "c8b7db94fbcc42bedf01ee556ec83cd54e550a5e279102c2c6dba633ca1dcd4e",
-        "ggml.dll": "fe411afa6cabaeefcceffb1de70aa8df8c415cca39907d2b79fd7ab9e86d1aaa",
+        "ace-server.exe": "47f267bc390a4baf648d0563c5504e4ddefa6a756e82e64017e87fdc8f947f64",
+        "ggml-base.dll": "4a12c97c416ae6861b2393ed4d5e904abe09c48f9abdac4726dabb24c8d34a4d",
+        "ggml-cpu-alderlake.dll": "9213be72f2e863e749cd17d26460d993fab6559d143134da704bd776d26b318c",
+        "ggml-cpu-cannonlake.dll": "09fce925d11be49a9cdd0c134d221db5650d2e1f36275b88ee8e9fd89a00111d",
+        "ggml-cpu-cascadelake.dll": "eb28c092dcfd4a72a44f1a92aa29cdea4581da59ea56b5ba5d7208487150eb5b",
+        "ggml-cpu-haswell.dll": "22f429eca5bf25c654e126f57f6538d275e6ca5fc9ed55643e8065c4e250b598",
+        "ggml-cpu-icelake.dll": "29677cd33377db438f414733c9887e9f319041aa57513e1b0f4148692484a1ae",
+        "ggml-cpu-sandybridge.dll": "dad184a612d7c16476d6a7a558e60f047ed692bee58250be6803d233f9a29b51",
+        "ggml-cpu-skylakex.dll": "cdef8cfe26b6641b75b23f372cd8e738606ab7695a308d67ba55ef099f085e8a",
+        "ggml-cpu-sse42.dll": "7e95be5cb98a090ad0f53f0b43f8e7bb840bf01162fac78319304ff6890e0336",
+        "ggml-cpu-x64.dll": "7718d09a9d94260799441ec9b65afcd58b996160549266a54adf82cfe1638c10",
+        "ggml-vulkan.dll": "a0a3115e80a235bd71933ce83d8d5c9272c8ec3033618eea06bbfea523921e4c",
+        "ggml.dll": "b0bb48dc68e08b49deac50d57957de4442cd7249b4e4d726b4264a12c7c6cc23",
         "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "LICENSE-HOT-Step.txt": "e25a44db8c591b812585f2751a1cdbf160e17ed351f03dc50c9d5849be238b53",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "e8977f69b20469c1eeb40709df016541a14982a6856366cb476149cbd24d6a39",
+        "runtime.json": "5cb131ac45fd334537585ba0ba37ca2b3e19258b3a6e91ad7b05f1acd8353e47",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acpp-a6aca20a-windows-x86_64-cpu": {
+    "recipe-acpp-9ffd5b13-windows-x86_64-cpu": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · windows-x86_64-cpu",
-      "bytes": 24585230,
-      "sha256": "add17197d5b0a183f031ac1a2576764607fd31376a5f1e9545bf186e4a66fc51",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-win-cpu-x64.zip",
+      "label": "audio.cpp 9ffd5b13 · windows-x86_64-cpu",
+      "bytes": 24966297,
+      "sha256": "92715061f44645bb99047fa3ab3074ebac42168db9724b33bbcfbffb4f98c29c",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-win-cpu-x64.zip",
       "path": "audiocpp-server-win-cpu-x64.zip",
-      "unzip_into": "recipe-acpp-a6aca20a-windows-x86_64-cpu",
+      "unzip_into": "recipe-acpp-9ffd5b13-windows-x86_64-cpu",
       "marker": "audiocpp_server.exe",
       "pick": [
         "audiocpp_server.exe",
@@ -435,18 +435,18 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "audiocpp_server.exe": "7f1853f77973af254f3970a39bc2be06af8bfcd26f0383013227f50082b92764",
-        "ggml-base.dll": "b4b0f7c0d58186eaebc22665a62d292aa05d6b0cf363a8a9b33faffc89103f82",
-        "ggml-cpu-alderlake.dll": "d3eb34d22359469b7afbdf47d1be6177df50962e68fcb918555c1421abd48410",
-        "ggml-cpu-cannonlake.dll": "fd47f749379de758d5bb42013e8b094e59b1a57858ad1bef36a5524680f00798",
-        "ggml-cpu-cascadelake.dll": "b7185657981d46293bbdafefffabe6221eab2083d115a7bf1758fcf146734934",
-        "ggml-cpu-haswell.dll": "7a7e2807300a2c41c02e833dfff5dc0854e0af2b820e03b6621890d4956d0176",
-        "ggml-cpu-icelake.dll": "58d6f9eb65bc265718ea7061505c1f13eff513bb2bf01256bce8614837867561",
-        "ggml-cpu-sandybridge.dll": "c617a3989ae6dea6a24ad36d7ffd50a8d0cbf631fe18df28338b348d65bf9e60",
-        "ggml-cpu-skylakex.dll": "ace333e1c3223691b9ce02deb8e2fc7cfa1d9821da8106d65fa34f6a55df7cd2",
-        "ggml-cpu-sse42.dll": "26013e39041833369769d4a167a7375a1febdff8df61dd0a76ad061a1421d12b",
-        "ggml-cpu-x64.dll": "bccacfb6335d2fbbb673ad0a6f9c6fc794d6463e43666ddeb5af5bb9b5d5c270",
-        "ggml.dll": "53fa50fb1d4438cb309c2c32ae942dbdf89b763d2fb4d890a11994a19ba578f9",
+        "audiocpp_server.exe": "5de38dace1fd0d2207f6f689a770ba75d1d870e7e2cc31799a37e205c8610bd7",
+        "ggml-base.dll": "1cbb7b2d38df4bda008312707b25243dcfa0fadcf4905df5b38adda9c1439eea",
+        "ggml-cpu-alderlake.dll": "17b8ee1924388c9344b24b98a31c07ca5bed704c44b416e519f56b4dd6a4f92b",
+        "ggml-cpu-cannonlake.dll": "960f1fff32cf14f7d388f55c3b42b533f8351be9cf9bbd41503f8eb4e1568d85",
+        "ggml-cpu-cascadelake.dll": "14cf6e3795cbf54cb84bab6bdeda7de3a7899fed3e1a8da2e667e0389ce711ea",
+        "ggml-cpu-haswell.dll": "e45815b15ab8b62d8dd1613f7ff5dbcf05e01bcf4c4d6a070068a8177788b897",
+        "ggml-cpu-icelake.dll": "675dcaefef2301f4b47fa838b9cc88d80c01902c977913cbc0e98d73edec9730",
+        "ggml-cpu-sandybridge.dll": "ef7507fdd6ed88ba2425bd974242c920358cc93120e22991023f60d5b790b4ba",
+        "ggml-cpu-skylakex.dll": "b6599cce2b1757cda85a10d27d34ffd03bfc14f90e7d13581582325b99baf620",
+        "ggml-cpu-sse42.dll": "54ef2093ecb8afd2ce5ce429c0cc5118568637b806e2720c839c45259e0206df",
+        "ggml-cpu-x64.dll": "c77e03ea52a4ee9a1707459567a8059ec61a1cade34b39cfc7de98f076b3b73d",
+        "ggml.dll": "c7aee88d1dcb1951a6bbf48f13ca16089d4fd778f6fdca727c30da76f179845b",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
@@ -455,14 +455,14 @@
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acpp-a6aca20a-windows-x86_64-cuda13": {
+    "recipe-acpp-9ffd5b13-windows-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · windows-x86_64-cuda13",
-      "bytes": 143237687,
-      "sha256": "13187cf25c0724ce3c3bb924bd467b691c6ff6ef94d32d5f1f018a36cd76981b",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-win-cuda13-x64.zip",
+      "label": "audio.cpp 9ffd5b13 · windows-x86_64-cuda13",
+      "bytes": 144000434,
+      "sha256": "cd60679e8d7124325f4731697ce79589cf3b6c7fae9cfb025f3fe551708814d2",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-win-cuda13-x64.zip",
       "path": "audiocpp-server-win-cuda13-x64.zip",
-      "unzip_into": "recipe-acpp-a6aca20a-windows-x86_64-cuda13",
+      "unzip_into": "recipe-acpp-9ffd5b13-windows-x86_64-cuda13",
       "marker": "audiocpp_server.exe",
       "pick": [
         "audiocpp_server.exe",
@@ -486,19 +486,19 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "audiocpp_server.exe": "aa748f426c5d6557fbd94b41ad93413d2b1b299827601576140b27bd4874baa3",
-        "ggml-base.dll": "4b5a475a92c35d2dee3e333ae215f6958581aec99ac693e50509a0af31fb89e1",
-        "ggml-cpu-alderlake.dll": "28976b425394789fdbbd283e48df26fe1ed5065075a0b6f511dbd68574376bd7",
-        "ggml-cpu-cannonlake.dll": "c517eeb6ead7911b8003b1e579fd3a00a65a290a65dc0f6795e7528ed8ec19ff",
-        "ggml-cpu-cascadelake.dll": "1e189bb538f89459e395249745ad36375dcf4fa3122a3d9783026992dd2672ac",
-        "ggml-cpu-haswell.dll": "80c76be1bd36f629c341b9db852f70c7d5c67338b5b75b4bdb81ce9f14b933ef",
-        "ggml-cpu-icelake.dll": "2d3d463f4972538a2a0b60c86fd5498aac4ed23cdb18b635c6ffa71a9022a0a9",
-        "ggml-cpu-sandybridge.dll": "f7f82a973d907af6e4abc6ebaf8143171592bc746356ae984bee47d5b231e348",
-        "ggml-cpu-skylakex.dll": "3c1a09e3c187031cf00136e269d32fb51f47f63da47b72793a327a4ffbf06e90",
-        "ggml-cpu-sse42.dll": "7147cf9be33f8f6190b86fadc0d7e3f7febef70a4c7e2b33e8457dd2c531281b",
-        "ggml-cpu-x64.dll": "8cde4f66efcb03a3a646af5210ce082d7babb9f9a279bd4352781b54a888c0ca",
-        "ggml-cuda.dll": "44bd7cc555a495e41df04bb0423c616487dadae679b187aadc5aa85e18f2881f",
-        "ggml.dll": "6438cbf8611c200ccc3a75bf2f7562a5aaff7ee927078e29ed222bc4917f19e0",
+        "audiocpp_server.exe": "dbfc682a15e630929a9a1efec90fd2654eb83c6743a8dd76188d73bef39fdd47",
+        "ggml-base.dll": "b2363e91f5c8f0456f7d8c6e3944f298e6971405f763941358130b51c1707afd",
+        "ggml-cpu-alderlake.dll": "30fe2260e319b9eea354671c89b0fcbf11069c6991895adb50e69b59746b78bc",
+        "ggml-cpu-cannonlake.dll": "c6f3dc63a23ad6aad2270c493337e96675521ffd0c9ee93c0a35788d0ef692e7",
+        "ggml-cpu-cascadelake.dll": "7a9ce9e8d981a20e74be68794107106b58eeea890e61a6ca1c30ec5a6ab65a95",
+        "ggml-cpu-haswell.dll": "9547baad8c7dcedd093be1e8d6abed549048e383a72cc234492bbb306495f7e6",
+        "ggml-cpu-icelake.dll": "9b7e74fe14658b80a521134c2d9c1d4f919cfa048034d5f2e93b482eb36f52ea",
+        "ggml-cpu-sandybridge.dll": "70b59310fd6af919bc7673c2e8e545f04eb0ef54d8e1965882d45eed5ff0207b",
+        "ggml-cpu-skylakex.dll": "1e8accdd9b091a5dd98db9b330f816b6d1bc54080711b06bd9875ba8bdf6e3dc",
+        "ggml-cpu-sse42.dll": "a241a568a555b53550a36b71451d6174953bfb9f8b9a9ce1600dba485e767cf4",
+        "ggml-cpu-x64.dll": "82690a8ce12e6166b0250cab5e7fab2c7392c9d38a62506f3a9a3e299b1d9af2",
+        "ggml-cuda.dll": "95f3327e94c3e39cc9b609459f1c36e2ca39fd0bf5f7406ca1508bb31ca85adb",
+        "ggml.dll": "d4808c24f1ad566e3928e07d7536ff669d60ad8f4d4a65b4bf3631988a086ae7",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
@@ -507,14 +507,14 @@
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acpp-a6aca20a-windows-x86_64-cuda12": {
+    "recipe-acpp-9ffd5b13-windows-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · windows-x86_64-cuda12",
-      "bytes": 190896669,
-      "sha256": "cb5ea9e4eb33d690af9cc3c411eed754d46969a4097fa84de7826483890e4a3e",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-win-cuda12-x64.zip",
+      "label": "audio.cpp 9ffd5b13 · windows-x86_64-cuda12",
+      "bytes": 191717901,
+      "sha256": "d13dfe1ef8f374dcd7b342055f5e107b85f0a6f0f4f6377dccf4cad06c970241",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-win-cuda12-x64.zip",
       "path": "audiocpp-server-win-cuda12-x64.zip",
-      "unzip_into": "recipe-acpp-a6aca20a-windows-x86_64-cuda12",
+      "unzip_into": "recipe-acpp-9ffd5b13-windows-x86_64-cuda12",
       "marker": "audiocpp_server.exe",
       "pick": [
         "audiocpp_server.exe",
@@ -538,19 +538,19 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "audiocpp_server.exe": "59ad7072708472b11c609ffdd110fc21fde910a2e72ed7518b88e221d480f48d",
-        "ggml-base.dll": "8d28dfee9a99d3d8aea4e87cbbf518c3107321f10698be08e88f306a1d6ec508",
-        "ggml-cpu-alderlake.dll": "19b0f885d3e554eb419b19f4b274d8d99d8cc15b36e516603626040dd2fbc82a",
-        "ggml-cpu-cannonlake.dll": "9db77c774256cc369559e24f048c5cbd56f123b698a1d428c286b96a1f3c1b59",
-        "ggml-cpu-cascadelake.dll": "19d25693151a989f68d2cb98743f1b34b8903d9339e57613ecbe3ff535dd285d",
-        "ggml-cpu-haswell.dll": "47aff1b5b0e2028fad771d49c676d7957367a1a5a98526b47d6ebd0ec6d45fde",
-        "ggml-cpu-icelake.dll": "95ce333467238abe4ef99ee5e811c63f564603d823335950cab45251df1ce09c",
-        "ggml-cpu-sandybridge.dll": "312bea4196b54979673c2d52d5529d2df8681b162b3c6f7a7161126bba4b7038",
-        "ggml-cpu-skylakex.dll": "4a00b3284b578820f28fa0ea61638ed62da33372b405d688fdffa3f12b88ae50",
-        "ggml-cpu-sse42.dll": "8dc8cfec8e7746238b77f58683eae80906d05c4a6f167a90f2730bb33170a66b",
-        "ggml-cpu-x64.dll": "3be68aa161f255ebf3d81efc8075a46463931f69f928861b7246f81b98912677",
-        "ggml-cuda.dll": "c001f8e64482cde3195411baf098533362b5bcbba79baf377134d157a25941de",
-        "ggml.dll": "52327f44b6070491307576ad266d598271d314bfce6d471d0f85708f1d6acc35",
+        "audiocpp_server.exe": "c24fd9f1ff2ecb42342aec21755f2f8dab42d59f24fc541dd81422a90b82b8d4",
+        "ggml-base.dll": "a6ad8f1e5a01521a8583b0ac2aa01e3d850011e28b868d47c7b4909fa52e09fb",
+        "ggml-cpu-alderlake.dll": "76ec17f30aecb0e914f078fd3fc327f62a42c37033c90be406b15ac20fbdbdf3",
+        "ggml-cpu-cannonlake.dll": "771e5d0e8a0848b8e8e7da8737837b52d277da367ac8d6d00914f46a8020aaa7",
+        "ggml-cpu-cascadelake.dll": "5905ff075aea444e93c59b347b607b9c28f6f55638c692faf3d1e41359f361c8",
+        "ggml-cpu-haswell.dll": "1b727a4e7943e5c62475867527ae27edfe050312a77965e812e99def6a8c6854",
+        "ggml-cpu-icelake.dll": "616926d8a9d73778f6f300a47c42c94885b3499d921ca6359116e57a66cbe953",
+        "ggml-cpu-sandybridge.dll": "4f06be961213595825ce39d642d2ed068c692df6d284a9b299de6809bcd75089",
+        "ggml-cpu-skylakex.dll": "fbd5f322c2892fd65e2a90337561de606af99eb9d7174ca89171933abb374ec6",
+        "ggml-cpu-sse42.dll": "40a2bf7a2d249eb1a22b873e266430e691c0b122d00a1025189a96caaa512284",
+        "ggml-cpu-x64.dll": "8654965209aca5c8c37ec66b53be9a7309968911751db2806a6ebfe1dbdfad19",
+        "ggml-cuda.dll": "b3be35cff90b108af117d471d6c3b70880b5ef7976e8644c04a4bb35b50d8114",
+        "ggml.dll": "54935ac6f66fe9981a9e4a01e54b3f72e4cb536d4129cf3d24075c7d528170a5",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
@@ -559,14 +559,14 @@
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acpp-a6aca20a-windows-x86_64-vulkan": {
+    "recipe-acpp-9ffd5b13-windows-x86_64-vulkan": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · windows-x86_64-vulkan",
-      "bytes": 41846917,
-      "sha256": "2b3092aad5b8df0ddc8d2a29241c9c23a008b4e51ddabe402dbab836847e9b5f",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-win-vulkan-x64.zip",
+      "label": "audio.cpp 9ffd5b13 · windows-x86_64-vulkan",
+      "bytes": 42250919,
+      "sha256": "907d052df5372803c884f2f6332996b06d5937caca7db5d021b80113d02afd33",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-win-vulkan-x64.zip",
       "path": "audiocpp-server-win-vulkan-x64.zip",
-      "unzip_into": "recipe-acpp-a6aca20a-windows-x86_64-vulkan",
+      "unzip_into": "recipe-acpp-9ffd5b13-windows-x86_64-vulkan",
       "marker": "audiocpp_server.exe",
       "pick": [
         "audiocpp_server.exe",
@@ -590,19 +590,19 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "audiocpp_server.exe": "52b6fa3c20abea819cc2b243e64bc4b637f1e0bea1b433b4703a6f90f67c4566",
-        "ggml-base.dll": "223669bc7ceee788bc161beca4ba1a7de86348044fa2b15e522746e9d78564be",
-        "ggml-cpu-alderlake.dll": "814b926e81b5a5fbc90b902d2af9faf8e309e4c90ae29fc1fa305cc827bc0860",
-        "ggml-cpu-cannonlake.dll": "c8679863872f1c967671a367d6fd8398ec010af1b6396e22fc2df04bea4b0fde",
-        "ggml-cpu-cascadelake.dll": "839cefd2777c4fbbb273e233ae4aafe18461cee5a254836db485bedf630ff214",
-        "ggml-cpu-haswell.dll": "da7da6fff388c728bea4564fc2413c3598ceedae38cb9848fd00c6d921262514",
-        "ggml-cpu-icelake.dll": "b45811ae8397c0dba7192bd495160163683907497b29440a69beb442664c7cf3",
-        "ggml-cpu-sandybridge.dll": "3a90a74f6b9f987e8e588d3949dca63855eac9aaf9cc9e92b866eac1f1640819",
-        "ggml-cpu-skylakex.dll": "9c0ece1aee09cf2e7c6669eab0767095ae67856fadd8ca76d33a23758c8b63ce",
-        "ggml-cpu-sse42.dll": "37bbaea9960c083917f8866060d230e83c0cd8f9c60e92c9541c96d350811035",
-        "ggml-cpu-x64.dll": "ee56396d03ae01ec8d4af1b825be86afe5b8820fbe30c7054589ebfbd085ec3b",
-        "ggml-vulkan.dll": "ed546b497cde728b0a778003198d87583b9113d9d457958d57be9bde22d3e42e",
-        "ggml.dll": "914a437920ddec161f8d5c3ca1ffbfff5fd4c5277f0642d655a0492bf726e14e",
+        "audiocpp_server.exe": "8b3beb5ab6b2e562cb5d34e0791c05cb9e77ae06dd0d9d8a141287ec208e0043",
+        "ggml-base.dll": "f1d76e90f331dc0a6b4a232d93a65fafd94ff3b273b1be1f3553c0e4acb0baf0",
+        "ggml-cpu-alderlake.dll": "a4fd71efebcc28375e4bb488b244ad713a833429e1b7d503e2bb96606cb48a49",
+        "ggml-cpu-cannonlake.dll": "ceb5f544407aaf754bf0e5ad6bba68598cf1e6426e9a44939b1b785be5619812",
+        "ggml-cpu-cascadelake.dll": "c03100389af5f25f31e08b7e2d8b66c8fd0db503423a273ee8f6e1177f790ee2",
+        "ggml-cpu-haswell.dll": "9e392ff42e8bd7a84e3098e34b58e2a4eab360e4dab562307840be8f1217812a",
+        "ggml-cpu-icelake.dll": "fe905ca0ae3dcabdfbf2aea0c3cc6689be40494f9197a166d848e733ffad7127",
+        "ggml-cpu-sandybridge.dll": "b062ba0cefbc2012e671aaf8b1837f4f7ffb489210b6970d3a78a34b70107bf8",
+        "ggml-cpu-skylakex.dll": "486fb96cb1e9dfe3868dd34513dd73429ee64e54448f650f9d63d74c96736b70",
+        "ggml-cpu-sse42.dll": "c6b48b0a728ac604f15a96e269c4544421b1e9d06c31a63c3cd0b9a4b504fdac",
+        "ggml-cpu-x64.dll": "0b96a0bbfb1126d212150b08d36e107cf777a97d6aaccd9675b398fffe4b8566",
+        "ggml-vulkan.dll": "4d7f629cb9344f6bdbc356e8c080cce3b117a0b07cbd7d325b97e492c5330526",
+        "ggml.dll": "efec4216c8da35ebbef898effdf945b83c5dc649e7388bd37a43f2a236d5a4e5",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
@@ -683,14 +683,14 @@
       "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-dit-Q5_K_M.gguf",
       "path": "models/recipes/ace-music-native/ACE-Music-V1-Flash-dit-Q5_K_M.gguf"
     },
-    "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu": {
+    "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc windows-x86_64-cpu",
-      "bytes": 5052895,
-      "sha256": "8d997ef96a2543d776d0f37482d0a96012aa214fa369ccdc19e8ccd0335709ce",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-windows-x64-cpu.zip",
-      "path": "acemusic-server-8f5717dc-windows-x64-cpu.zip",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu",
+      "label": "Serveurperso acemusic.cpp bec15d1a windows-x86_64-cpu",
+      "bytes": 5110729,
+      "sha256": "73f24f6c0aa6861dac3fd47f4df29c40f421141c74d51e0e0922d4d1ab6d3a0e",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cpu.zip",
+      "path": "acemusic-server-bec15d1a-windows-x64-cpu.zip",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu",
       "marker": "am-server.exe",
       "pick": [
         "am-server.exe",
@@ -716,37 +716,37 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "am-server.exe": "5ccfec0ef34f8d0ece6454615aa713f44c1a6ba18b63ea24725713942627eec7",
-        "ggml-base.dll": "54b9570bd291102c0ff7c5e70df8f075fb8f8e692cfcf785072743b7d4bbc4a0",
-        "ggml-cpu-alderlake.dll": "a3e191629f57e38164b20212ff133457df647dfb9839b9673b52df0801cfea46",
-        "ggml-cpu-cannonlake.dll": "2644ca4889cba4f99ec2d286ec86f7e8485ecdda227d6f817ac7cd5de19ac215",
-        "ggml-cpu-cascadelake.dll": "f6c6c1687d55413fb0bc1680a3b90d8623042322c580fb0a328022c7b1b266e2",
-        "ggml-cpu-haswell.dll": "fcee41092339494431076911f6733146bb96d99a26501ebeb751c5db39236cb2",
-        "ggml-cpu-icelake.dll": "83a50f6df8f3fdbcd353d2a0b4d743c637a50444f01c8e486d99780d1207558d",
-        "ggml-cpu-sandybridge.dll": "631b3d9e0d2ae45aa1bd417679e177ca65f88d479e9a5287b62a48207a2012e0",
-        "ggml-cpu-skylakex.dll": "8d634ad6f2e86ee748e1af5a16fb5387339539d638251e2571ed9cb1c08a497b",
-        "ggml-cpu-sse42.dll": "48c2d4bbd7e5593cd3ebcc10611bcc574d351cb66a9967670a0a5f28643b7d26",
-        "ggml-cpu-x64.dll": "17c80a0c0c7a9780fd0a16f10559128713e0dd9ec51c1d1ecbef7ce66ab14cd8",
-        "ggml.dll": "7af9edafffdf3e4b34223d1a1f08ff8b8804c07b02f6e63f68c7bc9626bd87eb",
+        "am-server.exe": "437b2e63e80564779ab9754915ca440fb31fac97e48a07c9350f5df671a3b37d",
+        "ggml-base.dll": "5f02e2f8e2d5964089faa7b785a1a7de7046a246b00cb2ecb2b6123035abac70",
+        "ggml-cpu-alderlake.dll": "f7e042c7cfc09d51889b3101dbda87a544f70a14a82b63894d3489493e9abaad",
+        "ggml-cpu-cannonlake.dll": "49a62338c16420e430a89a888b0c74214e38588d3ad7e9f1d71bf01ac031614b",
+        "ggml-cpu-cascadelake.dll": "1c263b7843858b88feb4acef113fca09e71a3526ecdd7f2fc4d0b54fe9f47aa7",
+        "ggml-cpu-haswell.dll": "c5a7d7c9f1f0c386a70823c8e35ed02c9a96bada947154479b548c2dc2e1229b",
+        "ggml-cpu-icelake.dll": "5decf89500e0525e119334cae8f529bfeb504886cc1cdcfae4beece5cc41b284",
+        "ggml-cpu-sandybridge.dll": "6289f135493d0390327864086d6fd75528dcaf4845ed0be72bf35e15df560c5a",
+        "ggml-cpu-skylakex.dll": "acf42bf6477b20cd3df025afb858d34d0b35cda101e377116273e0bb8e492549",
+        "ggml-cpu-sse42.dll": "08292409c62dc6d960d7d66069359f7d1297166f41719010b289dbbb92884bb0",
+        "ggml-cpu-x64.dll": "b8bcb34a2946219100caad13b667f250ed5572339e6cab8051e5af38f1bd4d26",
+        "ggml.dll": "831b33f4d6be9a61cd21ac85739198604716121ecd950521f2ebeb2109a8da56",
         "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "7267f559bd2dd9c5341f7923cfe3df343b85cc0508e42b71ff621ec92d431bdb",
+        "runtime.json": "ddaa15ec9bfc1b9572495b394bb1de9f2b76ca46737ebb926e6e5543818cbef0",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13": {
+    "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc windows-x86_64-cuda13",
-      "bytes": 150760852,
-      "sha256": "1d394484916738e514d08bd03c194a90beefa19a5e3dfcbb6582e2d4864f5a2e",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-windows-x64-cuda13.zip",
-      "path": "acemusic-server-8f5717dc-windows-x64-cuda13.zip",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13",
+      "label": "Serveurperso acemusic.cpp bec15d1a windows-x86_64-cuda13",
+      "bytes": 150817153,
+      "sha256": "8f4d335b6d64ee6d6097a20e2d9face47689f85025ec3f02da1c3b72939c1254",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cuda13.zip",
+      "path": "acemusic-server-bec15d1a-windows-x64-cuda13.zip",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13",
       "marker": "am-server.exe",
       "pick": [
         "am-server.exe",
@@ -774,39 +774,39 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "am-server.exe": "0c3b06c56d3db8d420e5a94f9045790560afc6ae8626faa5c7098c30fb5432d4",
+        "am-server.exe": "6c6671b4a653ba6cf2e50fc3dd22b726bcddd483167a1d6ca2bfc3e6bcf17217",
         "CUDA-LICENSE.txt": "b305b6a8403837284106bed3b03aca0f7692ee321895a21aa9091757a5eebd64",
-        "ggml-base.dll": "36ae5e56f2412db7bfa73e87cd85b5aec97b636123c0972caf62e7b48c0771fe",
-        "ggml-cpu-alderlake.dll": "2c3f715ddaeba5108e4f4f79f586fb08fe2a454bf0c44c752c6e5a3f6437355c",
-        "ggml-cpu-cannonlake.dll": "d8991047a172678926768a09c15a29f82665288b7dbd9808fe828e5af5ba3c7d",
-        "ggml-cpu-cascadelake.dll": "7702076324ae7eb1a284bdcbdd7538a7614c66210fdb454c2af8bbcd2d6a6636",
-        "ggml-cpu-haswell.dll": "4620758c0e69aae4831bbd3654688c009ece4105aacbc150dce4898c7bb20958",
-        "ggml-cpu-icelake.dll": "b03b10e25bafeb84d4bdd201d79e0b854812d2e8a7b85478d42fab44238dda45",
-        "ggml-cpu-sandybridge.dll": "90093f104d9d5c9fa3e1752d7c97fbbc31d5635dbff24eb0e96c7a3f68bc8f65",
-        "ggml-cpu-skylakex.dll": "6b50ea4f12ec27406b91c1e9fb2bea73e48336117ffdd968c16521906af05d79",
-        "ggml-cpu-sse42.dll": "3f9d5b28a48a836ca65169aec428d9ffcf48e62ce6da6f68e2fed003bfb8ea74",
-        "ggml-cpu-x64.dll": "b3bb351e39e5e1f4161b0e07bcd2ea007e97447851e3bd844e0bbbaceaba359c",
-        "ggml-cuda.dll": "870ac869c90b3994512ae693d73c3203a00dd5a91885ab04c5b32c5f5a936e63",
-        "ggml.dll": "2eb7e6228c4c45c4f75647cc83f7f1ae80dc019c6dfc0ffee9e5ed7c24573ed0",
+        "ggml-base.dll": "2b7947849b20f12155da6446bdefeea2e8c03f042ea1ec02c7a8984ae5097c3f",
+        "ggml-cpu-alderlake.dll": "57fd90ffc3cd73b57aeae4dc1f358bf73d08ab8757b21fd1894ac24b80be23c4",
+        "ggml-cpu-cannonlake.dll": "241a8af9cc092a43f14057aebc89b228b9939e3a2c85f017adddeaa35ac69586",
+        "ggml-cpu-cascadelake.dll": "f2fc65040c991565ab41b3dcc2506e02f8cbf9f03ec4f24401ae20c4471d911d",
+        "ggml-cpu-haswell.dll": "6d1a16c0d346fedaf3edfb6d77df961e7e52e6127dc756f8e10037594ba7098b",
+        "ggml-cpu-icelake.dll": "47d5a181eb54e6e204dbd3d1526334d051e5e35a25c8da92e9c10a7845ee2e85",
+        "ggml-cpu-sandybridge.dll": "dc274d089dd436a46cee03f120ee201e12425619db531e7c029ce865a8641ff1",
+        "ggml-cpu-skylakex.dll": "c1f4f7e07a5ccf0256dad99456905bb252d21a344070106d4b30cadfd3e2c2d9",
+        "ggml-cpu-sse42.dll": "d0a80728a29fb43e130f4aa101ad9a80621423e29b1d257d51d480664ca330b4",
+        "ggml-cpu-x64.dll": "929a13a2745bd914e3a33e99ed30a0004a099f0bbaa58f2d3a0a629d87d83c22",
+        "ggml-cuda.dll": "767f071146b52f4c15c2e7ef036e6df6771b20c62ab360c1c406d233528ea8a8",
+        "ggml.dll": "697f2c00701dbe467b982f906109a5dca8d32720e802475ce733e5bc35b6544c",
         "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "9ef07457ceae5014e70af895d5fedebc48ceaeb067b525d0e8cd5f7fc1ad734c",
+        "runtime.json": "065221a2e0d62923e6c1971e166094ec5109b04e066ff56025261e7a8e25633d",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12": {
+    "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc windows-x86_64-cuda12",
-      "bytes": 208336443,
-      "sha256": "58f66b7508648233bd0fbe9e6447e91164084d0b5f303b521d4a1c5e103b9809",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-windows-x64-cuda12.zip",
-      "path": "acemusic-server-8f5717dc-windows-x64-cuda12.zip",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12",
+      "label": "Serveurperso acemusic.cpp bec15d1a windows-x86_64-cuda12",
+      "bytes": 208392372,
+      "sha256": "ba27cb357147beb504e48f57dd8f3c67b71dea88f92afb41bd83facdfd7a24b9",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cuda12.zip",
+      "path": "acemusic-server-bec15d1a-windows-x64-cuda12.zip",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12",
       "marker": "am-server.exe",
       "pick": [
         "am-server.exe",
@@ -835,40 +835,40 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "am-server.exe": "ac22762422aa752f79fa252d03c4335ad468706545dcabece5a07c9b5c37c827",
+        "am-server.exe": "aec4ca6e6b260ca85f5f79cfb0874e7ff3de50ca4d41635d8ecb70a008be014a",
         "CUDA-LICENSE.txt": "213f2f1cc4bfecd53eb1579edc89d6e3a024ddd2f77413b69b40e2bf3c114d84",
         "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
-        "ggml-base.dll": "3e9a72620e4f5f6cbebc935b150700b856ff30b4c33213d763079bd44d1bb787",
-        "ggml-cpu-alderlake.dll": "64da81ff58e29fdefcf154b50361d95c1c153b7178bb0923e9b0849f7d7dc2c7",
-        "ggml-cpu-cannonlake.dll": "6cfb704af818f593bd98691729f941f38f6315c3bd279aea0b2419b040247e96",
-        "ggml-cpu-cascadelake.dll": "186674eda3134e2aa4b380f9228c70286c1578b68f5d7228238f4a20061d1e2b",
-        "ggml-cpu-haswell.dll": "cac7438bc7012c6462ee2ac22480c85f434578f576abfd9ab567ecc78630997c",
-        "ggml-cpu-icelake.dll": "9565499bbe33e5126c68471c6e08bd17c14c2765ec70cf2927d9635d49c5a909",
-        "ggml-cpu-sandybridge.dll": "45c3a80b67abf42b9fe15a3944dd742a2595e7489f15490078860c353b9fd073",
-        "ggml-cpu-skylakex.dll": "d6769b3bae71ceb6ffcad57e985ab8c1e1aa9c5d38b27172f1e9e50cc5199c2f",
-        "ggml-cpu-sse42.dll": "10bbbd99f54c45877e731577ed7f493edcaf9d63e9238fbe906bc25051ed8dd2",
-        "ggml-cpu-x64.dll": "6db50ee69fc31409b51afa590ab4dddb4afe254858a2900dc4a502a82598b54f",
-        "ggml-cuda.dll": "ff008ef605782b0ce7cf0a34039a1cd9339f372e4992a0d70221eb88324ae69b",
-        "ggml.dll": "b6ccf839a552d97d7e244f9d2bce9a74fe3ac08db7610ba3981013a9a5550162",
+        "ggml-base.dll": "addcf439c9dd2a35a356c68bdbb0ed1b1d2b4736db9093a087da97d7d76379a1",
+        "ggml-cpu-alderlake.dll": "5f6b7f9154b21568e777bb4600e7449eaf0c2f08a19c9bf0a156292aa58c2629",
+        "ggml-cpu-cannonlake.dll": "fbfa408a0eb19a8d9b69979b73b267448689357a926aafbd315660f79830e12c",
+        "ggml-cpu-cascadelake.dll": "5cd0c83c1288f9197c131d410287fc7563a20c8c28a0f91e4db6c4e9462f99cd",
+        "ggml-cpu-haswell.dll": "4b1c77208412176a242a4cef4f63c0e238d06f6d608ff20c2e0bf86be4c3e2c2",
+        "ggml-cpu-icelake.dll": "18374c4d983954ea6a88d097d0e8db17cbf514453f2fd3277c8b746e9592fcbb",
+        "ggml-cpu-sandybridge.dll": "30bf062ed92e170a69d2ce90be7e101f2947499f138ac5c67123bb0fb5978814",
+        "ggml-cpu-skylakex.dll": "c6b5ce84138179140c106e7e22fe4a39dee24de23b85559c294369c12ff1e395",
+        "ggml-cpu-sse42.dll": "9abccb3ba5d40b502d3e7ed2a8b8f502d10ca6c6f84d6f36db13522969fabc28",
+        "ggml-cpu-x64.dll": "184e84210f1a5c9d5fc35093cba9cf949ec9766e18ebd9127ee845e6c141f0eb",
+        "ggml-cuda.dll": "39f9228436cd4e60519f70519447b8249c9148754198ddbbe5743f65c61d08d9",
+        "ggml.dll": "f28156e097d66750bd74ce15b74cabd3b26c96c9b2bf2d5a77c2f514eeaca512",
         "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "065c3440b08dec279c3817572bb0d18126a91a69cac74001b5d54dc699ba69ca",
+        "runtime.json": "172b85a24eabc78cb84d0930df50ffc30ac295d9b095e6e2544b1d0869a5814a",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan": {
+    "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc windows-x86_64-vulkan",
-      "bytes": 18093818,
-      "sha256": "cc3e23654f4686e7c99712fc5ea3eb720025cca67cb465128231338063cc3016",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-windows-x64-vulkan.zip",
-      "path": "acemusic-server-8f5717dc-windows-x64-vulkan.zip",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan",
+      "label": "Serveurperso acemusic.cpp bec15d1a windows-x86_64-vulkan",
+      "bytes": 18151723,
+      "sha256": "06954cc142bdcb090e4f1eb54532469102cfe8af71af58135604ff29b591ea75",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-vulkan.zip",
+      "path": "acemusic-server-bec15d1a-windows-x64-vulkan.zip",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan",
       "marker": "am-server.exe",
       "pick": [
         "am-server.exe",
@@ -895,41 +895,42 @@
         "vcruntime140.dll"
       ],
       "contents": {
-        "am-server.exe": "a7bb6ff45a438d1dbc359409621355722d4fe53ba937ff55302e6ff6c6d5da2d",
-        "ggml-base.dll": "9a4bbb58f3a25ef210c2b11991671870c6abea38aacff51667844b9f4022a368",
-        "ggml-cpu-alderlake.dll": "01206f01b9fd70ed22a44ce20af34deb65e7cac41f40e2bc4d7d415ae027bbf8",
-        "ggml-cpu-cannonlake.dll": "73a0629db3b8894036fb1d647dc03634584c10ef6776518f5a4fa2a514989d32",
-        "ggml-cpu-cascadelake.dll": "36b1e29beb67774a34f7298883ff73253701f540df39191b806a3c80dfc7a143",
-        "ggml-cpu-haswell.dll": "b522e56cbb5ce9ac516a8106b7057e7fd917e26263ccf003a8f56c289a91232c",
-        "ggml-cpu-icelake.dll": "9dfa072a07dac42364321a791badb14ce3d0ba5823c6a9885f9a791c764ec584",
-        "ggml-cpu-sandybridge.dll": "e4f1814131817b5bc00c9747e0f0f0dfb859148452b12cd0fddf1f7addf94fb9",
-        "ggml-cpu-skylakex.dll": "80a2f8cab114f59791440562255485dcc543819e3f98096b3834c0701b1b4388",
-        "ggml-cpu-sse42.dll": "070f61dea7f9fa1c88058942eaa606ce352a1e56892c16400bae6108fb4f8b91",
-        "ggml-cpu-x64.dll": "7c989672c44793861e9b1a8cf6731e485ac8898447831db134043780f39a9564",
-        "ggml-vulkan.dll": "ec8a34198175bb692f0b7cc8cf55e0b06384441d5ae93f1deaefc053a96d21f9",
-        "ggml.dll": "1711494b6e79bdf8f9ed51cc25515ffec1d420d405f82068a209a08d1f015510",
+        "am-server.exe": "f8aabe7cbf9927897d953c270925308d141d1899b532b18ec41c4ebd7b098f22",
+        "ggml-base.dll": "bb311125a567868e17d0a86f8ef609ef00bc865cfd0b9fe8c00f88176f5e1b75",
+        "ggml-cpu-alderlake.dll": "66125cefc19a7d98c2681561e5a1dab3ee277ade71073e83bc5819b2498ef8d9",
+        "ggml-cpu-cannonlake.dll": "f57823c807579626e07fd303b669fc600baa79d27eed39b582ed6527f4ba3d61",
+        "ggml-cpu-cascadelake.dll": "5040eb26b9b7035a7de30275226638e178403e74bf5d574a83652cdf1127aeb3",
+        "ggml-cpu-haswell.dll": "8c8e618eb90dd88159abbd536e0c385357561dc9cfaea914ae3fed99601cef3d",
+        "ggml-cpu-icelake.dll": "597c7e0c4e0cb3da9f0e5dbadf1523c4fef976accba499d6ef223d8d9fb3e639",
+        "ggml-cpu-sandybridge.dll": "a1e5c049cdf8f3732f7b9f2d45fe216fadf1cdd7c9b67d6ef40763bff9057e8d",
+        "ggml-cpu-skylakex.dll": "554d3dc95cce7b61c7d6a7a87b4475a004da7a4ab7a98ea44d1ee26e3244236d",
+        "ggml-cpu-sse42.dll": "9500ea420fb5b7886dc78e26f39851714543869def17f9bca14a631fa93d7adc",
+        "ggml-cpu-x64.dll": "6d0cf8f7764f88f427c999f3df8ff0c08c5ff6798c6d5ee158571863f46f04c7",
+        "ggml-vulkan.dll": "fbb7ce1466585dced5a41b0b9560d83a1101051e079f71b48fd8d740ac018118",
+        "ggml.dll": "8db555229cb26f5a1d1e6bf0d69bcc94243187f122a8e518c256b44258b131cc",
         "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
         "LICENSE-ggml.txt": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
         "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
         "msvcp140_codecvt_ids.dll": "695dbb4921cc1536429d238488cbee73581357a2fa05bb5c87b0f6ae48efcaca",
         "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-        "runtime.json": "196987bb1a597cd8f812aa067f186d2b1b5f5319cfa57baf0aebb2325927eb9d",
+        "runtime.json": "6ce5e7e0472692a80b5571ed87f65dcf6d90a761b8066579206fb2b71c1e73ef",
         "vcomp140.dll": "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888",
         "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
         "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
       }
     },
-    "recipe-acpp-a6aca20a-linux-x86_64-cpu": {
+    "recipe-acpp-9ffd5b13-linux-x86_64-cpu": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · linux-x86_64-cpu",
-      "bytes": 38315525,
-      "sha256": "acccb39e6d27c1953289101dfeb54675d743f591886842f216156f342099844d",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-linux-cpu-x64.tar.gz",
+      "label": "audio.cpp 9ffd5b13 · linux-x86_64-cpu",
+      "bytes": 39819946,
+      "sha256": "cc6bf3724196830ff592294e8e20a2bca01e554865d4690b883de7d82795aeaa",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-linux-cpu-x64.tar.gz",
       "path": "audiocpp-server-linux-cpu-x64.tar.gz",
-      "unzip_into": "recipe-acpp-a6aca20a-linux-x86_64-cpu",
+      "unzip_into": "recipe-acpp-9ffd5b13-linux-x86_64-cpu",
       "marker": "audiocpp_server",
       "pick": [
         "audiocpp_server",
+        "libggml-base.so.0.12.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -945,41 +946,49 @@
         "libggml-cpu-sse42.so",
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
+        "libggml.so.0.12.0",
         "libggml.so.0",
-        "libgomp.so.1"
+        "libgomp.so.1",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "audiocpp_server": "18452b550717b627d18caccb5dc37ee59f1bf9910932785a81f88bf443fffeaf",
-        "libggml-base.so.0": "6f1b2fab5abce17fe87d821f38924656d08643bd356eb6a4216ecab14295d20b",
-        "libggml-cpu-alderlake.so": "fff9e3727174a1644e4c9c5369141ec15f7702c613812797f4e31f830067057f",
-        "libggml-cpu-cannonlake.so": "a0a7ed33865d26f0a3d45a4572a7bda4368a0f5be2c8d26b26accad97e77ef20",
-        "libggml-cpu-cascadelake.so": "0283b6109fdec2d36a59da96087f18dc185925729e193e3ee591b5a351b4b171",
-        "libggml-cpu-cooperlake.so": "7824bba92d92d6c1058bcf2fd714a8061b88582c037d4d15897560148837b0d9",
-        "libggml-cpu-haswell.so": "436cd657b4125b6d0462c6052fea33af8ab1c385259bc7cee78c035940ed7e22",
-        "libggml-cpu-icelake.so": "1b3619729bfdc1b2d5ba69a04aa5ccf96565ea257ecfe27ae2df6b948ae7be62",
-        "libggml-cpu-ivybridge.so": "a26e0e86675774c27af15d8c97b26d6cf40211d4609bccd28b3c35ce5f1cdc94",
-        "libggml-cpu-piledriver.so": "a82e4fd589ca561ca24a7da50348c9a8d4855e99e3e0e3a00d0cfc6dd418162e",
-        "libggml-cpu-sandybridge.so": "4a20b31beabbf74aa5de8b6cdc190b45ffe927634985dfa51804df4390fe682f",
-        "libggml-cpu-sapphirerapids.so": "df5cb724a6c9326e8a559a223502885f792d3173f5cab034b0e4b57d14cd8295",
-        "libggml-cpu-skylakex.so": "04ced623c776ff03921147ac18da8e9fe15da1f6d9e7ef7bbb29db658ca0e681",
-        "libggml-cpu-sse42.so": "9b945f0d0d646dd74ebbffe589f5cf52e5a5a63882d7f10f1fcca8f8c4ff46fe",
-        "libggml-cpu-x64.so": "893a97d84a2c23846aa31c4e57a3e01b6ea0245572b91d9e9e6c569ce5191a51",
-        "libggml-cpu-zen4.so": "a8d484c14e797432ec33a017a5749ce8578d0dc1bc0e2d1c5e08e05d5ab15ed2",
+        "audiocpp_server": "e483bd84a872a2c76aba647a798d9cfc726233425123f6542898075f959109e3",
+        "libggml-base.so.0.12.0": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml-base.so.0": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml-cpu-alderlake.so": "a5dbedea2bab7593462e196b5085034b9ef496d6f6aca114be6473a94bb82ccd",
+        "libggml-cpu-cannonlake.so": "a85b617bd837daac80d0f40b30a1e5ff59771ada6f58b2a6ac247513bc1fa8ab",
+        "libggml-cpu-cascadelake.so": "278a1c360e622eb76a13b5d4cf8221d7e3bddab88db1818abec19a5242bf1dda",
+        "libggml-cpu-cooperlake.so": "ecd2054a7a31193e5df59759b9f5553495e491abe72e054c78918687c2b21fe5",
+        "libggml-cpu-haswell.so": "6e8489a55b1759d6c25be6f42c0abc023a934b38392bd84fa76efda4eb621423",
+        "libggml-cpu-icelake.so": "24efca8d04140a968e88301d45e9fbbc3628170da6525c7882a93e07a0288e45",
+        "libggml-cpu-ivybridge.so": "cf8e689ef2678d722d532a2579f1ca087e524379ff6903878a9d6cb2adc30e30",
+        "libggml-cpu-piledriver.so": "b3fe4c339c27404868b5b078418f208d5e8e5d45097a954272bfa875f3f670b9",
+        "libggml-cpu-sandybridge.so": "248782081f6e477bec1e206bbed3dda5838e77f1206c2e2fb49562ac2c11dfc0",
+        "libggml-cpu-sapphirerapids.so": "c8c2b35fca0704bce3b2b89f1d102140f97bb20b5e6e85fe80fa8df1141ea652",
+        "libggml-cpu-skylakex.so": "f0723fee3e7bd97ffefc6e51200543a7e979f1be60e414dc9303a34e81e849f2",
+        "libggml-cpu-sse42.so": "aa78cb1e4bf8c5896acf63e989582fdf5c89ef7ed21989a947c2007108e35f95",
+        "libggml-cpu-x64.so": "208866ce7313a523cecb3abc9bce2ad33b73c597aadd0fcec3822f72e810972d",
+        "libggml-cpu-zen4.so": "9e4d3941e7284cac963f73cf9188892b398e3132171d4af68232970df597c391",
+        "libggml.so.0.12.0": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b",
         "libggml.so.0": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b",
-        "libgomp.so.1": "544381767564b4b770c51855c0b1cb39ad46e3ff41f8c2e92978c42e3a7b4fa6"
+        "libgomp.so.1": "544381767564b4b770c51855c0b1cb39ad46e3ff41f8c2e92978c42e3a7b4fa6",
+        "libggml-base.so": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml.so": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b"
       }
     },
-    "recipe-acpp-a6aca20a-linux-x86_64-cuda12": {
+    "recipe-acpp-9ffd5b13-linux-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · linux-x86_64-cuda12",
-      "bytes": 205555689,
-      "sha256": "76881b32d679fb45de29b8fc85b0c3361ac330c27a59044ee676235f3d622c5d",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-linux-cuda12-x64.tar.gz",
+      "label": "audio.cpp 9ffd5b13 · linux-x86_64-cuda12",
+      "bytes": 207551084,
+      "sha256": "b6731a693f0f8f889504e332095c7e6ad4f49bd89adc7c1ab8db3409b84f1515",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-linux-cuda12-x64.tar.gz",
       "path": "audiocpp-server-linux-cuda12-x64.tar.gz",
-      "unzip_into": "recipe-acpp-a6aca20a-linux-x86_64-cuda12",
+      "unzip_into": "recipe-acpp-9ffd5b13-linux-x86_64-cuda12",
       "marker": "audiocpp_server",
       "pick": [
         "audiocpp_server",
+        "libggml-base.so.0.12.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -996,42 +1005,50 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-cuda.so",
+        "libggml.so.0.12.0",
         "libggml.so.0",
-        "libgomp.so.1"
+        "libgomp.so.1",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "audiocpp_server": "fe53b73f3a6fd1ba44383090f49387f598ef62b7dbc6b96ab43cfbbb5294337e",
-        "libggml-base.so.0": "155c298de81b6a1980bc05d51194fad6477203494f966b3fa88267dfdd644a2d",
-        "libggml-cpu-alderlake.so": "bbfaf0322fe6727061ea0cefc78f2b45eb876f5d42dba94d0099efdac63fc4ed",
-        "libggml-cpu-cannonlake.so": "d8a5cb3a66ead8929e9de17ab3d13558bdba08fe4d1d0fe4a3a11e75d873b40e",
-        "libggml-cpu-cascadelake.so": "697afb9d5187f11448a63d2db21281c36fdf399b1dc1b23a45d1ff13e73faf1b",
-        "libggml-cpu-cooperlake.so": "37d62e862a95db4df2a629523d86512d8e913868e68b10f9f55fa0cf4a48d485",
-        "libggml-cpu-haswell.so": "941ba535886d06287123fef1a036494f9c4485166dea1facbc22afa9f7278055",
-        "libggml-cpu-icelake.so": "3cda0c3dabd50a8a9b6be4ea63a2d288828b19ebae20b5c3762f7c05b8af8391",
-        "libggml-cpu-ivybridge.so": "02c24a844cf400af9f51499660b33855ab5eff37555dd6b434294db9dbeee30d",
-        "libggml-cpu-piledriver.so": "bc776d6e5a95ee826103a34d73849d8955aaa4720fd69bc6d28f8a584ef42627",
-        "libggml-cpu-sandybridge.so": "6065b472105ecaf7d5cd8f4287b86970752fad1bc78b210ea8021195f03a58cc",
-        "libggml-cpu-sapphirerapids.so": "8a7055fdb1688671913823bb5ca42ba8ca67f5bdcbfd889d2fa7d96f8f1ccb6a",
-        "libggml-cpu-skylakex.so": "8615b281ed2fc3524717d6bbdffffdb659ffd800c7d40601f29aef06d583c766",
-        "libggml-cpu-sse42.so": "a06c52e8b8a715d1997118e686ed38c60d62f38d651e4eabe1bf582875b0f7b1",
-        "libggml-cpu-x64.so": "2a74c0bf59c4a0c391864b039585ac900c6897a579890ee875e99cfe7a8f7e81",
-        "libggml-cpu-zen4.so": "5e832e0e7620c94d2fa2ae486570a401c0867dc6d08912184d515d2521f537b3",
-        "libggml-cuda.so": "3659ba578642c252b7c3eedbd8642ce15e3ed34ae8dfb0a208ea320c7404f9a1",
+        "audiocpp_server": "1a0f8d51a25901fb4484f60dfcd4eb8480ca64ec380c761a80582e35e342bb87",
+        "libggml-base.so.0.12.0": "1165059730c839e95f53ec16b1a2d25a6e7800d0317e6fc865c310160b4767eb",
+        "libggml-base.so.0": "1165059730c839e95f53ec16b1a2d25a6e7800d0317e6fc865c310160b4767eb",
+        "libggml-cpu-alderlake.so": "ddce6a9b3e59baa26e3e13944e0fb00f1ffe130a6d9268a1a2d1dc01c1df360e",
+        "libggml-cpu-cannonlake.so": "f51e680f8e9f9db29dbfd0181ab033b9f1d4212b3830c6c529fdccdef8ec85a1",
+        "libggml-cpu-cascadelake.so": "3bfdd42c87b0d21ebaa3886c7f19cb877144c4284cd1d9e0b9ccd40ff535e9a2",
+        "libggml-cpu-cooperlake.so": "fced431312700c187c9f2cf6e6a4197894770a992be9c2cc07618ed4ecde2427",
+        "libggml-cpu-haswell.so": "b0ddaec484cfa46c4cb0c37721670b036c3c70af54fdb9f826f87c3be6a2fa80",
+        "libggml-cpu-icelake.so": "4b5ddae3d4d7db6e7d5af0f8eb249db6e0626b2c63f560d1194f221620cd72f0",
+        "libggml-cpu-ivybridge.so": "d1acffd4bb0689e2bf38ab4557fef035420dbdfc5acdabc2f9cc1bcb5d26de3e",
+        "libggml-cpu-piledriver.so": "d320361ba0d0993651756f89b5cf3907bac4452f8f3b8f93c890ed1e388dfa8d",
+        "libggml-cpu-sandybridge.so": "683ed1f43765510a4c8ece5ead220d714a2f929a0b12f6e12341576ac6faf878",
+        "libggml-cpu-sapphirerapids.so": "1b8634dc019d1d94e9a4d01dc42da1c87cda82dae91e8f64398b9292a36560fa",
+        "libggml-cpu-skylakex.so": "7f87d01ddd41e0edcd91ad9d3f2f96345157b4bdbd86a2e649b0fac248569e99",
+        "libggml-cpu-sse42.so": "12a204138e9fb0bb6ab9ac11b11e5f6e73dda07e7e454dea458dcfcbdbbbcda1",
+        "libggml-cpu-x64.so": "df80249c55f037e6e2d82bcf9bac32730ab3044ab01a0e10e506bf0a6c5fa37e",
+        "libggml-cpu-zen4.so": "4ec6941dd25c8c45535bd660f0467849a55c1fb7da8826c81e9f8b3bbc18327b",
+        "libggml-cuda.so": "ad706f210eec70d025c41e4cffef66db0723a07e855e9f5318f68e4a7786be1c",
+        "libggml.so.0.12.0": "19568533ddb3e6b167a90314058443780f9528e75e3956003d5414b63b0b4624",
         "libggml.so.0": "19568533ddb3e6b167a90314058443780f9528e75e3956003d5414b63b0b4624",
-        "libgomp.so.1": "92da9020425dac4bac9737cc8f5f74d9df382e349a4514415e897e5f6740da9c"
+        "libgomp.so.1": "92da9020425dac4bac9737cc8f5f74d9df382e349a4514415e897e5f6740da9c",
+        "libggml-base.so": "1165059730c839e95f53ec16b1a2d25a6e7800d0317e6fc865c310160b4767eb",
+        "libggml.so": "19568533ddb3e6b167a90314058443780f9528e75e3956003d5414b63b0b4624"
       }
     },
-    "recipe-acpp-a6aca20a-linux-x86_64-cuda13": {
+    "recipe-acpp-9ffd5b13-linux-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · linux-x86_64-cuda13",
-      "bytes": 157611027,
-      "sha256": "ab2b1af89fabdfd5a6154b146448072f39649716a4e9df9c85aef863080fc5f9",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-linux-cuda13-x64.tar.gz",
+      "label": "audio.cpp 9ffd5b13 · linux-x86_64-cuda13",
+      "bytes": 159885283,
+      "sha256": "a0e5732e0d3cd3e3a1f6eb5b2b8319bfd5eaaf0b038c62526ef219182aa215d2",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-linux-cuda13-x64.tar.gz",
       "path": "audiocpp-server-linux-cuda13-x64.tar.gz",
-      "unzip_into": "recipe-acpp-a6aca20a-linux-x86_64-cuda13",
+      "unzip_into": "recipe-acpp-9ffd5b13-linux-x86_64-cuda13",
       "marker": "audiocpp_server",
       "pick": [
         "audiocpp_server",
+        "libggml-base.so.0.12.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1048,42 +1065,50 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-cuda.so",
+        "libggml.so.0.12.0",
         "libggml.so.0",
-        "libgomp.so.1"
+        "libgomp.so.1",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "audiocpp_server": "43f6019b28a3403c3168966ba782688790768c659260d5d60af07b984addee58",
-        "libggml-base.so.0": "13b8694f9662e08ef5cb723a385671fe0887793cf7b345c0382e60f2a580294e",
-        "libggml-cpu-alderlake.so": "3428e5f13faf3a0ba76ab56fc8c5f6f7f2e38b7ff2adeda5702a31d76f1ae0c9",
-        "libggml-cpu-cannonlake.so": "1a679507dcca65526f38ba9d2954fe313eb866c9d5a506fa0f70a1d5f57dafcb",
-        "libggml-cpu-cascadelake.so": "6f294f906911a7796f8ef86e5a53af37b0011d29d2856610cefb100078aeedf7",
-        "libggml-cpu-cooperlake.so": "0404b35285c4946a6c3f6a973068bd7aaa34759dce50ec9d8be7b2db46fedc24",
-        "libggml-cpu-haswell.so": "0383b039624a938a955edb06dbeded8d338e849a7b89b2019bb9057ef0941fa2",
-        "libggml-cpu-icelake.so": "76bc4bedc25bfc0b3fd9f3ef25199208af8b3e050a9e312ef40062f93e6ed31e",
-        "libggml-cpu-ivybridge.so": "cee328a6e6afe7ac27a922cd8530f53ba5266a7ec814d807cdcfe8988d4c175e",
-        "libggml-cpu-piledriver.so": "d25cd5ac040f11e2721f69edafb884438d8318162412958f8887877d2194babe",
-        "libggml-cpu-sandybridge.so": "272fb012d293904252da40a477a28f701606854f7ae3e14b328df90114b342fe",
-        "libggml-cpu-sapphirerapids.so": "537be9505c5bee7f13e1af332a2d7dd4b5af03fc047e200b95ec0dd3bfe579f6",
-        "libggml-cpu-skylakex.so": "e5276b2e53281ef3233b4f7f3c9da8cf97abb899dd4badba7e06eaa5079cd512",
-        "libggml-cpu-sse42.so": "aa723965e6b21510dfcf75f8965ff6db646fdf0a9d7b40fa58598d3bd4f139dc",
-        "libggml-cpu-x64.so": "30e001242cc7d799c7f1c4c58851ff5c8da081b552a3f4f438e937d7bd374ebc",
-        "libggml-cpu-zen4.so": "cd5d20af81829f6a5d05d4d197493832416cf7180cd49e602e9616957a20d471",
-        "libggml-cuda.so": "a49c9b402b914a8c438d001242334e9f6dbceb39e3ec832e34757c15506934f1",
+        "audiocpp_server": "0e60508614966e0ea76fa7e698b4d5d8afe2922ab84ed31a676a4ca73a10a2da",
+        "libggml-base.so.0.12.0": "e71aa52c1014e2231de126809ef4e83df137518b0ebc5fa079ca95f5ca6f359c",
+        "libggml-base.so.0": "e71aa52c1014e2231de126809ef4e83df137518b0ebc5fa079ca95f5ca6f359c",
+        "libggml-cpu-alderlake.so": "4780a332d20256fa43770c1265fbdb60ea893588c8974a494d0a0eec00786503",
+        "libggml-cpu-cannonlake.so": "04265bb0c931094232ad5507620fd66ab772966052005724b1861dc68098ec6a",
+        "libggml-cpu-cascadelake.so": "c705d64b0b94b2f423f42837014840e2cacc89ef1265f4873eeb7908636b37ad",
+        "libggml-cpu-cooperlake.so": "df09b1f002fe6b8aa978c6e02d550740296abc30665db17ccce9ce6be59bf8d6",
+        "libggml-cpu-haswell.so": "8d81ded795c217562c92024abe45d4a8c4022d18477b5a778430ff96467845e4",
+        "libggml-cpu-icelake.so": "4346ac55ecd8f370b320042e127f10c717c7f9d536bbdd3aa76fec8fe0d0e414",
+        "libggml-cpu-ivybridge.so": "bb2b00836612e4651ada8db9f4c0d0a1f0fed0c96e1b6945ec54cbf2ed630e59",
+        "libggml-cpu-piledriver.so": "317dc3fcd1139be7ef33b11ff55e187646430ad9c697b3638340a52e917c08f6",
+        "libggml-cpu-sandybridge.so": "9ce36a7ce2bd5628d3d4174a1dbfb91b0337f9f96d2fbec170fd41d7938a3ea1",
+        "libggml-cpu-sapphirerapids.so": "327c5f49a3e8a5da5607ba1a0df135f4b5a53d2984de31f0b863ec5563024cb8",
+        "libggml-cpu-skylakex.so": "56db701f8e2328b0f27b888832f7b5655de55f37914ab865b2990a3e8cde86e8",
+        "libggml-cpu-sse42.so": "8293fbf23876c1526a29afbb94593a705166e9dfe55664b0edec76e8eddd5e8f",
+        "libggml-cpu-x64.so": "100e4202e57b31a0dda1e49c8a493e40b9f982924f2c2feaa73632b2abfb3385",
+        "libggml-cpu-zen4.so": "bacad407dce876bbbbcc76e9506d08a547d4f920dd1f7d15ea67d594d5fb8ba9",
+        "libggml-cuda.so": "b1ed2437b3586990eb8e267963f42bec288623774e9acd185522e3a46523db08",
+        "libggml.so.0.12.0": "c3cd9c3c15bca50d673db39332757f19432a699dbad31d0a20dcd29e94954b02",
         "libggml.so.0": "c3cd9c3c15bca50d673db39332757f19432a699dbad31d0a20dcd29e94954b02",
-        "libgomp.so.1": "d46f9225c1883039e8a6853e6d96ca1af11d034ce186a090952e4a7c8a7c2fdc"
+        "libgomp.so.1": "d46f9225c1883039e8a6853e6d96ca1af11d034ce186a090952e4a7c8a7c2fdc",
+        "libggml-base.so": "e71aa52c1014e2231de126809ef4e83df137518b0ebc5fa079ca95f5ca6f359c",
+        "libggml.so": "c3cd9c3c15bca50d673db39332757f19432a699dbad31d0a20dcd29e94954b02"
       }
     },
-    "recipe-acpp-a6aca20a-linux-x86_64-vulkan": {
+    "recipe-acpp-9ffd5b13-linux-x86_64-vulkan": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · linux-x86_64-vulkan",
-      "bytes": 55875262,
-      "sha256": "1ce2bdc3f8055237d7ccfae1ac8f3eae14adcda8c965490fc8868f9e15d0032a",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-linux-vulkan-x64.tar.gz",
+      "label": "audio.cpp 9ffd5b13 · linux-x86_64-vulkan",
+      "bytes": 57401574,
+      "sha256": "ee717130751862cbae5bec063833daf016e1760b4d88cfd465cf331ab5f562b5",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-linux-vulkan-x64.tar.gz",
       "path": "audiocpp-server-linux-vulkan-x64.tar.gz",
-      "unzip_into": "recipe-acpp-a6aca20a-linux-x86_64-vulkan",
+      "unzip_into": "recipe-acpp-9ffd5b13-linux-x86_64-vulkan",
       "marker": "audiocpp_server",
       "pick": [
         "audiocpp_server",
+        "libggml-base.so.0.12.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1100,42 +1125,50 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-vulkan.so",
+        "libggml.so.0.12.0",
         "libggml.so.0",
-        "libgomp.so.1"
+        "libgomp.so.1",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "audiocpp_server": "86af07d7699ee99e3526222145dd31c75c1a19330e77442ccfbf3688d0ec1bc6",
-        "libggml-base.so.0": "6f1b2fab5abce17fe87d821f38924656d08643bd356eb6a4216ecab14295d20b",
-        "libggml-cpu-alderlake.so": "fff9e3727174a1644e4c9c5369141ec15f7702c613812797f4e31f830067057f",
-        "libggml-cpu-cannonlake.so": "a0a7ed33865d26f0a3d45a4572a7bda4368a0f5be2c8d26b26accad97e77ef20",
-        "libggml-cpu-cascadelake.so": "0283b6109fdec2d36a59da96087f18dc185925729e193e3ee591b5a351b4b171",
-        "libggml-cpu-cooperlake.so": "7824bba92d92d6c1058bcf2fd714a8061b88582c037d4d15897560148837b0d9",
-        "libggml-cpu-haswell.so": "436cd657b4125b6d0462c6052fea33af8ab1c385259bc7cee78c035940ed7e22",
-        "libggml-cpu-icelake.so": "1b3619729bfdc1b2d5ba69a04aa5ccf96565ea257ecfe27ae2df6b948ae7be62",
-        "libggml-cpu-ivybridge.so": "a26e0e86675774c27af15d8c97b26d6cf40211d4609bccd28b3c35ce5f1cdc94",
-        "libggml-cpu-piledriver.so": "a82e4fd589ca561ca24a7da50348c9a8d4855e99e3e0e3a00d0cfc6dd418162e",
-        "libggml-cpu-sandybridge.so": "4a20b31beabbf74aa5de8b6cdc190b45ffe927634985dfa51804df4390fe682f",
-        "libggml-cpu-sapphirerapids.so": "df5cb724a6c9326e8a559a223502885f792d3173f5cab034b0e4b57d14cd8295",
-        "libggml-cpu-skylakex.so": "04ced623c776ff03921147ac18da8e9fe15da1f6d9e7ef7bbb29db658ca0e681",
-        "libggml-cpu-sse42.so": "9b945f0d0d646dd74ebbffe589f5cf52e5a5a63882d7f10f1fcca8f8c4ff46fe",
-        "libggml-cpu-x64.so": "893a97d84a2c23846aa31c4e57a3e01b6ea0245572b91d9e9e6c569ce5191a51",
-        "libggml-cpu-zen4.so": "a8d484c14e797432ec33a017a5749ce8578d0dc1bc0e2d1c5e08e05d5ab15ed2",
-        "libggml-vulkan.so": "9445693db69bba88eb51b0764dc4018edc91ac120f1aae01408c4c763bd3a7ef",
+        "audiocpp_server": "8a0b85b967f6900f5e107a41b644464f8ddd0897425baa181658ccefe7942ca6",
+        "libggml-base.so.0.12.0": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml-base.so.0": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml-cpu-alderlake.so": "a5dbedea2bab7593462e196b5085034b9ef496d6f6aca114be6473a94bb82ccd",
+        "libggml-cpu-cannonlake.so": "a85b617bd837daac80d0f40b30a1e5ff59771ada6f58b2a6ac247513bc1fa8ab",
+        "libggml-cpu-cascadelake.so": "278a1c360e622eb76a13b5d4cf8221d7e3bddab88db1818abec19a5242bf1dda",
+        "libggml-cpu-cooperlake.so": "ecd2054a7a31193e5df59759b9f5553495e491abe72e054c78918687c2b21fe5",
+        "libggml-cpu-haswell.so": "6e8489a55b1759d6c25be6f42c0abc023a934b38392bd84fa76efda4eb621423",
+        "libggml-cpu-icelake.so": "24efca8d04140a968e88301d45e9fbbc3628170da6525c7882a93e07a0288e45",
+        "libggml-cpu-ivybridge.so": "cf8e689ef2678d722d532a2579f1ca087e524379ff6903878a9d6cb2adc30e30",
+        "libggml-cpu-piledriver.so": "b3fe4c339c27404868b5b078418f208d5e8e5d45097a954272bfa875f3f670b9",
+        "libggml-cpu-sandybridge.so": "248782081f6e477bec1e206bbed3dda5838e77f1206c2e2fb49562ac2c11dfc0",
+        "libggml-cpu-sapphirerapids.so": "c8c2b35fca0704bce3b2b89f1d102140f97bb20b5e6e85fe80fa8df1141ea652",
+        "libggml-cpu-skylakex.so": "f0723fee3e7bd97ffefc6e51200543a7e979f1be60e414dc9303a34e81e849f2",
+        "libggml-cpu-sse42.so": "aa78cb1e4bf8c5896acf63e989582fdf5c89ef7ed21989a947c2007108e35f95",
+        "libggml-cpu-x64.so": "208866ce7313a523cecb3abc9bce2ad33b73c597aadd0fcec3822f72e810972d",
+        "libggml-cpu-zen4.so": "9e4d3941e7284cac963f73cf9188892b398e3132171d4af68232970df597c391",
+        "libggml-vulkan.so": "8bb12f89a82355b6476e54c59b08ceb421f6b85a82e5861bcd1a855a8df1d0d0",
+        "libggml.so.0.12.0": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b",
         "libggml.so.0": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b",
-        "libgomp.so.1": "544381767564b4b770c51855c0b1cb39ad46e3ff41f8c2e92978c42e3a7b4fa6"
+        "libgomp.so.1": "544381767564b4b770c51855c0b1cb39ad46e3ff41f8c2e92978c42e3a7b4fa6",
+        "libggml-base.so": "1e8bd5109110278ed7708569b8a8c7ceb6880590c936cff8966154e4da441505",
+        "libggml.so": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b"
       }
     },
-    "recipe-hotstep-d8a79c3e-linux-x86_64-cpu": {
+    "recipe-hotstep-b31997c1-linux-x86_64-cpu": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e linux-x86_64-cpu",
-      "bytes": 11871505,
-      "sha256": "cdca54a2806a5dd9bf105fbfacdf860f788bd35e4cfb44c89f19739766021817",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-linux-x64-cpu.tar.gz",
-      "path": "hotstep-server-d8a79c3e-linux-x64-cpu.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-linux-x86_64-cpu",
+      "label": "HOT-Step b31997c1 linux-x86_64-cpu",
+      "bytes": 12080620,
+      "sha256": "4b2c95ef9f315b39b237d893a501ea026003e18f8e90bb51c1ef2c33860d31d7",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-linux-x64-cpu.tar.gz",
+      "path": "hotstep-server-b31997c1-linux-x64-cpu.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-linux-x86_64-cpu",
       "marker": "ace-server",
       "pick": [
         "ace-server",
+        "libggml-base.so.0.29.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1151,93 +1184,55 @@
         "libggml-cpu-sse42.so",
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
+        "libggml.so.0.29.0",
         "libggml.so.0",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "ace-server": "cb26d598d9d9c4a3431a817a217a3803aeb3008db2b15e9508b9e5167818a548",
-        "libggml-base.so.0": "ffe27b76bf954eed79190a89b6b156adcc1cdb0348cb4d142313abf14ec371cd",
-        "libggml-cpu-alderlake.so": "47c650799488ee97b1b7aecbb6aae13291fa192a9a676d90e809e4cdf3e14a80",
-        "libggml-cpu-cannonlake.so": "abb03e8328eac6b4111ff5875e526a7409236bc96da59ec7bb24154c8b3711d0",
-        "libggml-cpu-cascadelake.so": "2726cec1e71e3de6d45eac274aa606f6710a6a22d22dc1b943a548013063e96b",
-        "libggml-cpu-cooperlake.so": "922822db399fbae28cf95a77bdf901020b327e72044281126d763689fad5ad72",
-        "libggml-cpu-haswell.so": "373c349bc11ea348d17981afb8fd5d75a142dc00957a59e593d0ba50690d8267",
-        "libggml-cpu-icelake.so": "e7b048682210a6fddb9772810e33d5827a75e94109ddced82da0705333e857cc",
-        "libggml-cpu-ivybridge.so": "3c62f02ccd71b51955b2b2ffcd087267446c42a71e1cce35c450fd2fb384dacd",
-        "libggml-cpu-piledriver.so": "28f579d9db3db31024dee1bd7e829f005294a5e26560bd4f68e3d3459ec93860",
-        "libggml-cpu-sandybridge.so": "859cced7b0dbea077523ae6eac9c05a6b2be52eebc9cb8e6b954c5b180d4dcf6",
-        "libggml-cpu-sapphirerapids.so": "e3e94c7c84f31e1445bf3c2f08ab26dcc6629a78bb82c1bd3ede5964c74f0168",
-        "libggml-cpu-skylakex.so": "6b879c715f32c0bdf8927c27fa0c92f12ad789c14a06f27d322d07cd149cd360",
-        "libggml-cpu-sse42.so": "f1421fa3a3cbb6f6ec27c2e5d3f6722734d799b55c025674103e20f5387c3263",
-        "libggml-cpu-x64.so": "8bbaefa2c5cd0ffdca9cfcf983fcfecf06c03217745bacf712dfec39fc94010b",
-        "libggml-cpu-zen4.so": "dec7e40787275bfe0460b095d58fa11d3aa3a057bfcebe37fd4c55f41bb0e12b",
-        "libggml.so.0": "c30c9248d4a8f0b42508c9139d1db59c5ca9a1ef4bdb51792abc311cd23d0a30",
-        "runtime.json": "747cc8c06105548a92f186f98087b9c521ff4e1ed858ac6083ff12b4a8db5a4c"
+        "ace-server": "c7004fad5824f82c24c522f04273d9a3e14e62618474546f9ea7b5a1b3b40e54",
+        "libggml-base.so.0.29.0": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml-base.so.0": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml-cpu-alderlake.so": "a3c3f17e3e0697cae97020114e4a5b579725fd5cb5e17de1d6875a01e820c678",
+        "libggml-cpu-cannonlake.so": "2711fd2041222291c64c8e5100e41b672c6afc85bfd123844a15019f39a61b94",
+        "libggml-cpu-cascadelake.so": "9821de36a4f08564cc54ad0582df1ce69b24eed6c5401e18c35346b77442df4b",
+        "libggml-cpu-cooperlake.so": "b6f5b8c036e0e78668ef58124e172a7acbd86b7e40a345df7e85ea9da69f4d66",
+        "libggml-cpu-haswell.so": "d1dee855f261f36db301ca6a8ded75cead29be66431965647b289ac2f0786daa",
+        "libggml-cpu-icelake.so": "082b603d763ae733750434191a271eb02fdb15566c9ba09a2cad0f12f38f8042",
+        "libggml-cpu-ivybridge.so": "a657e4ce9006949b2689e781d765535772bc081381e47794227e3261a40a7357",
+        "libggml-cpu-piledriver.so": "c21cceee7ba40b0bac426031644ad40c519a866e6fbc7cd3cf06419555481036",
+        "libggml-cpu-sandybridge.so": "147a68a8328cb30c09b052459a7080a9e6f4ac4a1feabd4b80a5362e3c5f65a1",
+        "libggml-cpu-sapphirerapids.so": "38536bd3567f8a513d2f83c5a3e419abf62ab7c42e0ea741b0fd74f53f161837",
+        "libggml-cpu-skylakex.so": "50e731b5bf2b154c73513b18943c29bf44c225df02877be4c8cacc8345174eff",
+        "libggml-cpu-sse42.so": "dd7985173faa461a69b7b406ef634e65d1345c2e657533b4aaefb88aef31cd44",
+        "libggml-cpu-x64.so": "729adc4c8af65fbe0dfde80cbff387259e22ac1e06ccaddd5865fe8f6d5c059b",
+        "libggml-cpu-zen4.so": "6c587290618281198cfb90b34d4e52d7c53461770914afee965dafd670f5ebc4",
+        "libggml.so.0.29.0": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02",
+        "libggml.so.0": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02",
+        "runtime.json": "023407db51d1f40e2b1b56a8fe2b3b8c97dfb3f1a7d8e4bc09d944fedad829e2",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml.so": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02"
       }
     },
-    "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12-volta": {
+    "recipe-hotstep-b31997c1-linux-x86_64-cuda12-volta": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e linux-x86_64-cuda12-volta",
-      "bytes": 31808565,
-      "sha256": "53ab363a0f55b63feb84083888e0cdd8f84d88fbc326acc261b032906074642a",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-linux-x64-cuda12-volta.tar.gz",
-      "path": "hotstep-server-d8a79c3e-linux-x64-cuda12-volta.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12-volta",
+      "label": "HOT-Step b31997c1 linux-x86_64-cuda12-volta",
+      "bytes": 32055360,
+      "sha256": "b739c6735a6306b87c42575e4eb5a878ce90ec8961cf637368fbfd20301fd7c2",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-linux-x64-cuda12-volta.tar.gz",
+      "path": "hotstep-server-b31997c1-linux-x64-cuda12-volta.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-linux-x86_64-cuda12-volta",
       "marker": "ace-server",
       "pick": [
         "ace-server",
-        "libggml-base.so.0",
-        "libggml-cpu-alderlake.so",
-        "libggml-cpu-cannonlake.so",
-        "libggml-cpu-cascadelake.so",
-        "libggml-cpu-cooperlake.so",
-        "libggml-cpu-haswell.so",
-        "libggml-cpu-icelake.so",
-        "libggml-cpu-ivybridge.so",
-        "libggml-cpu-piledriver.so",
-        "libggml-cpu-sandybridge.so",
-        "libggml-cpu-sapphirerapids.so",
-        "libggml-cpu-skylakex.so",
-        "libggml-cpu-sse42.so",
-        "libggml-cpu-x64.so",
-        "libggml-cpu-zen4.so",
-        "libggml-cuda.so",
-        "libggml.so.0",
-        "runtime.json"
-      ],
-      "contents": {
-        "ace-server": "4e25c90852da0ab710018f0403a9bccb1481e13233a788f12dec1e25b1cf3c75",
-        "libggml-base.so.0": "ffe27b76bf954eed79190a89b6b156adcc1cdb0348cb4d142313abf14ec371cd",
-        "libggml-cpu-alderlake.so": "47c650799488ee97b1b7aecbb6aae13291fa192a9a676d90e809e4cdf3e14a80",
-        "libggml-cpu-cannonlake.so": "abb03e8328eac6b4111ff5875e526a7409236bc96da59ec7bb24154c8b3711d0",
-        "libggml-cpu-cascadelake.so": "2726cec1e71e3de6d45eac274aa606f6710a6a22d22dc1b943a548013063e96b",
-        "libggml-cpu-cooperlake.so": "922822db399fbae28cf95a77bdf901020b327e72044281126d763689fad5ad72",
-        "libggml-cpu-haswell.so": "373c349bc11ea348d17981afb8fd5d75a142dc00957a59e593d0ba50690d8267",
-        "libggml-cpu-icelake.so": "e7b048682210a6fddb9772810e33d5827a75e94109ddced82da0705333e857cc",
-        "libggml-cpu-ivybridge.so": "3c62f02ccd71b51955b2b2ffcd087267446c42a71e1cce35c450fd2fb384dacd",
-        "libggml-cpu-piledriver.so": "28f579d9db3db31024dee1bd7e829f005294a5e26560bd4f68e3d3459ec93860",
-        "libggml-cpu-sandybridge.so": "859cced7b0dbea077523ae6eac9c05a6b2be52eebc9cb8e6b954c5b180d4dcf6",
-        "libggml-cpu-sapphirerapids.so": "e3e94c7c84f31e1445bf3c2f08ab26dcc6629a78bb82c1bd3ede5964c74f0168",
-        "libggml-cpu-skylakex.so": "6b879c715f32c0bdf8927c27fa0c92f12ad789c14a06f27d322d07cd149cd360",
-        "libggml-cpu-sse42.so": "f1421fa3a3cbb6f6ec27c2e5d3f6722734d799b55c025674103e20f5387c3263",
-        "libggml-cpu-x64.so": "8bbaefa2c5cd0ffdca9cfcf983fcfecf06c03217745bacf712dfec39fc94010b",
-        "libggml-cpu-zen4.so": "dec7e40787275bfe0460b095d58fa11d3aa3a057bfcebe37fd4c55f41bb0e12b",
-        "libggml-cuda.so": "5a26225142876748ccf0d716a46b1e92361d7ac29060609dcd42040d2806869c",
-        "libggml.so.0": "c30c9248d4a8f0b42508c9139d1db59c5ca9a1ef4bdb51792abc311cd23d0a30",
-        "runtime.json": "f7f817688817bf317cf74c9fc94355eea85daf5ec1385cfcebc12762f1c5a2ca"
-      }
-    },
-    "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12": {
-      "kind": "runtime",
-      "label": "HOT-Step d8a79c3e linux-x86_64-cuda12",
-      "bytes": 163480084,
-      "sha256": "4f3a3bd335c667fa52abf58460747548302a141d0152fa8d54c1572ce4f52c2f",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-linux-x64-cuda12.tar.gz",
-      "path": "hotstep-server-d8a79c3e-linux-x64-cuda12.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12",
-      "marker": "ace-server",
-      "pick": [
-        "ace-server",
+        "libggml-base.so.0.29.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1254,42 +1249,56 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-cuda.so",
+        "libggml.so.0.29.0",
         "libggml.so.0",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "ace-server": "cb26d598d9d9c4a3431a817a217a3803aeb3008db2b15e9508b9e5167818a548",
-        "libggml-base.so.0": "ffe27b76bf954eed79190a89b6b156adcc1cdb0348cb4d142313abf14ec371cd",
-        "libggml-cpu-alderlake.so": "47c650799488ee97b1b7aecbb6aae13291fa192a9a676d90e809e4cdf3e14a80",
-        "libggml-cpu-cannonlake.so": "abb03e8328eac6b4111ff5875e526a7409236bc96da59ec7bb24154c8b3711d0",
-        "libggml-cpu-cascadelake.so": "2726cec1e71e3de6d45eac274aa606f6710a6a22d22dc1b943a548013063e96b",
-        "libggml-cpu-cooperlake.so": "922822db399fbae28cf95a77bdf901020b327e72044281126d763689fad5ad72",
-        "libggml-cpu-haswell.so": "373c349bc11ea348d17981afb8fd5d75a142dc00957a59e593d0ba50690d8267",
-        "libggml-cpu-icelake.so": "e7b048682210a6fddb9772810e33d5827a75e94109ddced82da0705333e857cc",
-        "libggml-cpu-ivybridge.so": "3c62f02ccd71b51955b2b2ffcd087267446c42a71e1cce35c450fd2fb384dacd",
-        "libggml-cpu-piledriver.so": "28f579d9db3db31024dee1bd7e829f005294a5e26560bd4f68e3d3459ec93860",
-        "libggml-cpu-sandybridge.so": "859cced7b0dbea077523ae6eac9c05a6b2be52eebc9cb8e6b954c5b180d4dcf6",
-        "libggml-cpu-sapphirerapids.so": "e3e94c7c84f31e1445bf3c2f08ab26dcc6629a78bb82c1bd3ede5964c74f0168",
-        "libggml-cpu-skylakex.so": "6b879c715f32c0bdf8927c27fa0c92f12ad789c14a06f27d322d07cd149cd360",
-        "libggml-cpu-sse42.so": "f1421fa3a3cbb6f6ec27c2e5d3f6722734d799b55c025674103e20f5387c3263",
-        "libggml-cpu-x64.so": "8bbaefa2c5cd0ffdca9cfcf983fcfecf06c03217745bacf712dfec39fc94010b",
-        "libggml-cpu-zen4.so": "dec7e40787275bfe0460b095d58fa11d3aa3a057bfcebe37fd4c55f41bb0e12b",
-        "libggml-cuda.so": "12997bc70a0ee652139afb01d9acc3e5ca72da6c673e403e25f4bfe5b79270cd",
-        "libggml.so.0": "c30c9248d4a8f0b42508c9139d1db59c5ca9a1ef4bdb51792abc311cd23d0a30",
-        "runtime.json": "3e39570726df565ac146160a3ccd6fde180797bcb90acd994a3c20f23ca3ac8f"
+        "ace-server": "94c2dbe4a27c44657b562698e361165a671d79748c6933f232551747e699850b",
+        "libggml-base.so.0.29.0": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml-base.so.0": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml-cpu-alderlake.so": "7377f5e2ef2fb8f705d7434e7eefd0cf224f31099ed56425f2ae3c8b46c706e9",
+        "libggml-cpu-cannonlake.so": "82f9d7b1d574d81543813133045ab7aaaf4aa26c212e0bb86acf645dce9ba664",
+        "libggml-cpu-cascadelake.so": "d85b44002dc085c2ceb5aa03c43b587195e3b8212faa8ce3f59ad54e80d6ed37",
+        "libggml-cpu-cooperlake.so": "c182ec892d1d35f77ce5e23e3cc161b1468244aff7f9b5edd16cd0cba6e235d9",
+        "libggml-cpu-haswell.so": "1ed93b6c6e9d166d34ee64eb00fa8554ba4c6697a47aa92ad4f11faa2d5979bf",
+        "libggml-cpu-icelake.so": "b98aa9c3d3ecb4cda419b1273872b632cf9f1e9802f280554546b3039571f6de",
+        "libggml-cpu-ivybridge.so": "bcfb6afc6e06202f65b5887ac872f06857318e518dfd131812322ccda700bd53",
+        "libggml-cpu-piledriver.so": "08af3ab461e977e411db4f57743012380ff9ff028b894ac071ecc0145a3e81f2",
+        "libggml-cpu-sandybridge.so": "7ddfee60ee53e2ca45539231603fa44c1785d31e83ad14e5936d89a08b91c7e2",
+        "libggml-cpu-sapphirerapids.so": "98a7057f75015eacd6a15fe6c308e89049486f5e0c381a59558cf08cc50bceb0",
+        "libggml-cpu-skylakex.so": "2a4a8adca75d3357388e94f12f224cfdb12024b16f1a93b1dd441af3b836edbc",
+        "libggml-cpu-sse42.so": "dbb2044952ae8798fa5739ceb79f6edb0356e93785af83f4be65899bf094dea7",
+        "libggml-cpu-x64.so": "29731d1868d4e2c6bc0757dcb318443975344c0e1c51e902df31011094af88d7",
+        "libggml-cpu-zen4.so": "036f777af7681df687fe7b0b56322da9516ce0d794b8e5be7d16bcdc1562313b",
+        "libggml-cuda.so": "4aef6b472f4a506e1295959ab3104bd2ef2264f2e470be01926f1935afe77030",
+        "libggml.so.0.29.0": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874",
+        "libggml.so.0": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874",
+        "runtime.json": "df8ff95af47242038090b0597a0c47cc1aec691e42d2c3dc7a12ca1d8b53cbe5",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml.so": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874"
       }
     },
-    "recipe-hotstep-d8a79c3e-linux-x86_64-cuda13": {
+    "recipe-hotstep-b31997c1-linux-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e linux-x86_64-cuda13",
-      "bytes": 130284742,
-      "sha256": "c117b672cf8667ffbcaeee5fdeff6587badcea4ba359835a364e542a921e8090",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-linux-x64-cuda13.tar.gz",
-      "path": "hotstep-server-d8a79c3e-linux-x64-cuda13.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-linux-x86_64-cuda13",
+      "label": "HOT-Step b31997c1 linux-x86_64-cuda12",
+      "bytes": 163985778,
+      "sha256": "db439e3ef1dcd9b70147ec01d1683487280dd0ee1837eb14598a4e617413908e",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-linux-x64-cuda12.tar.gz",
+      "path": "hotstep-server-b31997c1-linux-x64-cuda12.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-linux-x86_64-cuda12",
       "marker": "ace-server",
       "pick": [
         "ace-server",
+        "libggml-base.so.0.29.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1306,42 +1315,122 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-cuda.so",
+        "libggml.so.0.29.0",
         "libggml.so.0",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "ace-server": "cb26d598d9d9c4a3431a817a217a3803aeb3008db2b15e9508b9e5167818a548",
-        "libggml-base.so.0": "ffe27b76bf954eed79190a89b6b156adcc1cdb0348cb4d142313abf14ec371cd",
-        "libggml-cpu-alderlake.so": "47c650799488ee97b1b7aecbb6aae13291fa192a9a676d90e809e4cdf3e14a80",
-        "libggml-cpu-cannonlake.so": "abb03e8328eac6b4111ff5875e526a7409236bc96da59ec7bb24154c8b3711d0",
-        "libggml-cpu-cascadelake.so": "2726cec1e71e3de6d45eac274aa606f6710a6a22d22dc1b943a548013063e96b",
-        "libggml-cpu-cooperlake.so": "922822db399fbae28cf95a77bdf901020b327e72044281126d763689fad5ad72",
-        "libggml-cpu-haswell.so": "373c349bc11ea348d17981afb8fd5d75a142dc00957a59e593d0ba50690d8267",
-        "libggml-cpu-icelake.so": "e7b048682210a6fddb9772810e33d5827a75e94109ddced82da0705333e857cc",
-        "libggml-cpu-ivybridge.so": "3c62f02ccd71b51955b2b2ffcd087267446c42a71e1cce35c450fd2fb384dacd",
-        "libggml-cpu-piledriver.so": "28f579d9db3db31024dee1bd7e829f005294a5e26560bd4f68e3d3459ec93860",
-        "libggml-cpu-sandybridge.so": "859cced7b0dbea077523ae6eac9c05a6b2be52eebc9cb8e6b954c5b180d4dcf6",
-        "libggml-cpu-sapphirerapids.so": "e3e94c7c84f31e1445bf3c2f08ab26dcc6629a78bb82c1bd3ede5964c74f0168",
-        "libggml-cpu-skylakex.so": "6b879c715f32c0bdf8927c27fa0c92f12ad789c14a06f27d322d07cd149cd360",
-        "libggml-cpu-sse42.so": "f1421fa3a3cbb6f6ec27c2e5d3f6722734d799b55c025674103e20f5387c3263",
-        "libggml-cpu-x64.so": "8bbaefa2c5cd0ffdca9cfcf983fcfecf06c03217745bacf712dfec39fc94010b",
-        "libggml-cpu-zen4.so": "dec7e40787275bfe0460b095d58fa11d3aa3a057bfcebe37fd4c55f41bb0e12b",
-        "libggml-cuda.so": "3982030667d95ffd5d5ff8ba8b5c818aed8384c56d43d7ec96a570eaaf804282",
-        "libggml.so.0": "c30c9248d4a8f0b42508c9139d1db59c5ca9a1ef4bdb51792abc311cd23d0a30",
-        "runtime.json": "594f9630a64ab05f43a6616510ad5015a44c370a9316e616455c3fa1be87f1f0"
+        "ace-server": "65d52192c1783c7b5fb762fcdc1300a6bcd8fd17a954c7652a37db2ed9b9502e",
+        "libggml-base.so.0.29.0": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml-base.so.0": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml-cpu-alderlake.so": "7377f5e2ef2fb8f705d7434e7eefd0cf224f31099ed56425f2ae3c8b46c706e9",
+        "libggml-cpu-cannonlake.so": "82f9d7b1d574d81543813133045ab7aaaf4aa26c212e0bb86acf645dce9ba664",
+        "libggml-cpu-cascadelake.so": "d85b44002dc085c2ceb5aa03c43b587195e3b8212faa8ce3f59ad54e80d6ed37",
+        "libggml-cpu-cooperlake.so": "c182ec892d1d35f77ce5e23e3cc161b1468244aff7f9b5edd16cd0cba6e235d9",
+        "libggml-cpu-haswell.so": "1ed93b6c6e9d166d34ee64eb00fa8554ba4c6697a47aa92ad4f11faa2d5979bf",
+        "libggml-cpu-icelake.so": "b98aa9c3d3ecb4cda419b1273872b632cf9f1e9802f280554546b3039571f6de",
+        "libggml-cpu-ivybridge.so": "bcfb6afc6e06202f65b5887ac872f06857318e518dfd131812322ccda700bd53",
+        "libggml-cpu-piledriver.so": "08af3ab461e977e411db4f57743012380ff9ff028b894ac071ecc0145a3e81f2",
+        "libggml-cpu-sandybridge.so": "7ddfee60ee53e2ca45539231603fa44c1785d31e83ad14e5936d89a08b91c7e2",
+        "libggml-cpu-sapphirerapids.so": "98a7057f75015eacd6a15fe6c308e89049486f5e0c381a59558cf08cc50bceb0",
+        "libggml-cpu-skylakex.so": "2a4a8adca75d3357388e94f12f224cfdb12024b16f1a93b1dd441af3b836edbc",
+        "libggml-cpu-sse42.so": "dbb2044952ae8798fa5739ceb79f6edb0356e93785af83f4be65899bf094dea7",
+        "libggml-cpu-x64.so": "29731d1868d4e2c6bc0757dcb318443975344c0e1c51e902df31011094af88d7",
+        "libggml-cpu-zen4.so": "036f777af7681df687fe7b0b56322da9516ce0d794b8e5be7d16bcdc1562313b",
+        "libggml-cuda.so": "92d10407ef87c8c1d5fd29350a681a8508064911e784b3903ead2e3a95c88152",
+        "libggml.so.0.29.0": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874",
+        "libggml.so.0": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874",
+        "runtime.json": "287f317dd94c42813898566ff3449dbd25b1cff438a30d11a9fed50f84f864e2",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "ad0b6b443b450f59af6fe3422e77a747b88b2907e36b2cde24beae6e04fd1414",
+        "libggml.so": "23ca1fcc52688c4310c77c3232fb2977e66cf4f08a21e238455ba4a2d5dbb874"
       }
     },
-    "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan": {
+    "recipe-hotstep-b31997c1-linux-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e linux-x86_64-vulkan",
-      "bytes": 25159227,
-      "sha256": "c8b3926791576fb39276dd112f58adfe2c217fdb4bc67a0b06bc0f7ced2ec03c",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-linux-x64-vulkan.tar.gz",
-      "path": "hotstep-server-d8a79c3e-linux-x64-vulkan.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan",
+      "label": "HOT-Step b31997c1 linux-x86_64-cuda13",
+      "bytes": 130901948,
+      "sha256": "092b04bd892d8d47ddf7edf3b8c6ebdfe84e2677ead0d226764a394563532e8c",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-linux-x64-cuda13.tar.gz",
+      "path": "hotstep-server-b31997c1-linux-x64-cuda13.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-linux-x86_64-cuda13",
       "marker": "ace-server",
       "pick": [
         "ace-server",
+        "libggml-base.so.0.29.0",
+        "libggml-base.so.0",
+        "libggml-cpu-alderlake.so",
+        "libggml-cpu-cannonlake.so",
+        "libggml-cpu-cascadelake.so",
+        "libggml-cpu-cooperlake.so",
+        "libggml-cpu-haswell.so",
+        "libggml-cpu-icelake.so",
+        "libggml-cpu-ivybridge.so",
+        "libggml-cpu-piledriver.so",
+        "libggml-cpu-sandybridge.so",
+        "libggml-cpu-sapphirerapids.so",
+        "libggml-cpu-skylakex.so",
+        "libggml-cpu-sse42.so",
+        "libggml-cpu-x64.so",
+        "libggml-cpu-zen4.so",
+        "libggml-cuda.so",
+        "libggml.so.0.29.0",
+        "libggml.so.0",
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
+      ],
+      "contents": {
+        "ace-server": "6c33650c4b4c203183cc471b1fd49507e056dc01c25a5a6d8974f5688a97d089",
+        "libggml-base.so.0.29.0": "2206eb2c5a88e3ccc0d2d45a32eff43afc8e9b714edb4eda962a3018e93146e2",
+        "libggml-base.so.0": "2206eb2c5a88e3ccc0d2d45a32eff43afc8e9b714edb4eda962a3018e93146e2",
+        "libggml-cpu-alderlake.so": "8636da27b433561927e22c5ecbae43d5dac170c2d92fcd3a84161673d4a46a0e",
+        "libggml-cpu-cannonlake.so": "cf575724d79388d90a0f0dc8e901438b57c0dc7a90ce969ff06d09b19d7841a3",
+        "libggml-cpu-cascadelake.so": "f98c38247dae27aeba47c4369e5a6e5ffdaa984597a88bb41277fc464112e4b5",
+        "libggml-cpu-cooperlake.so": "aa229044b88f36d2203edeccc3bfd2f2475bb67c4aa3b0d8c5030a1dd2166a1a",
+        "libggml-cpu-haswell.so": "b5d630fa363793d583cc16a3f93d75c4792f646400e08bbdd23c2d88fee97539",
+        "libggml-cpu-icelake.so": "ae753473144345d274fb33e5dbd13b1c347bfd47f58085cd155ec00efd8dee2a",
+        "libggml-cpu-ivybridge.so": "369b52c29ab1c343cba75d58ee3f2606c24d145dc799f563a9bc5d5161fe25ef",
+        "libggml-cpu-piledriver.so": "96839f45287b1590506ab059a8145f5786d1a060f9dfec0cf65be8294370f9d2",
+        "libggml-cpu-sandybridge.so": "dd3ec28573b979c4e46aa95a3451a7859dc6c65c01f2c35b0517beb3c715a8f4",
+        "libggml-cpu-sapphirerapids.so": "4f5cb96ce3f592609d1be284260e486b1b3bf0947606a32c43db77246c547be4",
+        "libggml-cpu-skylakex.so": "91c648bb260e21cd448e7a6307c0284937feca738c0742997493bd1b44fab627",
+        "libggml-cpu-sse42.so": "36cf246c7312c101fe6286b96e8fd49a416db41aeb58ae16b308ab42b13e9c96",
+        "libggml-cpu-x64.so": "aa15d9d04bcb2912bd3dc37d10ffdb79c0fe2a554da6c96ca2590455436e4305",
+        "libggml-cpu-zen4.so": "e398aeb023a82f52cfaadbf8acf848a6638ae4c1a9e3e1d2cee40f2b1d885cd3",
+        "libggml-cuda.so": "82436c6ae992fa1b6d7c384ecbb601b28427668f982041f0a78147744ee55987",
+        "libggml.so.0.29.0": "8a88b62185755ec6a7adbe80a05b474f79fdcd488f560a7454b32cebe326dae0",
+        "libggml.so.0": "8a88b62185755ec6a7adbe80a05b474f79fdcd488f560a7454b32cebe326dae0",
+        "runtime.json": "b31e339a96dfe560bd3b274d3b5906d8a566255129a0fb3323375a407317e463",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "2206eb2c5a88e3ccc0d2d45a32eff43afc8e9b714edb4eda962a3018e93146e2",
+        "libggml.so": "8a88b62185755ec6a7adbe80a05b474f79fdcd488f560a7454b32cebe326dae0"
+      }
+    },
+    "recipe-hotstep-b31997c1-linux-x86_64-vulkan": {
+      "kind": "runtime",
+      "label": "HOT-Step b31997c1 linux-x86_64-vulkan",
+      "bytes": 25367864,
+      "sha256": "732de3c95dc29de6505b0733eb4117fc9df4ccf9b55b1a251d607923fc7ff312",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-linux-x64-vulkan.tar.gz",
+      "path": "hotstep-server-b31997c1-linux-x64-vulkan.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-linux-x86_64-vulkan",
+      "marker": "ace-server",
+      "pick": [
+        "ace-server",
+        "libggml-base.so.0.29.0",
         "libggml-base.so.0",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1358,42 +1447,56 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-vulkan.so",
+        "libggml.so.0.29.0",
         "libggml.so.0",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "ace-server": "cb26d598d9d9c4a3431a817a217a3803aeb3008db2b15e9508b9e5167818a548",
-        "libggml-base.so.0": "ffe27b76bf954eed79190a89b6b156adcc1cdb0348cb4d142313abf14ec371cd",
-        "libggml-cpu-alderlake.so": "47c650799488ee97b1b7aecbb6aae13291fa192a9a676d90e809e4cdf3e14a80",
-        "libggml-cpu-cannonlake.so": "abb03e8328eac6b4111ff5875e526a7409236bc96da59ec7bb24154c8b3711d0",
-        "libggml-cpu-cascadelake.so": "2726cec1e71e3de6d45eac274aa606f6710a6a22d22dc1b943a548013063e96b",
-        "libggml-cpu-cooperlake.so": "922822db399fbae28cf95a77bdf901020b327e72044281126d763689fad5ad72",
-        "libggml-cpu-haswell.so": "373c349bc11ea348d17981afb8fd5d75a142dc00957a59e593d0ba50690d8267",
-        "libggml-cpu-icelake.so": "e7b048682210a6fddb9772810e33d5827a75e94109ddced82da0705333e857cc",
-        "libggml-cpu-ivybridge.so": "3c62f02ccd71b51955b2b2ffcd087267446c42a71e1cce35c450fd2fb384dacd",
-        "libggml-cpu-piledriver.so": "28f579d9db3db31024dee1bd7e829f005294a5e26560bd4f68e3d3459ec93860",
-        "libggml-cpu-sandybridge.so": "859cced7b0dbea077523ae6eac9c05a6b2be52eebc9cb8e6b954c5b180d4dcf6",
-        "libggml-cpu-sapphirerapids.so": "e3e94c7c84f31e1445bf3c2f08ab26dcc6629a78bb82c1bd3ede5964c74f0168",
-        "libggml-cpu-skylakex.so": "6b879c715f32c0bdf8927c27fa0c92f12ad789c14a06f27d322d07cd149cd360",
-        "libggml-cpu-sse42.so": "f1421fa3a3cbb6f6ec27c2e5d3f6722734d799b55c025674103e20f5387c3263",
-        "libggml-cpu-x64.so": "8bbaefa2c5cd0ffdca9cfcf983fcfecf06c03217745bacf712dfec39fc94010b",
-        "libggml-cpu-zen4.so": "dec7e40787275bfe0460b095d58fa11d3aa3a057bfcebe37fd4c55f41bb0e12b",
-        "libggml-vulkan.so": "465544ad342035646de3009987061c7e9e14b78cd6ebc162dcf06a7b5dd43842",
-        "libggml.so.0": "c30c9248d4a8f0b42508c9139d1db59c5ca9a1ef4bdb51792abc311cd23d0a30",
-        "runtime.json": "b24e7b5108e51d9cc868d53876083fff923ac366c70f3610679f6b1f10307f9a"
+        "ace-server": "c7004fad5824f82c24c522f04273d9a3e14e62618474546f9ea7b5a1b3b40e54",
+        "libggml-base.so.0.29.0": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml-base.so.0": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml-cpu-alderlake.so": "a3c3f17e3e0697cae97020114e4a5b579725fd5cb5e17de1d6875a01e820c678",
+        "libggml-cpu-cannonlake.so": "2711fd2041222291c64c8e5100e41b672c6afc85bfd123844a15019f39a61b94",
+        "libggml-cpu-cascadelake.so": "9821de36a4f08564cc54ad0582df1ce69b24eed6c5401e18c35346b77442df4b",
+        "libggml-cpu-cooperlake.so": "b6f5b8c036e0e78668ef58124e172a7acbd86b7e40a345df7e85ea9da69f4d66",
+        "libggml-cpu-haswell.so": "d1dee855f261f36db301ca6a8ded75cead29be66431965647b289ac2f0786daa",
+        "libggml-cpu-icelake.so": "082b603d763ae733750434191a271eb02fdb15566c9ba09a2cad0f12f38f8042",
+        "libggml-cpu-ivybridge.so": "a657e4ce9006949b2689e781d765535772bc081381e47794227e3261a40a7357",
+        "libggml-cpu-piledriver.so": "c21cceee7ba40b0bac426031644ad40c519a866e6fbc7cd3cf06419555481036",
+        "libggml-cpu-sandybridge.so": "147a68a8328cb30c09b052459a7080a9e6f4ac4a1feabd4b80a5362e3c5f65a1",
+        "libggml-cpu-sapphirerapids.so": "38536bd3567f8a513d2f83c5a3e419abf62ab7c42e0ea741b0fd74f53f161837",
+        "libggml-cpu-skylakex.so": "50e731b5bf2b154c73513b18943c29bf44c225df02877be4c8cacc8345174eff",
+        "libggml-cpu-sse42.so": "dd7985173faa461a69b7b406ef634e65d1345c2e657533b4aaefb88aef31cd44",
+        "libggml-cpu-x64.so": "729adc4c8af65fbe0dfde80cbff387259e22ac1e06ccaddd5865fe8f6d5c059b",
+        "libggml-cpu-zen4.so": "6c587290618281198cfb90b34d4e52d7c53461770914afee965dafd670f5ebc4",
+        "libggml-vulkan.so": "fcae9f8c03033e7b90695a48aa597c66e2a4aa8ab769d379da0d2c7d89d944d8",
+        "libggml.so.0.29.0": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02",
+        "libggml.so.0": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02",
+        "runtime.json": "e301eb76d02457a45155013e27dbd4af14f2a062277a4c9455f8bd1e306389ed",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "0b109c9054a37d31d730a2559cd7e2d928a21fb1ce86ca03b1fb47b2869672de",
+        "libggml.so": "cbbf32e1c7695c19b4e2a2da3bb011d3001dd2ba2643e205e4eeda7fb9e9ab02"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu": {
+    "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc linux-x86_64-cpu",
-      "bytes": 9437041,
-      "sha256": "d94b2958754a36aeb3697897bc7c256eca1278d94eea66285901af03cb193f30",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-linux-x64-cpu.tar.gz",
-      "path": "acemusic-server-8f5717dc-linux-x64-cpu.tar.gz",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu",
+      "label": "Serveurperso acemusic.cpp bec15d1a linux-x86_64-cpu",
+      "bytes": 9503457,
+      "sha256": "82387b3820c432c487ec3c09aba6ebe399ec2cdd6c3f6e7b7a65d68c231d5ed6",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-linux-x64-cpu.tar.gz",
+      "path": "acemusic-server-bec15d1a-linux-x64-cpu.tar.gz",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu",
       "marker": "am-server",
       "pick": [
         "am-server",
+        "libggml-base.so.1.2.0",
         "libggml-base.so.1",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1409,93 +1512,53 @@
         "libggml-cpu-sse42.so",
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
+        "libggml.so.1.2.0",
         "libggml.so.1",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "am-server": "488867a91686be6ee9e2b01cad501cd6a02c6d2518be21f9f963003592616386",
-        "libggml-base.so.1": "b6394ee2a6170713ac364daaad30dfbd0af9dc0131a3a5f1734ff04a3d32337e",
-        "libggml-cpu-alderlake.so": "ea7cb9212aaa03278243d389e93490bfd36fb508814f3d21be1ae64e8f6472fb",
-        "libggml-cpu-cannonlake.so": "b1f72fa98a3a3ce022c2f0bd6d8ba315e6447cd4d8a372ac0c517380b5147dae",
-        "libggml-cpu-cascadelake.so": "fa9f6973c03e179ff9ae646a2e2db515b8fb2ed0b55803154cb70323a2c4f7cb",
-        "libggml-cpu-cooperlake.so": "148d7fd6e972b1f991553d76d980bc8c3a42b2d0e3da35bdfd2ff2c371570626",
-        "libggml-cpu-haswell.so": "dfb0cf1b55f41d586194c45f302a98ed99018f09295f295f6f472aa0bf150cd2",
-        "libggml-cpu-icelake.so": "e8def53c85ca1be11ba01831fdadcdbb9b90f37bde2e55c198fb08f7d39f10f3",
-        "libggml-cpu-ivybridge.so": "89e6a12fdaaf0c85477a02d4142c2023cc35ce92b7db52429fe00d13102a7840",
-        "libggml-cpu-piledriver.so": "3fb35b85b8ab5aead8f415e7ed6f13709fa9f2df8d37f27189effa5ca29df16c",
-        "libggml-cpu-sandybridge.so": "35306d0f3b77b6a8b67ff472981ae8370408b205c2b8488924ad2d697acd4e53",
-        "libggml-cpu-sapphirerapids.so": "d2bc9ef6a61b503b87d59ab55fa44c2ed3926a67807f90b72878ddb4cd1c2ea5",
-        "libggml-cpu-skylakex.so": "1a1999e1b4eef16137f2c793d8240fd1110a252a3915b00ae856b19d26c88bc6",
-        "libggml-cpu-sse42.so": "4091ce6a98373bb5dca5690a7979885b0b83c7156b8359b50e12990a21f488bb",
-        "libggml-cpu-x64.so": "83395f072532f80093d02b1f584b30cc0dc43131d7c76f7eba4974ec3186946d",
-        "libggml-cpu-zen4.so": "6788d5a74cda6e2fd8385ed7743b707510c9953ad850650d0ae17950855e4e87",
-        "libggml.so.1": "387237e62f5f5f9bed0efa95e53af7192fd4946682f92869ce6b4bf7a13b3894",
-        "runtime.json": "fe9e10c2177e7533cbd09848634b75ca85ff954ee1359843dbc122a950077aad"
+        "am-server": "177b7e824923cf76ea45e5ca09c257864a07b4de25855b3d4c1f7608b322bc08",
+        "libggml-base.so.1.2.0": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml-base.so.1": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml-cpu-alderlake.so": "204b7b593758af4e58529a1f8d833d2bd3969b23b7769fde203c03ed84ccbfec",
+        "libggml-cpu-cannonlake.so": "3d9498dcaf8318d2a91553369ba8b942305fcf8e2cd7e06888763f3332d51d13",
+        "libggml-cpu-cascadelake.so": "e4fa75e364ae3a735452587d8d25f6c846b56775957fd7dc4cfa613eb2b79674",
+        "libggml-cpu-cooperlake.so": "c998cf1e170d5b30c269d8404a581e1eb4ff6ed3dd2e065136859c54f135b620",
+        "libggml-cpu-haswell.so": "da9d11bd65f48a0554dfc71cadd22da768a88afefcab78a548524d110a7c6159",
+        "libggml-cpu-icelake.so": "7ff2cd63ac14d40b80f52f016dd215684ce89baa54c98f4ef73f5c577a9f3320",
+        "libggml-cpu-ivybridge.so": "1ffcf75e9fb01e66348dfb6928123993ca0e59623722de2857c3dcaffc81cd55",
+        "libggml-cpu-piledriver.so": "186b8dd2ec777e997c9f23d5147135ae7bfe8b28661051569a3347d03ea3d22e",
+        "libggml-cpu-sandybridge.so": "730599e840fc8b3711679fa2cd64250e7153348be6dcede28be44008c51ad1e8",
+        "libggml-cpu-sapphirerapids.so": "d3effefcb647b6fa0c3358c5c3ef4ea9407ed27c6e1e5a84ea581d873d649481",
+        "libggml-cpu-skylakex.so": "94bf936006b813ba1dcf4c921cf66ae0f92b71c66d94486ff2fa305b805cb7f0",
+        "libggml-cpu-sse42.so": "8ede543638c30767c09c74bd41e476045fe0dc33ef6e04aa3fcac449626320ac",
+        "libggml-cpu-x64.so": "0c6fc0ddd623ad1607d9cb86bf906e14ccf0c0c8f31dc2b4c1d60e85ac6b9ef8",
+        "libggml-cpu-zen4.so": "2867808cb0661c968e7cab4bb57df6e5e14e76be9b2dbb23fdd4723e1b257160",
+        "libggml.so.1.2.0": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396",
+        "libggml.so.1": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396",
+        "runtime.json": "ceb497e666b9f49b29e62e796b74ec31f240fcd9c3d26463d476519cb14b6fb6",
+        "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml.so": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12": {
+    "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc linux-x86_64-cuda12",
-      "bytes": 214161590,
-      "sha256": "19ea356f20ca64e80ffdf7044a4d5573d6dd3a8567dae1901acc24e4129c98a0",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-linux-x64-cuda12.tar.gz",
-      "path": "acemusic-server-8f5717dc-linux-x64-cuda12.tar.gz",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12",
+      "label": "Serveurperso acemusic.cpp bec15d1a linux-x86_64-cuda12",
+      "bytes": 214212925,
+      "sha256": "1df64af564f220ce3a4f94746935c06dfaa6a569e9523d72180113a09c9e8a6e",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-linux-x64-cuda12.tar.gz",
+      "path": "acemusic-server-bec15d1a-linux-x64-cuda12.tar.gz",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12",
       "marker": "am-server",
       "pick": [
         "am-server",
-        "libggml-base.so.1",
-        "libggml-cpu-alderlake.so",
-        "libggml-cpu-cannonlake.so",
-        "libggml-cpu-cascadelake.so",
-        "libggml-cpu-cooperlake.so",
-        "libggml-cpu-haswell.so",
-        "libggml-cpu-icelake.so",
-        "libggml-cpu-ivybridge.so",
-        "libggml-cpu-piledriver.so",
-        "libggml-cpu-sandybridge.so",
-        "libggml-cpu-sapphirerapids.so",
-        "libggml-cpu-skylakex.so",
-        "libggml-cpu-sse42.so",
-        "libggml-cpu-x64.so",
-        "libggml-cpu-zen4.so",
-        "libggml-cuda.so",
-        "libggml.so.1",
-        "runtime.json"
-      ],
-      "contents": {
-        "am-server": "488867a91686be6ee9e2b01cad501cd6a02c6d2518be21f9f963003592616386",
-        "libggml-base.so.1": "b6394ee2a6170713ac364daaad30dfbd0af9dc0131a3a5f1734ff04a3d32337e",
-        "libggml-cpu-alderlake.so": "ea7cb9212aaa03278243d389e93490bfd36fb508814f3d21be1ae64e8f6472fb",
-        "libggml-cpu-cannonlake.so": "b1f72fa98a3a3ce022c2f0bd6d8ba315e6447cd4d8a372ac0c517380b5147dae",
-        "libggml-cpu-cascadelake.so": "fa9f6973c03e179ff9ae646a2e2db515b8fb2ed0b55803154cb70323a2c4f7cb",
-        "libggml-cpu-cooperlake.so": "148d7fd6e972b1f991553d76d980bc8c3a42b2d0e3da35bdfd2ff2c371570626",
-        "libggml-cpu-haswell.so": "dfb0cf1b55f41d586194c45f302a98ed99018f09295f295f6f472aa0bf150cd2",
-        "libggml-cpu-icelake.so": "e8def53c85ca1be11ba01831fdadcdbb9b90f37bde2e55c198fb08f7d39f10f3",
-        "libggml-cpu-ivybridge.so": "89e6a12fdaaf0c85477a02d4142c2023cc35ce92b7db52429fe00d13102a7840",
-        "libggml-cpu-piledriver.so": "3fb35b85b8ab5aead8f415e7ed6f13709fa9f2df8d37f27189effa5ca29df16c",
-        "libggml-cpu-sandybridge.so": "35306d0f3b77b6a8b67ff472981ae8370408b205c2b8488924ad2d697acd4e53",
-        "libggml-cpu-sapphirerapids.so": "d2bc9ef6a61b503b87d59ab55fa44c2ed3926a67807f90b72878ddb4cd1c2ea5",
-        "libggml-cpu-skylakex.so": "1a1999e1b4eef16137f2c793d8240fd1110a252a3915b00ae856b19d26c88bc6",
-        "libggml-cpu-sse42.so": "4091ce6a98373bb5dca5690a7979885b0b83c7156b8359b50e12990a21f488bb",
-        "libggml-cpu-x64.so": "83395f072532f80093d02b1f584b30cc0dc43131d7c76f7eba4974ec3186946d",
-        "libggml-cpu-zen4.so": "6788d5a74cda6e2fd8385ed7743b707510c9953ad850650d0ae17950855e4e87",
-        "libggml-cuda.so": "c57b21c8b9837819f343ff9e5d0d8253dad6c0dc0db51ae288058f9ae7ffd585",
-        "libggml.so.1": "387237e62f5f5f9bed0efa95e53af7192fd4946682f92869ce6b4bf7a13b3894",
-        "runtime.json": "167aab6697ea065d142276da6ac7a340f5e4a2673fa8c1f4da4eed95f60529ae"
-      }
-    },
-    "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13": {
-      "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc linux-x86_64-cuda13",
-      "bytes": 156609370,
-      "sha256": "946ce357374b4f651acc01c0e885cd54f4dbbaf7cd9b39669fe6ae902c4a8e6d",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-linux-x64-cuda13.tar.gz",
-      "path": "acemusic-server-8f5717dc-linux-x64-cuda13.tar.gz",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13",
-      "marker": "am-server",
-      "pick": [
-        "am-server",
+        "libggml-base.so.1.2.0",
         "libggml-base.so.1",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1512,42 +1575,118 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-cuda.so",
+        "libggml.so.1.2.0",
         "libggml.so.1",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "am-server": "488867a91686be6ee9e2b01cad501cd6a02c6d2518be21f9f963003592616386",
-        "libggml-base.so.1": "b6394ee2a6170713ac364daaad30dfbd0af9dc0131a3a5f1734ff04a3d32337e",
-        "libggml-cpu-alderlake.so": "ea7cb9212aaa03278243d389e93490bfd36fb508814f3d21be1ae64e8f6472fb",
-        "libggml-cpu-cannonlake.so": "b1f72fa98a3a3ce022c2f0bd6d8ba315e6447cd4d8a372ac0c517380b5147dae",
-        "libggml-cpu-cascadelake.so": "fa9f6973c03e179ff9ae646a2e2db515b8fb2ed0b55803154cb70323a2c4f7cb",
-        "libggml-cpu-cooperlake.so": "148d7fd6e972b1f991553d76d980bc8c3a42b2d0e3da35bdfd2ff2c371570626",
-        "libggml-cpu-haswell.so": "dfb0cf1b55f41d586194c45f302a98ed99018f09295f295f6f472aa0bf150cd2",
-        "libggml-cpu-icelake.so": "e8def53c85ca1be11ba01831fdadcdbb9b90f37bde2e55c198fb08f7d39f10f3",
-        "libggml-cpu-ivybridge.so": "89e6a12fdaaf0c85477a02d4142c2023cc35ce92b7db52429fe00d13102a7840",
-        "libggml-cpu-piledriver.so": "3fb35b85b8ab5aead8f415e7ed6f13709fa9f2df8d37f27189effa5ca29df16c",
-        "libggml-cpu-sandybridge.so": "35306d0f3b77b6a8b67ff472981ae8370408b205c2b8488924ad2d697acd4e53",
-        "libggml-cpu-sapphirerapids.so": "d2bc9ef6a61b503b87d59ab55fa44c2ed3926a67807f90b72878ddb4cd1c2ea5",
-        "libggml-cpu-skylakex.so": "1a1999e1b4eef16137f2c793d8240fd1110a252a3915b00ae856b19d26c88bc6",
-        "libggml-cpu-sse42.so": "4091ce6a98373bb5dca5690a7979885b0b83c7156b8359b50e12990a21f488bb",
-        "libggml-cpu-x64.so": "83395f072532f80093d02b1f584b30cc0dc43131d7c76f7eba4974ec3186946d",
-        "libggml-cpu-zen4.so": "6788d5a74cda6e2fd8385ed7743b707510c9953ad850650d0ae17950855e4e87",
-        "libggml-cuda.so": "e3ed3244e13a63b66dee8a36e6b38b8e7fc9142193bc1e95cf8a68019d909da6",
-        "libggml.so.1": "387237e62f5f5f9bed0efa95e53af7192fd4946682f92869ce6b4bf7a13b3894",
-        "runtime.json": "d4e936b4553df7bd8845786dea2cdb370ac6881aee0c3b8dd80bccd7200c0d24"
+        "am-server": "39a51c806b67f4a3ead0a72b361583fa86f6051485d933add40bb1b7a8931e16",
+        "libggml-base.so.1.2.0": "be0413723f64d924184259273f68b69b0ee592d0d9822aba1be6d40e8389f67d",
+        "libggml-base.so.1": "be0413723f64d924184259273f68b69b0ee592d0d9822aba1be6d40e8389f67d",
+        "libggml-cpu-alderlake.so": "dbdf7b62555a5007d5f478ad9e207c8e8d5f10d08a6b95f58fccee3c7a6de69e",
+        "libggml-cpu-cannonlake.so": "ec8ba67a6490baa9fb0ad7d6d5489d0dbb38c78dc7865bc9d05fe8600db4edeb",
+        "libggml-cpu-cascadelake.so": "20842e538571f8c2088a51a090780ca44b5f31b583d42ce85ca0b34758a2f56f",
+        "libggml-cpu-cooperlake.so": "65d214d764b9e7da033c493aebf45b3e9a58058f41d54cff9cf44e4419156b68",
+        "libggml-cpu-haswell.so": "5b79f4e89514fa843ffe4a790bccd65c70a9a85c5de3a9df0710a9e27d5df1e8",
+        "libggml-cpu-icelake.so": "96589665e082bae58d868e6c69f2ba0e9e7e6868b964bcea0c92dc7fb947f01c",
+        "libggml-cpu-ivybridge.so": "b283975f8e01d37f15aacc101435635c0a11c47e02ae0aaf5498e512037db705",
+        "libggml-cpu-piledriver.so": "23dca6b1cbd6ac4e48a532c7117e6022cf30a54e1622818af6c90daa1d679f9c",
+        "libggml-cpu-sandybridge.so": "64e92963b59c0e341c406e3721e91af74e3e449897d7f996706a4c05ee3fd124",
+        "libggml-cpu-sapphirerapids.so": "cb7757fb1dd1583584ab087043550c3af7b79c4081aab13945f3eb4efaab8cd5",
+        "libggml-cpu-skylakex.so": "95fb8053e9c180623539b19bc51a41e1dfe6a72c2653aae054641cecb219d3e4",
+        "libggml-cpu-sse42.so": "fea8a6bce8c7091a8b990845b323ca1a868fba56cf99108dd7b92fe669ba0f8c",
+        "libggml-cpu-x64.so": "bad2774ff5790070d36a41993b4ab366c18995b0ed8da4a6b4f6cf03a31f654d",
+        "libggml-cpu-zen4.so": "56d5ad4a80aedef6a72993ee7aff737e2fbf01195537d68dbc10a044d7d22ecc",
+        "libggml-cuda.so": "166b02bbbc10e104a4514d2916991a59b1869aa97dc8ad2484893569f1b7571f",
+        "libggml.so.1.2.0": "3175e5054b0a672c71898c4193004b3cc4282a6ec3bed48bba523b5ae4706c3f",
+        "libggml.so.1": "3175e5054b0a672c71898c4193004b3cc4282a6ec3bed48bba523b5ae4706c3f",
+        "runtime.json": "061556990145319a350e9e61c0a47fc67efe07b0ea6439e7d05b0209ffdfafa0",
+        "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "be0413723f64d924184259273f68b69b0ee592d0d9822aba1be6d40e8389f67d",
+        "libggml.so": "3175e5054b0a672c71898c4193004b3cc4282a6ec3bed48bba523b5ae4706c3f"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan": {
+    "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc linux-x86_64-vulkan",
-      "bytes": 22836532,
-      "sha256": "963710229f13bef6976c5782e566a5cb7d3a2d0b85ae2904dd88f476eb109ec7",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-linux-x64-vulkan.tar.gz",
-      "path": "acemusic-server-8f5717dc-linux-x64-vulkan.tar.gz",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan",
+      "label": "Serveurperso acemusic.cpp bec15d1a linux-x86_64-cuda13",
+      "bytes": 156878824,
+      "sha256": "286ec934ecd293ff6a784794dcdb484c9bc9758598e919a4ed5e86244e66502e",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-linux-x64-cuda13.tar.gz",
+      "path": "acemusic-server-bec15d1a-linux-x64-cuda13.tar.gz",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13",
       "marker": "am-server",
       "pick": [
         "am-server",
+        "libggml-base.so.1.2.0",
+        "libggml-base.so.1",
+        "libggml-cpu-alderlake.so",
+        "libggml-cpu-cannonlake.so",
+        "libggml-cpu-cascadelake.so",
+        "libggml-cpu-cooperlake.so",
+        "libggml-cpu-haswell.so",
+        "libggml-cpu-icelake.so",
+        "libggml-cpu-ivybridge.so",
+        "libggml-cpu-piledriver.so",
+        "libggml-cpu-sandybridge.so",
+        "libggml-cpu-sapphirerapids.so",
+        "libggml-cpu-skylakex.so",
+        "libggml-cpu-sse42.so",
+        "libggml-cpu-x64.so",
+        "libggml-cpu-zen4.so",
+        "libggml-cuda.so",
+        "libggml.so.1.2.0",
+        "libggml.so.1",
+        "runtime.json",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
+      ],
+      "contents": {
+        "am-server": "e458568c018d9aaee8cecd73e36680c93007931de8cd492f41304c6f9886df74",
+        "libggml-base.so.1.2.0": "38f18e52a8ea4f358402c99f9991230c7251797fd97a0a555c99c5c489bc41b1",
+        "libggml-base.so.1": "38f18e52a8ea4f358402c99f9991230c7251797fd97a0a555c99c5c489bc41b1",
+        "libggml-cpu-alderlake.so": "c5a149fe66b17a6f2c52cfa2dc210726d97d5c5d0543976a40ecd898f72a7468",
+        "libggml-cpu-cannonlake.so": "f759ad2fad3d2afa7fc34947468f4246f13563f371cf033b52c9caef18b5b700",
+        "libggml-cpu-cascadelake.so": "3f525fb2c080df5a4d1187b429ce78bf78fa754a1b083d5ad4a1eb866da053db",
+        "libggml-cpu-cooperlake.so": "93fd24e8788e2e3051bc498bd86c09fb57b0e11990f01f7c409e8ccbf906012d",
+        "libggml-cpu-haswell.so": "6decd23c978b92d29c5567e10a8997977d9ff4a0b94ccd52e571fd0d3c3f8ad8",
+        "libggml-cpu-icelake.so": "7d46c0183468d926444b431ff47607f21166e5cf85c6e10242ae76d73f00652b",
+        "libggml-cpu-ivybridge.so": "72b53cf8ddfabfa0d80e77eb7636c505a3ed44aaa330d9f4afddfde3b2279a5d",
+        "libggml-cpu-piledriver.so": "3502a63cd7cd1e8cc1af802b6850a7c181874e46f2ee589437050d0a7ac97393",
+        "libggml-cpu-sandybridge.so": "16b791faf28cbbcadd9fa6ed6b0855041474520c47c22e3dfc9d51b412fbad3f",
+        "libggml-cpu-sapphirerapids.so": "1c32a7560e1ebf3ca50fa86299e8ac810167bcc4a87252cfb84b1014057dff9b",
+        "libggml-cpu-skylakex.so": "24dd77f4df16795306fb385e80f5873ded97ff55c3f3f8f778a6b7d9225f41f3",
+        "libggml-cpu-sse42.so": "3e89c50e01c699d8d8990880b50429b7380f3225f819ae043faafc191d4f427e",
+        "libggml-cpu-x64.so": "c2ef2dad3cdbc751e60b9f37830ce06294200f950d9974cb75a16d4b91af8dd8",
+        "libggml-cpu-zen4.so": "81212f31e459e5c54a631c449a31f4784d9bb9924ff0ac4b36f8b71d6d24c9b7",
+        "libggml-cuda.so": "fec18754ef26d4589f725040fa2e048ad1f654e0d10993da64af9d5530b0910d",
+        "libggml.so.1.2.0": "ba65d5e8e7361ad51442035ca977f4dd012f3f438743f326e3be83104326c60c",
+        "libggml.so.1": "ba65d5e8e7361ad51442035ca977f4dd012f3f438743f326e3be83104326c60c",
+        "runtime.json": "e2ea491efe5620d87cf2720f2363f787eaf4ea94fb7e4e80b4ecb42fa0799bcc",
+        "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "38f18e52a8ea4f358402c99f9991230c7251797fd97a0a555c99c5c489bc41b1",
+        "libggml.so": "ba65d5e8e7361ad51442035ca977f4dd012f3f438743f326e3be83104326c60c"
+      }
+    },
+    "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan": {
+      "kind": "runtime",
+      "label": "Serveurperso acemusic.cpp bec15d1a linux-x86_64-vulkan",
+      "bytes": 22902465,
+      "sha256": "fb3a579f3808828979fc35ea7fad32875772392a8aa068efe69deec5ed5b7f49",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-linux-x64-vulkan.tar.gz",
+      "path": "acemusic-server-bec15d1a-linux-x64-vulkan.tar.gz",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan",
+      "marker": "am-server",
+      "pick": [
+        "am-server",
+        "libggml-base.so.1.2.0",
         "libggml-base.so.1",
         "libggml-cpu-alderlake.so",
         "libggml-cpu-cannonlake.so",
@@ -1564,81 +1703,104 @@
         "libggml-cpu-x64.so",
         "libggml-cpu-zen4.so",
         "libggml-vulkan.so",
+        "libggml.so.1.2.0",
         "libggml.so.1",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt",
+        "libggml-base.so",
+        "libggml.so"
       ],
       "contents": {
-        "am-server": "488867a91686be6ee9e2b01cad501cd6a02c6d2518be21f9f963003592616386",
-        "libggml-base.so.1": "b6394ee2a6170713ac364daaad30dfbd0af9dc0131a3a5f1734ff04a3d32337e",
-        "libggml-cpu-alderlake.so": "ea7cb9212aaa03278243d389e93490bfd36fb508814f3d21be1ae64e8f6472fb",
-        "libggml-cpu-cannonlake.so": "b1f72fa98a3a3ce022c2f0bd6d8ba315e6447cd4d8a372ac0c517380b5147dae",
-        "libggml-cpu-cascadelake.so": "fa9f6973c03e179ff9ae646a2e2db515b8fb2ed0b55803154cb70323a2c4f7cb",
-        "libggml-cpu-cooperlake.so": "148d7fd6e972b1f991553d76d980bc8c3a42b2d0e3da35bdfd2ff2c371570626",
-        "libggml-cpu-haswell.so": "dfb0cf1b55f41d586194c45f302a98ed99018f09295f295f6f472aa0bf150cd2",
-        "libggml-cpu-icelake.so": "e8def53c85ca1be11ba01831fdadcdbb9b90f37bde2e55c198fb08f7d39f10f3",
-        "libggml-cpu-ivybridge.so": "89e6a12fdaaf0c85477a02d4142c2023cc35ce92b7db52429fe00d13102a7840",
-        "libggml-cpu-piledriver.so": "3fb35b85b8ab5aead8f415e7ed6f13709fa9f2df8d37f27189effa5ca29df16c",
-        "libggml-cpu-sandybridge.so": "35306d0f3b77b6a8b67ff472981ae8370408b205c2b8488924ad2d697acd4e53",
-        "libggml-cpu-sapphirerapids.so": "d2bc9ef6a61b503b87d59ab55fa44c2ed3926a67807f90b72878ddb4cd1c2ea5",
-        "libggml-cpu-skylakex.so": "1a1999e1b4eef16137f2c793d8240fd1110a252a3915b00ae856b19d26c88bc6",
-        "libggml-cpu-sse42.so": "4091ce6a98373bb5dca5690a7979885b0b83c7156b8359b50e12990a21f488bb",
-        "libggml-cpu-x64.so": "83395f072532f80093d02b1f584b30cc0dc43131d7c76f7eba4974ec3186946d",
-        "libggml-cpu-zen4.so": "6788d5a74cda6e2fd8385ed7743b707510c9953ad850650d0ae17950855e4e87",
-        "libggml-vulkan.so": "84a53e88d91d8945691ce9a2499368ef127cc88449667cb31d957e05cf373bed",
-        "libggml.so.1": "387237e62f5f5f9bed0efa95e53af7192fd4946682f92869ce6b4bf7a13b3894",
-        "runtime.json": "2b20131ae9d92a7891ccb23996fa61459dc6c9b810f838b8f980a2d87af963b7"
+        "am-server": "177b7e824923cf76ea45e5ca09c257864a07b4de25855b3d4c1f7608b322bc08",
+        "libggml-base.so.1.2.0": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml-base.so.1": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml-cpu-alderlake.so": "204b7b593758af4e58529a1f8d833d2bd3969b23b7769fde203c03ed84ccbfec",
+        "libggml-cpu-cannonlake.so": "3d9498dcaf8318d2a91553369ba8b942305fcf8e2cd7e06888763f3332d51d13",
+        "libggml-cpu-cascadelake.so": "e4fa75e364ae3a735452587d8d25f6c846b56775957fd7dc4cfa613eb2b79674",
+        "libggml-cpu-cooperlake.so": "c998cf1e170d5b30c269d8404a581e1eb4ff6ed3dd2e065136859c54f135b620",
+        "libggml-cpu-haswell.so": "da9d11bd65f48a0554dfc71cadd22da768a88afefcab78a548524d110a7c6159",
+        "libggml-cpu-icelake.so": "7ff2cd63ac14d40b80f52f016dd215684ce89baa54c98f4ef73f5c577a9f3320",
+        "libggml-cpu-ivybridge.so": "1ffcf75e9fb01e66348dfb6928123993ca0e59623722de2857c3dcaffc81cd55",
+        "libggml-cpu-piledriver.so": "186b8dd2ec777e997c9f23d5147135ae7bfe8b28661051569a3347d03ea3d22e",
+        "libggml-cpu-sandybridge.so": "730599e840fc8b3711679fa2cd64250e7153348be6dcede28be44008c51ad1e8",
+        "libggml-cpu-sapphirerapids.so": "d3effefcb647b6fa0c3358c5c3ef4ea9407ed27c6e1e5a84ea581d873d649481",
+        "libggml-cpu-skylakex.so": "94bf936006b813ba1dcf4c921cf66ae0f92b71c66d94486ff2fa305b805cb7f0",
+        "libggml-cpu-sse42.so": "8ede543638c30767c09c74bd41e476045fe0dc33ef6e04aa3fcac449626320ac",
+        "libggml-cpu-x64.so": "0c6fc0ddd623ad1607d9cb86bf906e14ccf0c0c8f31dc2b4c1d60e85ac6b9ef8",
+        "libggml-cpu-zen4.so": "2867808cb0661c968e7cab4bb57df6e5e14e76be9b2dbb23fdd4723e1b257160",
+        "libggml-vulkan.so": "bc3c19fdf9bcc2ead3449e2a8d7d9d3e5b2e9bddc6b4e82b1950f19cf198e488",
+        "libggml.so.1.2.0": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396",
+        "libggml.so.1": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396",
+        "runtime.json": "93e8b55278ff873634c2139456257584680ba65e4724168d59444efdce3a360b",
+        "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+        "libggml-base.so": "bca8be2438391ce4ae43c67166b84f410aca1dc09d8191f2ef53406a63e67270",
+        "libggml.so": "090e71282e28c609f5bda04580e9da960060fab545a43799c187201d2de65396"
       }
     },
-    "recipe-acpp-a6aca20a-macos-aarch64-metal": {
+    "recipe-acpp-9ffd5b13-macos-aarch64-metal": {
       "kind": "runtime",
-      "label": "audio.cpp a6aca20a · macos-aarch64-metal",
-      "bytes": 23353378,
-      "sha256": "d777aa844c66da4fcab651f77fb0060dd5c826e2998b64461a99b7fb08bfd1b7",
-      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-macos-arm64-metal.tar.gz",
+      "label": "audio.cpp 9ffd5b13 · macos-aarch64-metal",
+      "bytes": 23212724,
+      "sha256": "4b47f58225504dc505a36ecf6ef5762d51167b1ee29e3fbece6d244f141efc3c",
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-9ffd5b13/audiocpp-server-macos-arm64-metal.tar.gz",
       "path": "audiocpp-server-macos-arm64-metal.tar.gz",
-      "unzip_into": "recipe-acpp-a6aca20a-macos-aarch64-metal",
+      "unzip_into": "recipe-acpp-9ffd5b13-macos-aarch64-metal",
       "marker": "audiocpp_server",
       "pick": [
-        "audiocpp_server"
+        "audiocpp_server",
+        "LICENSE"
       ],
       "contents": {
-        "audiocpp_server": "c03d4a0e9ef56bfc44a0075b0f5780a3f7b10d8a5b90d184fce5f77aab188a82"
+        "audiocpp_server": "ad47e3bf7443323930880981b22a735a95b9a90ba193427d6b774f53df2134c2",
+        "LICENSE": "b9523d48ad1651a1ad4d14764212cf224eea3dc350061e6cf701afd586610af7"
       }
     },
-    "recipe-hotstep-d8a79c3e-macos-aarch64-metal": {
+    "recipe-hotstep-b31997c1-macos-aarch64-metal": {
       "kind": "runtime",
-      "label": "HOT-Step d8a79c3e macos-aarch64-metal",
-      "bytes": 4933752,
-      "sha256": "f8e6978b2aa75f3806e8d5daa9bd4334c3ab9d6ddb828606f8cafaaca69dd7ef",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-macos-arm64-metal.tar.gz",
-      "path": "hotstep-server-d8a79c3e-macos-arm64-metal.tar.gz",
-      "unzip_into": "recipe-hotstep-d8a79c3e-macos-aarch64-metal",
+      "label": "HOT-Step b31997c1 macos-aarch64-metal",
+      "bytes": 5122133,
+      "sha256": "3bd1b19ac2b319f4cca1ab3840e64ea18ddb51f520a22783f4a7d6777ae16e91",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-b31997c1/hotstep-server-b31997c1-macos-arm64-metal.tar.gz",
+      "path": "hotstep-server-b31997c1-macos-arm64-metal.tar.gz",
+      "unzip_into": "recipe-hotstep-b31997c1-macos-aarch64-metal",
       "marker": "ace-server",
       "pick": [
         "ace-server",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-HOT-Step.txt",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt"
       ],
       "contents": {
-        "runtime.json": "56a783dd3813ef48ba910b27f3074630147eee3e0e04c8ebeeb58b2e3fa04ef7",
-        "ace-server": "6f51e737c11ceae770392f900e2c46c81d812232ed81507eb4d567bd686b5df8"
+        "ace-server": "e65ec18995aa6ffa81a2b00a84ee6da5c9a7832fb7376d4adc4fef439f20a98f",
+        "runtime.json": "5b22b6a6c13e0c932b4b25f3221ddcfa667e76431a63c1e5a6adcc12e0ef188f",
+        "LICENSE-HOT-Step.txt": "0af72fa8b2bd20a64c9d7253c3662a60cbcaae9779b828901745eb7495bfd65c",
+        "LICENSE-engine.txt": "43e5610846745c687f675badd848d769c8af0a671604efe45cb1466517fd3ddb",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
       }
     },
-    "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal": {
+    "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal": {
       "kind": "runtime",
-      "label": "Serveurperso acemusic.cpp 8f5717dc macos-aarch64-metal",
-      "bytes": 2761675,
-      "sha256": "0a023a375df986a0c06ad30a448092f4e30579b7a8d6382dda234ea12b8b6e36",
-      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-macos-arm64-metal.tar.gz",
-      "path": "acemusic-server-8f5717dc-macos-arm64-metal.tar.gz",
-      "unzip_into": "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal",
+      "label": "Serveurperso acemusic.cpp bec15d1a macos-aarch64-metal",
+      "bytes": 2820574,
+      "sha256": "4f9017e4f4a79315500fdc4800cf9ac1eee240c300f7fafe4625fb85bbc89ff7",
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-macos-arm64-metal.tar.gz",
+      "path": "acemusic-server-bec15d1a-macos-arm64-metal.tar.gz",
+      "unzip_into": "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal",
       "marker": "am-server",
       "pick": [
         "am-server",
-        "runtime.json"
+        "runtime.json",
+        "LICENSE-engine.txt",
+        "LICENSE-ggml.txt"
       ],
       "contents": {
-        "runtime.json": "c290a6db8b69ffc5bde1fe56a62d4a2c758a08357d6ef386689c09d8418cfbb3",
-        "am-server": "2628187e1738eab19f2bdf7ae8420d9af9d47666d02c356e542f37e20acc79a0"
+        "am-server": "c70f22f62e8a5c48d35a5193809e0f56b0eab022274316b93fbb1fc6076b6edf",
+        "runtime.json": "ff4cfa0a9a3838ed41463a6ac8fbfe8272ae7536c8dfe49b0d3b2d99edce8877",
+        "LICENSE-engine.txt": "993ee9d3ece53d6c6b120e02160684aed4586f35bf0a78efa0aeac71503ee5e9",
+        "LICENSE-ggml.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
       }
     }
   },
@@ -2308,31 +2470,31 @@
           "hf_queries": [],
           "runtimes": {
             "macos-aarch64-metal": [
-              "recipe-acpp-a6aca20a-macos-aarch64-metal"
+              "recipe-acpp-9ffd5b13-macos-aarch64-metal"
             ],
             "windows-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-windows-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-linux-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-linux-x86_64-vulkan"
             ]
           },
           "prompt_guide": {
@@ -2418,7 +2580,58 @@
               "de": "Erweitert: Cache und Decoder",
               "sl": "Napredno: predpomnilnik in dekoder"
             }
-          }
+          },
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "acpp_flash_score_v1": true
         }
       },
       {
@@ -3085,31 +3298,31 @@
           "hf_queries": [],
           "runtimes": {
             "macos-aarch64-metal": [
-              "recipe-acpp-a6aca20a-macos-aarch64-metal"
+              "recipe-acpp-9ffd5b13-macos-aarch64-metal"
             ],
             "windows-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-windows-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-linux-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-linux-x86_64-vulkan"
             ]
           },
           "prompt_guide": {
@@ -3195,7 +3408,58 @@
               "de": "Erweitert: Cache und Decoder",
               "sl": "Napredno: predpomnilnik in dekoder"
             }
-          }
+          },
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "acpp_flash_score_v1": true
         }
       },
       {
@@ -3862,31 +4126,31 @@
           "hf_queries": [],
           "runtimes": {
             "macos-aarch64-metal": [
-              "recipe-acpp-a6aca20a-macos-aarch64-metal"
+              "recipe-acpp-9ffd5b13-macos-aarch64-metal"
             ],
             "windows-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-windows-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-windows-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cpu"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda12"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acpp-a6aca20a-linux-x86_64-cuda13"
+              "recipe-acpp-9ffd5b13-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acpp-a6aca20a-linux-x86_64-vulkan"
+              "recipe-acpp-9ffd5b13-linux-x86_64-vulkan"
             ]
           },
           "prompt_guide": {
@@ -3972,7 +4236,58 @@
               "de": "Erweitert: Cache und Decoder",
               "sl": "Napredno: predpomnilnik in dekoder"
             }
-          }
+          },
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "acpp_flash_score_v1": true
         }
       }
     ],
@@ -4653,37 +4968,37 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cpu"
+              "recipe-hotstep-b31997c1-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12-volta"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cpu"
+              "recipe-hotstep-b31997c1-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12-volta"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
+              "recipe-hotstep-b31997c1-macos-aarch64-metal"
             ]
           },
           "shared_cuda": true,
@@ -4791,7 +5106,78 @@
               "sl": "Glasba"
             }
           },
-          "resident_peak_mb": 7603
+          "resident_peak_mb": 7603,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "hot_flash_score_v1": true,
+          "hissyfilter_control": {
+            "key": "hissy_strength",
+            "type": "number",
+            "control": "slider",
+            "label": {
+              "en": "Hissyfilter",
+              "ru": "Подавление шипения",
+              "zh": "嘶声抑制",
+              "ja": "ヒスノイズ抑制",
+              "ko": "히스 노이즈 억제",
+              "pt": "Redução de chiado",
+              "hu": "Sistergéscsökkentés",
+              "de": "Rauschunterdrückung",
+              "sl": "Dušenje šuma"
+            },
+            "default": 0,
+            "min": 0,
+            "max": 1.5,
+            "step": 0.05
+          }
         }
       },
       {
@@ -4838,7 +5224,7 @@
           "max_seconds": 600,
           "default_seconds": 120,
           "route": "flash",
-          "classic_server_revision": "d8a79c3e",
+          "classic_server_revision": "b31997c1",
           "classic_lyrics_guidance": true,
           "trainer": "flash-lm-train",
           "primary": "lm",
@@ -5472,37 +5858,37 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cpu"
+              "recipe-hotstep-b31997c1-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12-volta"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cpu"
+              "recipe-hotstep-b31997c1-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12-volta"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
+              "recipe-hotstep-b31997c1-macos-aarch64-metal"
             ]
           },
           "default_for_family": false,
@@ -5611,7 +5997,78 @@
               "sl": "Glasba"
             }
           },
-          "resident_peak_mb": 9450
+          "resident_peak_mb": 9450,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "hot_flash_score_v1": true,
+          "hissyfilter_control": {
+            "key": "hissy_strength",
+            "type": "number",
+            "control": "slider",
+            "label": {
+              "en": "Hissyfilter",
+              "ru": "Подавление шипения",
+              "zh": "嘶声抑制",
+              "ja": "ヒスノイズ抑制",
+              "ko": "히스 노이즈 억제",
+              "pt": "Redução de chiado",
+              "hu": "Sistergéscsökkentés",
+              "de": "Rauschunterdrückung",
+              "sl": "Dušenje šuma"
+            },
+            "default": 0,
+            "min": 0,
+            "max": 1.5,
+            "step": 0.05
+          }
         }
       },
       {
@@ -6290,37 +6747,37 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cpu"
+              "recipe-hotstep-b31997c1-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12-volta"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-windows-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cpu"
+              "recipe-hotstep-b31997c1-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12-volta": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12-volta"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12-volta"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda12"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-cuda13"
+              "recipe-hotstep-b31997c1-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+              "recipe-hotstep-b31997c1-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
+              "recipe-hotstep-b31997c1-macos-aarch64-metal"
             ]
           },
           "shared_cuda": true,
@@ -6428,7 +6885,78 @@
               "sl": "Glasba"
             }
           },
-          "resident_peak_mb": 12875
+          "resident_peak_mb": 12875,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          },
+          "hot_flash_score_v1": true,
+          "hissyfilter_control": {
+            "key": "hissy_strength",
+            "type": "number",
+            "control": "slider",
+            "label": {
+              "en": "Hissyfilter",
+              "ru": "Подавление шипения",
+              "zh": "嘶声抑制",
+              "ja": "ヒスノイズ抑制",
+              "ko": "히스 노이즈 억제",
+              "pt": "Redução de chiado",
+              "hu": "Sistergéscsökkentés",
+              "de": "Rauschunterdrückung",
+              "sl": "Dušenje šuma"
+            },
+            "default": 0,
+            "min": 0,
+            "max": 1.5,
+            "step": 0.05
+          }
         }
       }
     ],
@@ -7103,31 +7631,31 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
+              "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal"
             ]
           },
           "default_for_family": true,
@@ -7238,7 +7766,57 @@
           ],
           "resident_peak_mb": 8800,
           "low_peak_mb": 3900,
-          "compact_tile": 96
+          "compact_tile": 96,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          }
         }
       },
       {
@@ -7911,31 +8489,31 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
+              "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal"
             ]
           },
           "default_for_family": false,
@@ -8045,7 +8623,57 @@
             }
           ],
           "resident_peak_mb": 12900,
-          "low_peak_mb": 5800
+          "low_peak_mb": 5800,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          }
         }
       },
       {
@@ -8718,31 +9346,31 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
+              "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal"
             ]
           },
           "default_for_family": false,
@@ -8853,7 +9481,57 @@
           ],
           "resident_peak_mb": 7800,
           "low_peak_mb": 3900,
-          "compact_tile": 80
+          "compact_tile": 80,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          }
         }
       },
       {
@@ -9526,31 +10204,31 @@
           ],
           "runtimes": {
             "windows-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cpu"
             ],
             "windows-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda12"
             ],
             "windows-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-cuda13"
             ],
             "windows-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-windows-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-windows-x86_64-vulkan"
             ],
             "linux-x86_64-cpu": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cpu"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cpu"
             ],
             "linux-x86_64-cuda12": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda12"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda12"
             ],
             "linux-x86_64-cuda13": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-cuda13"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-cuda13"
             ],
             "linux-x86_64-vulkan": [
-              "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+              "recipe-acemusic-cpp-bec15d1a-linux-x86_64-vulkan"
             ],
             "macos-aarch64-metal": [
-              "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
+              "recipe-acemusic-cpp-bec15d1a-macos-aarch64-metal"
             ]
           },
           "default_for_family": false,
@@ -9661,7 +10339,57 @@
           ],
           "resident_peak_mb": 7300,
           "low_peak_mb": 3900,
-          "compact_tile": 64
+          "compact_tile": 64,
+          "auto_duration_control": {
+            "key": "auto_duration",
+            "type": "boolean",
+            "default": false,
+            "label": {
+              "en": "Automatic duration",
+              "ru": "Автоматическая длительность",
+              "zh": "自动时长",
+              "ja": "曲の長さを自動設定",
+              "ko": "곡 길이 자동 설정",
+              "pt": "Duração automática",
+              "hu": "Automatikus időtartam",
+              "de": "Automatische Dauer",
+              "sl": "Samodejno trajanje"
+            },
+            "hint": {
+              "en": "The model decides when to end the song.",
+              "ru": "Модель решает, когда закончить песню.",
+              "zh": "由模型决定何时结束歌曲。",
+              "ja": "曲をいつ終えるかはモデルが決めます。",
+              "ko": "모델이 곡을 언제 끝낼지 결정합니다.",
+              "pt": "O modelo decide quando terminar a música.",
+              "hu": "A modell dönti el, mikor érjen véget a dal.",
+              "de": "Das Modell entscheidet, wann das Lied endet.",
+              "sl": "Model odloči, kdaj se pesem konča."
+            }
+          },
+          "duration_mode_control": {
+            "key": "duration_mode",
+            "type": "select",
+            "options": [
+              "target",
+              "limit"
+            ],
+            "default": "target",
+            "when": {
+              "auto_duration": false
+            },
+            "label": {
+              "en": "Duration mode",
+              "ru": "Режим длительности",
+              "zh": "时长模式",
+              "ja": "曲の長さの設定モード",
+              "ko": "곡 길이 설정 모드",
+              "pt": "Modo de duração",
+              "hu": "Időtartam beállítási módja",
+              "de": "Modus für die Liedlänge",
+              "sl": "Način nastavitve trajanja"
+            }
+          }
         }
       }
     ]

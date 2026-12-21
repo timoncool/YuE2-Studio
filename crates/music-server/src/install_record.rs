@@ -49,6 +49,10 @@ const KEY_FILES: &[(&str, &str, u64)] = &[
     ("https://github.com/ggml-org/llama.cpp/releases/download/b13269/llama-b13269-bin-win-cuda-12.4-x64.zip", "ggml-cuda.dll", 877_869_056),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b13269/llama-b13269-bin-win-vulkan-x64.zip", "ggml-vulkan.dll", 7_714_304),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b13269/llama-b13269-bin-win-cpu-x64.zip", "ggml-cpu-haswell.dll", 1_528_320),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b13533/llama-b13533-bin-win-cuda-13.5-x64.zip", "ggml-cuda.dll", 229_333_504),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b13533/llama-b13533-bin-win-cuda-12.4-x64.zip", "ggml-cuda.dll", 835_907_584),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b13533/llama-b13533-bin-win-vulkan-x64.zip", "ggml-vulkan.dll", 8_462_336),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b13533/llama-b13533-bin-win-cpu-x64.zip", "ggml-cpu-haswell.dll", 1_554_432),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip", "onnxruntime.dll", 17_253_728),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip", "onnxruntime.dll", 20_602_168),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-bin-win-cuda-13.5-x64.zip", "cublasLt64_13.dll", 499_102_832),
@@ -388,6 +392,30 @@ mod tests {
         let (file, size) = key_file("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-13.5-x64.zip").unwrap();
         assert_eq!(file, "ggml-cuda.dll");
         assert_ne!(size, 160_740_864, "b12248's ggml-cuda.dll");
+    }
+
+    #[test]
+    fn llama_b13533_distinguishes_b13269_but_keeps_the_windows_cuda_libraries() {
+        let releases = "https://github.com/ggml-org/llama.cpp/releases/download";
+        for (flavour, file, current, previous) in [
+            ("cuda-13.5", "ggml-cuda.dll", 229_333_504, 241_085_952),
+            ("cuda-12.4", "ggml-cuda.dll", 835_907_584, 877_869_056),
+            ("vulkan", "ggml-vulkan.dll", 8_462_336, 7_714_304),
+            ("cpu", "ggml-cpu-haswell.dll", 1_554_432, 1_528_320),
+        ] {
+            let url = format!("{releases}/b13533/llama-b13533-bin-win-{flavour}-x64.zip");
+            let old = url.replace("b13533", "b13269");
+            assert_eq!(key_file(&url), Some((file, current)), "{url}");
+            assert_eq!(key_file(&old), Some((file, previous)), "{old}");
+            assert_ne!(key_file(&url), key_file(&old), "{flavour}");
+        }
+        for (build, cuda, file, size) in [
+            ("b12556", "13.5", "cublasLt64_13.dll", 499_102_832),
+            ("b11236", "12.4", "cudart64_12.dll", 553_984),
+        ] {
+            let url = format!("{releases}/{build}/cudart-llama-bin-win-cuda-{cuda}-x64.zip");
+            assert_eq!(key_file(&url), Some((file, size)), "{url}");
+        }
     }
 
     /// No two pinned archives share a key: a key file at its size names one build, so another build unpacked in its

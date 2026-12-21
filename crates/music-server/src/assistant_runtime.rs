@@ -1109,9 +1109,9 @@ mod tests {
     }
 
     /// llama.cpp is pinned to one build so a working setup keeps working.
-    const LLAMA_BUILD: &str = "b13269";
+    const LLAMA_BUILD: &str = "b13533";
     /// The Windows CUDA runtimes carry no build number in their names and are
-    /// byte-identical to the b12887 assets: each stays at the build that first shipped
+    /// byte-identical to the b13533 assets: each stays at the build that first shipped
     /// it, so an update of llama.cpp does not fetch 390 or 426 MB of the same files.
     #[cfg(windows)]
     const CUDART12_BUILD: &str = "b11236";
