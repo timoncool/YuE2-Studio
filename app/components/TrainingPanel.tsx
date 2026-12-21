@@ -95,6 +95,7 @@ const OUTLINE =
 const LABEL = 'text-[11px] font-bold uppercase tracking-wide text-zinc-500';
 
 const HINT = 'mt-1 text-[11px] leading-4 text-zinc-500';
+const TIMING_CONFLICT = 'mt-2 text-sm font-semibold text-amber-800 dark:text-amber-300';
 
 /** A number typed freely: the text is kept as typed, a value inside the bounds
  * is taken at once, and leaving the field brings it inside them. */
@@ -150,7 +151,7 @@ function plannerTimingConflict(recipe: Recipe) {
     && recipe.lyric_timing === true && Number(recipe.cursor_weight) > 0;
 }
 
-const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeField[]; onChange: (recipe: Recipe) => void; only?: string[]; except?: string[] }> = ({ recipe, defaults, fields, onChange, only, except }) => {
+const RecipeForm: React.FC<{ recipe: Recipe; fields: RecipeField[]; onChange: (recipe: Recipe) => void; only?: string[]; except?: string[] }> = ({ recipe, fields, onChange, only, except }) => {
   const { t, tt } = useStrings();
   const holds = (condition?: FieldCondition) => condition !== undefined && condition.values.includes(String(recipe[condition.field]));
   const groups: string[] = [];
@@ -158,7 +159,6 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
     const wanted = (!only || only.includes(field.group)) && !except?.includes(field.group);
     if (wanted && !groups.includes(field.group)) groups.push(field.group);
   }
-  const changed = JSON.stringify(recipe) !== JSON.stringify(defaults);
   const control = (field: RecipeField) => {
     const label = tt(`trainingField_${field.key}`);
     const off = holds(field.off_when);
@@ -174,7 +174,7 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
     }
     if (field.kind === 'choice') {
       return (
-        <React.Fragment key={field.key}>
+        <div key={field.key} className={field.key === 'preset' ? 'min-w-0 sm:col-span-2' : undefined}>
           <Choice
             label={label}
             hintMore={field.key === 'preset' ? t('trainingHint_presetMore') : undefined}
@@ -182,7 +182,7 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
             options={(field.choices ?? []).map(choice => ({ value: choice, label: tt(`trainingChoice_${choice}`) }))}
             onChange={next => onChange({ ...recipe, [field.key]: next })}
           />
-        </React.Fragment>
+        </div>
       );
     }
     return (
@@ -215,9 +215,6 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
           </div>
         );
       })}
-      {changed && (
-        <button type="button" onClick={() => onChange(defaults)} className={OUTLINE}>{tt('trainingResetRecipe')}</button>
-      )}
     </div>
   );
 };
@@ -760,7 +757,7 @@ const SongsStep: React.FC<{
             {canTrainAfter || mine?.train_after ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
           </label>
         )}
-        {working && timingConflict && <p role="alert" className={HINT}>{tt('trainingPlannerTimingConflict')}</p>}
+        {working && timingConflict && <p role="alert" className={TIMING_CONFLICT}>{tt('trainingPlannerTimingConflict')}</p>}
         <PrimaryButton type="button" onClick={onNext}>{t('trainingNextTrain')}<ChevronRight size={15} /></PrimaryButton>
       </div>
 
@@ -945,7 +942,12 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
             <Check size={13} />{t('trainingTakeAsIs')}
           </button>
         )}
-        <RecipeForm recipe={recipe} defaults={state.recipe_defaults} fields={state.recipe_fields} onChange={setRecipe} only={['stop']} />
+        <RecipeForm recipe={recipe} fields={state.recipe_fields} onChange={setRecipe} only={['stop']} />
+        {JSON.stringify(recipe) !== JSON.stringify(state.recipe_defaults) && (
+          <div className="mt-4">
+            <button type="button" onClick={() => setRecipe(state.recipe_defaults)} className={OUTLINE}>{tt('trainingResetRecipe')}</button>
+          </div>
+        )}
         {Boolean(selectedTrainer?.recipe_presets?.length) && <div className="mt-3 flex flex-wrap gap-2">
           {selectedTrainer?.recipe_presets?.map(preset => <SecondaryButton key={preset.id} disabled={starting}
             onClick={() => setRecipe({ ...recipe, ...preset.values })}>{preset.label[language] ?? preset.label.en}</SecondaryButton>)}
@@ -963,8 +965,8 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
         <button type="button" onClick={() => setAdvanced(value => !value)} className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200" aria-expanded={advanced}>
           <ChevronDown size={13} className={`transition-transform ${advanced ? 'rotate-180' : ''}`} />{t('trainingAdvanced')}
         </button>
-        {advanced && <RecipeForm recipe={recipe} defaults={state.recipe_defaults} fields={state.recipe_fields} onChange={setRecipe} except={['stop']} />}
-        {timingConflict && <p role="alert" className={HINT}>{tt('trainingPlannerTimingConflict')}</p>}
+        {advanced && <RecipeForm recipe={recipe} fields={state.recipe_fields} onChange={setRecipe} except={['stop']} />}
+        {timingConflict && <p role="alert" className={TIMING_CONFLICT}>{tt('trainingPlannerTimingConflict')}</p>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white/90 p-3 dark:border-white/10 dark:bg-zinc-950/90">
         <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>

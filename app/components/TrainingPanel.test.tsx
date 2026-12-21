@@ -221,8 +221,18 @@ it.each(['manual', 'automatic', 'legacy', 'fixed', 'cancel'])('scopes memory set
     await act(async () => input('trainingField_low_vram')!.click());
     await press('Short window');
     expect(input('trainingField_ar_crop_frames')?.value).toBe('500');
+    const resets = () => [...host.querySelectorAll('button')].filter(node => node.textContent === 'trainingResetRecipe');
+    expect(resets()).toHaveLength(1);
+    await press('trainingAdvanced');
+    expect(input('trainingField_ar_crop_frames')).toBeUndefined();
+    expect(resets()).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('trainingPlannerTimingConflict');
     await press('trainingResetRecipe');
+    expect(resets()).toHaveLength(0);
+    expect(host.textContent).not.toContain('trainingPlannerTimingConflict');
+    expect(field(host, 'trainingField_preset')?.value).toBe('trainingChoice_balanced');
     expect(input('trainingField_low_vram')?.checked).toBe(false);
+    await press('trainingAdvanced');
     await pick(host, 'trainingField_preset', 'trainingChoice_tuned');
     expect(input('trainingField_ar_crop_frames')?.value).toBe('0');
     expect(input('trainingField_ar_crop_frames')?.max).toBe('15000');
