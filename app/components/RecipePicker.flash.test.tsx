@@ -50,3 +50,52 @@ test('only Flash shows available engine details and both families select the ori
     vi.unstubAllGlobals();
   }
 });
+
+test('Flash HOT-Step keeps full King choices but shows only quants and applicable capabilities', async () => {
+  const quants = ['Q4_K_M', 'Q8_0', 'BF16'];
+  const regular = quants.map(quant => profile('ace_music', quant, { adapters: true, abc: true }));
+  const kings = ['Balance', 'Diverse'].flatMap(mode => quants.map(quant => ({
+    ...profile('ace_music', `King ${mode} · ${quant}`),
+    id: `hotstep-flash-king-${mode}-${quant}`.toLowerCase(),
+    installable: mode !== 'Diverse' || quant !== 'BF16',
+  })));
+  const { routes } = groupRecipes([profile('ace_music', 'F16')], [...regular, ...kings]).get('recipe:ace_music')!;
+  const hot = routes[1];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onSelect = vi.fn();
+  const render = (selected: string) => act(async () => root.render(
+    <RecipePicker routes={routes} route={hot} selected={selected} control="" onSelect={onSelect} />,
+  ));
+  const detail = () => host.querySelectorAll('[role="radio"]')[1].querySelector('span')?.textContent;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await render(regular[0].id);
+    expect(detail()).toBe('Q4_K_M · Q8_0 · BF16 · LoRA · ABC');
+    const select = host.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => select.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options.slice(3).map(option => option.textContent)).toEqual([
+      'King Balance · Q4_K_M', 'King Balance · Q8_0', 'King Balance · BF16',
+      'King Diverse · Q4_K_M', 'King Diverse · Q8_0', expect.stringContaining('King Diverse · BF16'),
+    ]);
+    expect(options[8].getAttribute('aria-disabled')).toBe('true');
+    await act(async () => options[8].click());
+    expect(onSelect).not.toHaveBeenCalled();
+    await act(async () => options[7].click());
+    expect(onSelect).toHaveBeenCalledWith(hot, 'hotstep-flash-king-diverse-q8_0');
+    await render(onSelect.mock.calls[0][1]);
+    expect(select.value).toBe('King Diverse · Q8_0');
+    expect(detail()).toBe('Q4_K_M · Q8_0 · BF16');
+    await act(async () => select.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
+    expect(onSelect).toHaveBeenLastCalledWith(hot, regular[0].id);
+    await render(onSelect.mock.calls[1][1]);
+    expect(detail()).toBe('Q4_K_M · Q8_0 · BF16 · LoRA · ABC');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

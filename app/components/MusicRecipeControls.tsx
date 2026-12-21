@@ -58,9 +58,13 @@ export function RecipePicker({ routes, route, selected, onSelect, control }: {
       <CatalogSegments<string> fill label={engine} value={route.key} options={routes.map(r => {
         if (r.profiles[0].recipe.family !== 'ace_music') return { value: r.key, label: r.label };
         const available = r.profiles.filter(recipeVariantAvailable);
-        const details = new Set(available.map(profile => profile.recipe.variant));
-        if (available.some(profile => profile.recipe.adapters)) details.add('LoRA');
-        if (available.some(profile => profile.recipe.abc)) details.add('ABC');
+        const isKing = (id: string) => r.engine === 'hotstep' && id.startsWith('hotstep-flash-king-');
+        const details = new Set(available.map(({ id, recipe }) => isKing(id)
+          ? recipe.variant.replace(/^King (Balance|Diverse) · /, '') : recipe.variant));
+        const capabilities = r.key === route.key && isKing(selected)
+          ? available.filter(profile => profile.id === selected) : available;
+        if (capabilities.some(profile => profile.recipe.adapters)) details.add('LoRA');
+        if (capabilities.some(profile => profile.recipe.abc)) details.add('ABC');
         return {
           value: r.key,
           label: r.engine === 'hotstep' ? 'HOT-Step-CPP' : r.label,
