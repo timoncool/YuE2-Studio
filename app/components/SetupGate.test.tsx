@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import { OptionalGroup, SetupGate } from './SetupGate';
-import { WHERE_IT_RUNS } from './WhereItRuns';
+import { WHERE_IT_RUNS, WhereItRuns } from './WhereItRuns';
 import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
@@ -1541,6 +1541,28 @@ describe('optional capability reads', () => {
 });
 
 describe('where each part runs', () => {
+  it('keeps column headers and labels all three paths in one row per model', async () => {
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<WhereItRuns trainingVram={null} />));
+    await act(async () => host.querySelector('summary')!.click());
+
+    const labels = ['hubColNvidia', 'hubColOther', 'hubColNone'];
+    const values = { cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'hubOnCpu', none: 'hubNotHere' };
+    expect(host.querySelectorAll('table')).toHaveLength(1);
+    expect([...host.querySelectorAll('thead th[scope="col"]')].map(header => header.textContent))
+      .toEqual(['hubColPart', ...labels]);
+    const rows = host.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(WHERE_IT_RUNS.length);
+    WHERE_IT_RUNS.forEach(({ part, name, nvidia, other, none }, index) => {
+      expect(host.textContent!.split(name)).toHaveLength(2);
+      expect(rows[index].querySelector('th[scope="row"]')?.textContent).toBe(`${part} · ${name}`);
+      const cells = [...rows[index].querySelectorAll('td')];
+      expect(cells.map(cell => cell.querySelector('[aria-hidden="true"]')?.textContent)).toEqual(labels);
+      expect(cells.map(cell => cell.lastElementChild?.textContent)).toEqual([values[nvidia], values[other], values[none]]);
+    });
+  });
+
   it('says HT-Demucs and Mel-Band RoFormer compute on AMD and Intel cards through Vulkan', () => {
     const row = (name: string) => WHERE_IT_RUNS.find(entry => entry.name === name);
     expect(row('HT-Demucs')?.other).toBe('vulkan');
