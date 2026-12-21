@@ -90,10 +90,36 @@ pub enum Target {
     Dit,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum AdapterType {
+    #[default]
+    Lora,
+    Dora,
+    Lokr,
+}
+
+impl TryFrom<String> for AdapterType {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "lora" => Ok(Self::Lora),
+            "dora" => Ok(Self::Dora),
+            "lokr" => Ok(Self::Lokr),
+            _ => Err("Unknown Flash adapter type"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub holdout: u32,
+    pub adapter_type: AdapterType,
+    pub lokr_dim: u32,
+    pub lokr_factor: i32,
+    pub stats_every: u32,
     pub rank: u32,
     pub alpha: f32,
     pub lr: f32,
@@ -115,6 +141,10 @@ impl Default for Settings {
         // HOT-Step 60b27f5c, flash-{lm,dit}-train-run.h.
         Self {
             holdout: 3,
+            adapter_type: AdapterType::Lora,
+            lokr_dim: 0,
+            lokr_factor: 8,
+            stats_every: 0,
             rank: 16,
             alpha: 16.,
             lr: 1e-4,
@@ -257,7 +287,28 @@ impl Settings {
         if self.target == Target::Dit { DIT_TRAIN } else { TRAIN }
     }
 
-    fn validate(&self) -> Result<()> {
+    fn lokr_dimension(&self) -> u32 {
+        if self.lokr_dim == 0 { self.rank } else { self.lokr_dim }
+    }
+
+    fn validate(&self, source: Source) -> Result<()> {
+        ensure!(
+            source == Source::Recordings
+                || (self.adapter_type == AdapterType::Lora && self.stats_every == 0),
+            "Flash adapter selection and statistics require recordings"
+        );
+        if self.adapter_type == AdapterType::Lokr {
+            ensure!(
+                (1..=65536).contains(&self.lokr_dimension())
+                    && matches!(self.lokr_factor, -1 | 1..=65536),
+                "Invalid Flash LoKr dimension or factor"
+            );
+        } else {
+            ensure!(
+                self.lokr_dim == 0 && self.lokr_factor == 8,
+                "Flash LoKr settings require a LoKr adapter"
+            );
+        }
         ensure!(
             (1..=3).contains(&self.depth),
             "Flash depth must be 1, 2 or 3"
@@ -281,6 +332,7 @@ impl Settings {
         );
         for value in [
             self.holdout,
+            self.stats_every,
             self.rank,
             self.steps,
             self.save_every,
@@ -300,7 +352,7 @@ impl Settings {
     }
 
     fn check_corpus_for(&self, folder: &Path, source: Source) -> Result<usize> {
-        self.validate()?;
+        self.validate(source)?;
         let recordings = source == Source::Recordings;
         if recordings {
             ensure!(fs::symlink_metadata(folder)?.is_dir(), "Expected a Flash recording corpus directory");
@@ -394,7 +446,11 @@ impl Settings {
         output: &Path,
         expected: usize,
         source: Source,
+        trigger: &str,
     ) -> Result<TrainingStage> {
+        ensure!(!trigger.contains('\0'), "Invalid Flash trigger");
+        let trigger = trigger.trim();
+        ensure!(source == Source::Recordings || trigger.is_empty(), "Flash triggers require recordings");
         ensure!(
             self.check_corpus_for(corpus, source)? == expected,
             "Flash did not prepare the entire corpus"
@@ -437,6 +493,26 @@ impl Settings {
         }
         if !self.caption_filter.is_empty() {
             args.extend(["--match".into(), self.caption_filter.clone().into()]);
+        }
+        if source == Source::Recordings {
+            let kind = match self.adapter_type {
+                AdapterType::Lora => "lora",
+                AdapterType::Dora => "dora",
+                AdapterType::Lokr => "lokr",
+            };
+            args.extend(["--adapter-type".into(), kind.into()]);
+            if self.adapter_type == AdapterType::Lokr {
+                args.extend([
+                    "--lokr-dim".into(), self.lokr_dimension().to_string().into(),
+                    "--lokr-factor".into(), self.lokr_factor.to_string().into(),
+                ]);
+            }
+            if self.stats_every != 0 {
+                args.extend(["--stats-every".into(), self.stats_every.to_string().into()]);
+            }
+            if !trigger.is_empty() {
+                args.extend(["--trigger".into(), trigger.into()]);
+            }
         }
         Ok(TrainingStage {
             id: self.stage_id(),
@@ -542,7 +618,7 @@ impl Start {
             self.generate_from_prompts == self.flash.source.is_prompts(),
             "Confirm prompt generation or explicitly select Flash recordings without generation."
         );
-        Ok(())
+        self.flash.settings.validate(self.flash.source)
     }
 }
 
@@ -615,7 +691,7 @@ fn prepare_stage(
 }
 
 fn prompts(dataset: &Dataset, settings: &Settings) -> Result<(Vec<u8>, usize)> {
-    settings.validate()?;
+    settings.validate(Source::Prompts)?;
     ensure!(
         settings.seed <= u64::from(u32::MAX),
         "The studio supports Flash seeds up to 4294967295"
@@ -664,7 +740,8 @@ pub(super) fn original_dataset(
     dataset_dir: &Path,
     settings: &Settings,
 ) -> Result<(Vec<u8>, usize)> {
-    settings.validate()?;
+    settings.validate(Source::Recordings)?;
+    ensure!(!dataset.trigger.contains('\0'), "Invalid Flash trigger");
     ensure!(
         settings.seed <= u64::from(u32::MAX),
         "The studio supports Flash seeds up to 4294967295"
@@ -1069,6 +1146,7 @@ impl Training {
             install_error: None,
             code: None,
         };
+        let trigger = run.trigger.clone();
         self.save_run(&run)?;
         let cancel = Arc::new(tokio::sync::Notify::new());
         *active = Some(Active {
@@ -1100,7 +1178,7 @@ impl Training {
                 let steps = settings.steps;
                 let train_dit = settings.target == Target::Dit;
                 let stage = tokio::task::spawn_blocking(move || {
-                    settings.stage(&base, &dit, &corpus, &target, expected, source)
+                    settings.stage(&base, &dit, &corpus, &target, expected, source, &trigger)
                 })
                 .await?.map_err(|error| {
                     source.public_error(error, "Flash recording corpus or training inputs failed validation")
@@ -1142,6 +1220,133 @@ impl Training {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_kind_legacy_defaults_and_saved_run_round_trip() -> Result<()> {
+        use serde_json::json;
+        let mut request = json!({
+            "dataset_id":"demo", "generate_from_prompts":false,
+            "flash":{"profile":"flash","source":"recordings","settings":{"holdout":0}}
+        });
+        let legacy: Start = serde_json::from_value(request.clone())?;
+        legacy.validate_source()?;
+        let defaults = &legacy.flash.settings;
+        assert_eq!(defaults.adapter_type, AdapterType::Lora);
+        assert_eq!((defaults.lokr_dim, defaults.lokr_factor, defaults.stats_every), (0, 8, 0));
+        request["flash"]["settings"] = json!({
+            "adapter_type":"lokr", "lokr_dim":65536, "lokr_factor":-1, "stats_every":2147483647
+        });
+        let input: Start = serde_json::from_value(request.clone())?;
+        input.validate_source()?;
+        let mut run = recording_run();
+        run.flash_settings = Some(input.flash);
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        training.save_run(&run)?;
+        let saved = training.run(&run.id)?.flash_settings.unwrap();
+        assert!(saved.uses_recordings());
+        let settings = serde_json::to_value(saved.settings)?;
+        for key in ["adapter_type", "lokr_dim", "lokr_factor", "stats_every"] {
+            assert_eq!(settings[key], request["flash"]["settings"][key]);
+        }
+        request["generate_from_prompts"] = json!(true);
+        assert!(serde_json::from_value::<Start>(request.clone())?.validate_source().is_err());
+        request["flash"]["source"] = json!("prompts");
+        assert!(serde_json::from_value::<Start>(request)?.validate_source().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn flash_kind_rejects_invalid_settings_before_preparation() {
+        use serde_json::json;
+        let (dir, mut dataset, settings) = recordings();
+        for invalid in [
+            json!({"adapter_type":"LoRA"}), json!({"adapter_type":"unknown"}),
+            json!({"adapter_type":{"lora":null}}), json!({"adapter_type":null}),
+            json!({"trigger":"client"}), json!({"lokr_dim":-1}), json!({"stats_every":-1}),
+            json!({"lokr_factor":"8"}), json!({"stats_every":1.5}),
+        ] {
+            assert!(serde_json::from_value::<Settings>(invalid).is_err());
+        }
+        for invalid in [
+            json!({"lokr_dim":1}), json!({"lokr_factor":-1}),
+            json!({"adapter_type":"dora","lokr_dim":1}),
+            json!({"adapter_type":"dora","lokr_factor":1}),
+            json!({"adapter_type":"lokr","lokr_dim":65537}),
+            json!({"adapter_type":"lokr","lokr_factor":0}),
+            json!({"adapter_type":"lokr","lokr_factor":-2}),
+            json!({"adapter_type":"lokr","lokr_factor":65537}),
+            json!({"stats_every":2147483648_u32}),
+        ] {
+            let invalid = Settings { holdout: 0, ..serde_json::from_value(invalid).unwrap() };
+            assert!(original_dataset(&dataset, dir.path(), &invalid).is_err());
+            assert!(prompts(&dataset, &invalid).is_err());
+        }
+        dataset.trigger = "мой\0звук".into();
+        assert!(original_dataset(&dataset, dir.path(), &settings).is_err());
+    }
+
+    #[test]
+    fn flash_kind_native_arguments_for_both_targets() -> Result<()> {
+        let folder = corpus(512, 1);
+        let root = folder.path();
+        let manifest = root.join("manifest.jsonl");
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        row["n_tokens"] = 512.into();
+        row["latents"] = "latents/a.npy".into();
+        fs::write(&manifest, row.to_string())?;
+        fs::create_dir(root.join("latents"))?;
+        let header = "{'descr':'<f4','fortran_order':False,'shape':(512,128),}";
+        fs::write(root.join("latents/a.npy"), npy(1, header, &vec![0; 512 * 512]))?;
+        for target in [Target::Lm, Target::Dit] {
+            let stage = |settings: &Settings, source, trigger: &str| {
+                settings.stage(&manifest, &manifest, root, &root.join("out"), 1, source, trigger)
+            };
+            let defaults = Settings { target, holdout: 0, ..Settings::default() };
+            let legacy = stage(&defaults, Source::Prompts, "")?;
+            assert!(!legacy.args.iter().any(|arg| matches!(arg.to_str(),
+                Some("--adapter-type" | "--trigger" | "--lokr-dim" | "--lokr-factor" | "--stats-every")
+            )));
+            assert!(stage(&defaults, Source::Prompts, "звук").is_err());
+            assert!(stage(&defaults, Source::Recordings, "a\0b").is_err());
+            let lora = stage(&defaults, Source::Recordings, "  ")?;
+            let mut expected = legacy.args.clone();
+            expected.extend(["--adapter-type".into(), "lora".into()]);
+            assert_eq!(lora.args, expected);
+            for (kind, dim, factor, stats, name) in [
+                (AdapterType::Lora, 0, 8, 1, "lora"),
+                (AdapterType::Dora, 0, 8, 0, "dora"),
+                (AdapterType::Lokr, 0, -1, i32::MAX as u32, "lokr"),
+                (AdapterType::Lokr, 1, 65536, 0, "lokr"),
+                (AdapterType::Lokr, 65536, 1, 2, "lokr"),
+            ] {
+                let settings = Settings {
+                    adapter_type: kind, lokr_dim: dim, lokr_factor: factor, stats_every: stats,
+                    ..defaults.clone()
+                };
+                assert!(stage(&settings, Source::Prompts, "").is_err());
+                let train = stage(&settings, Source::Recordings, "  Мой  звук  ")?;
+                assert_eq!(train.id, legacy.id);
+                let mut expected = legacy.args.clone();
+                expected.extend(["--adapter-type".into(), name.into()]);
+                if kind == AdapterType::Lokr {
+                    let dimension = if dim == 0 { 16 } else { dim };
+                    expected.extend([
+                        "--lokr-dim".into(), dimension.to_string().into(),
+                        "--lokr-factor".into(), factor.to_string().into(),
+                    ]);
+                }
+                if stats != 0 {
+                    expected.extend(["--stats-every".into(), stats.to_string().into()]);
+                }
+                expected.extend(["--trigger".into(), "Мой  звук".into()]);
+                assert_eq!(train.args, expected);
+            }
+            let invalid = Settings { lokr_factor: 0, ..defaults };
+            assert!(stage(&invalid, Source::Recordings, "").is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn recording_source_requires_an_explicit_consistent_choice() {
@@ -1799,7 +2004,7 @@ mod tests {
             caption_filter: "jazz".into(), holdout: 0, ..Settings::default()
         };
         let stage = |expected| {
-            settings.stage(&manifest, &manifest, root, &root.join("out"), expected, Source::Recordings)
+            settings.stage(&manifest, &manifest, root, &root.join("out"), expected, Source::Recordings, "")
         };
         assert_eq!(settings.check_corpus(root)?, 1);
         assert!(stage(1).is_err());
@@ -1917,7 +2122,7 @@ mod tests {
         fs::write(&path, row.replace("latents/a.npy", "latents/./a.npy")).unwrap();
         assert!(settings.check_corpus(root).is_err());
         fs::write(&path, row).unwrap();
-        let stage = settings.stage(&path, &latent, root, &root.join("out"), 1, Source::Prompts).unwrap();
+        let stage = settings.stage(&path, &latent, root, &root.join("out"), 1, Source::Prompts, "").unwrap();
         assert_eq!(stage.id, DIT_TRAIN);
         assert!(stage.args.windows(2).any(|p| p[0] == "--window" && p[1] == "768"));
         assert!(stage.args.windows(2).any(|p| p[0] == "--accum" && p[1] == "1"));
@@ -1965,8 +2170,8 @@ mod tests {
             caption_filter: "jazz trio".into(),
             ..Settings::default()
         };
-        assert!(settings.stage(&file, &file, root, &output, 2, Source::Prompts).is_err());
-        let stage = settings.stage(&file, &file, root, &output, 1, Source::Prompts).unwrap();
+        assert!(settings.stage(&file, &file, root, &output, 2, Source::Prompts, "").is_err());
+        let stage = settings.stage(&file, &file, root, &output, 1, Source::Prompts, "").unwrap();
         assert_eq!(stage.id, "flash-lm-train");
         assert_eq!(stage.args[0], stage.id);
         assert_eq!(stage.args[1], "--lm");
@@ -2013,7 +2218,7 @@ mod tests {
         assert!(!output.exists());
         fs::create_dir(&output).unwrap();
         fs::write(output.join("existing"), "do not overwrite").unwrap();
-        assert!(settings.stage(&file, &file, root, &output, 1, Source::Prompts).is_err());
+        assert!(settings.stage(&file, &file, root, &output, 1, Source::Prompts, "").is_err());
     }
 
     #[test]
