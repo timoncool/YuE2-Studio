@@ -1,0 +1,181 @@
+"""Refresh the ACE Music recipe runtime pins in memory."""
+
+import re
+from collections.abc import Callable
+from copy import deepcopy
+from pathlib import Path, PureWindowsPath
+
+
+PACKAGES = {
+    "acpp": ("audio.cpp", "audiocpp_server", 3),
+    "hotstep": ("hotstep", "ace-server", 3),
+    "acemusic-cpp": ("acemusic-cpp", "am-server", 4),
+}
+REVISION = re.compile(r"[0-9a-f]{8}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+GGML_BACKEND = re.compile(r"(?:lib)?ggml-(cuda|vulkan|metal)\.(?:dll|so(?:\.\d+)*|dylib)")
+CUDA_DLL = re.compile(r"(?:cudart|cublas|cublaslt)64_(\d+)\.dll")
+CUDA_SO = re.compile(r"lib(?:cudart|cublas|cublaslt)\.so(?:\.(\d+)(?:\.\d+)*)?")
+
+
+def archive(package, revision, target):
+    platform, _, backend = target.split("-", 2)
+    root = "https://github.com/timoncool"
+    if package == "acpp":
+        release = f"{root}/audio.cpp/releases/download/server-{revision}"
+        suffix = {
+            "windows": f"win-{backend}-x64.zip",
+            "linux": f"linux-{backend}-x64.tar.gz",
+            "macos": "macos-arm64-metal.tar.gz",
+        }[platform]
+        name = f"audiocpp-server-{suffix}"
+    else:
+        release = f"{root}/YuE2-Studio/releases/download/music-runtime-{revision}"
+        stem = package.removesuffix("-cpp")
+        suffix = target.replace("x86_64", "x64").replace("aarch64", "arm64")
+        extension = ".zip" if platform == "windows" else ".tar.gz"
+        name = f"{stem}-server-{revision}-{suffix}{extension}"
+    return name, f"{release}/{name}"
+
+
+def validate_pin(pin, marker, name, backend):
+    if not isinstance(pin, dict):
+        raise ValueError(f"{name}: expected an archive pin")
+    size = pin.get("bytes")
+    digest = pin.get("sha256")
+    if type(size) is not int or size <= 0 or not isinstance(digest, str) or not SHA256.fullmatch(digest):
+        raise ValueError(f"{name}: invalid bytes or sha256")
+    pick = pin.get("pick")
+    contents = pin.get("contents")
+    if (not isinstance(pick, list) or marker not in pick
+            or not all(isinstance(item, str) and item for item in pick)
+            or not isinstance(contents, dict) or len(pick) != len(contents)
+            or set(pick) != contents.keys()
+            or not all(isinstance(value, str) and SHA256.fullmatch(value) for value in contents.values())):
+        raise ValueError(f"{name}: invalid pick or contents for {marker}")
+    for item in pick:
+        library = PureWindowsPath(item).name.lower()
+        if match := GGML_BACKEND.fullmatch(library):
+            required_backend = match[1]
+        elif match := CUDA_DLL.fullmatch(library) or CUDA_SO.fullmatch(library):
+            required_backend = "cuda" + (match[1] or "")
+        elif library in ("vulkan-1.dll", "libvulkan.so", "libvulkan.so.1"):
+            required_backend = "vulkan"
+        else:
+            continue
+        if required_backend == "cuda" and backend.startswith("cuda"):
+            continue
+        if backend.partition("-")[0] != required_backend:
+            raise ValueError(f"{name}: {item} conflicts with backend {backend}")
+
+
+def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Callable) -> dict:
+    if revisions.keys() != PACKAGES.keys():
+        raise ValueError(f"expected revisions for {sorted(PACKAGES)}")
+    for package, revision in revisions.items():
+        if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+            raise ValueError(f"{package}: expected eight lowercase hexadecimal digits")
+
+    result = deepcopy(data)
+    files = result["files"]
+    qualified_ids = {key.partition("@")[0] for key in files if "@" in key}
+    replacements = {}
+    archive_backends = {}
+    windows_destinations = set()
+    aliases = {}
+    for package, (engine, executable, count) in PACKAGES.items():
+        revision = revisions[package]
+        backends = ["cpu", "cuda12", "cuda13", "vulkan"]
+        if package == "hotstep":
+            backends.append("cuda12-volta")
+        targets = [f"{platform}-x86_64-{backend}"
+                   for platform in ("windows", "linux") for backend in backends]
+        targets.append("macos-aarch64-metal")
+
+        prefix = f"recipe-{package}-"
+        ids = {key for key, entry in files.items()
+               if key.startswith(prefix) and entry.get("kind") == "runtime"}
+        old_revisions = {key.removeprefix(prefix).partition("-")[0] for key in ids}
+        if len(old_revisions) != 1:
+            raise ValueError(f"{package}: expected one runtime revision, got {sorted(old_revisions)}")
+        old = old_revisions.pop()
+        current = {target: f"{prefix}{old}-{target}" for target in targets}
+        if not REVISION.fullmatch(old):
+            raise ValueError(f"{package}: invalid runtime revision {old!r}")
+        if ids != set(current.values()):
+            raise ValueError(f"{package}: incorrect runtime ids: {sorted(ids ^ set(current.values()))}")
+
+        for target, file_id in current.items():
+            entry = files[file_id]
+            new_id = f"{prefix}{revision}-{target}"
+            if (file_id != new_id and new_id in files) or new_id in qualified_ids:
+                raise ValueError(f"{new_id}: file id already in use")
+            platform, _, backend = target.split("-", 2)
+            marker = executable + (".exe" if platform == "windows" else "")
+            if entry.get("unzip_into") != file_id or entry.get("marker") != marker:
+                raise ValueError(f"{file_id}: invalid unzip_into or marker")
+            if (entry.get("path"), entry.get("url")) != archive(package, old, target):
+                raise ValueError(f"{file_id}: inconsistent archive path or URL")
+            validate_pin(entry, marker, file_id, backend)
+            label = entry.get("label")
+            if not isinstance(label, str) or old not in label.split():
+                raise ValueError(f"{file_id}: missing revision in label")
+            entry["label"] = re.sub(rf"(?<!\S){old}(?!\S)", revision, label, count=1)
+            entry["path"], entry["url"] = archive(package, revision, target)
+            entry["unzip_into"] = new_id
+            replacements[file_id] = new_id
+            archive_backends[file_id] = backend
+            if platform == "windows":
+                windows_destinations.add(PureWindowsPath(entry["path"]))
+                windows_destinations.add(PureWindowsPath("runtime", new_id))
+            if package == "acpp":
+                folder = "audiocpp" if backend == "cuda13" else f"audiocpp-{backend}"
+                aliases.setdefault(platform, {})[folder] = file_id
+
+        profiles = result["sets"].get(engine)
+        if not isinstance(profiles, list):
+            raise ValueError(f"{engine}: missing profiles")
+        recipes = [profile["recipe"] for profile in profiles
+                   if profile.get("recipe", {}).get("family") == "ace_music"]
+        if len(recipes) != count:
+            raise ValueError(f"{engine}: expected {count} ACE Music profiles")
+        expected = {target: [file_id] for target, file_id in current.items()}
+        for recipe in recipes:
+            if recipe.get("runtimes") != expected:
+                raise ValueError(f"{engine}: inconsistent runtime targets or ids")
+            for target, refs in recipe["runtimes"].items():
+                refs[0] = replacements[current[target]]
+        if package == "hotstep":
+            classic = [recipe for recipe in recipes if "classic_server_revision" in recipe]
+            if len(classic) != 1 or classic[0]["classic_server_revision"] != old:
+                raise ValueError("hotstep: expected one matching classic_server_revision")
+            classic[0]["classic_server_revision"] = revision
+
+    if result.get("audio_tool_servers") != aliases:
+        raise ValueError("inconsistent audio_tool_servers aliases")
+    for folders in result["audio_tool_servers"].values():
+        for folder, file_id in folders.items():
+            folders[folder] = replacements[file_id]
+
+    paths = {files[file_id]["path"] for file_id in replacements}
+    folders = set(replacements.values())
+    for file_id, entry in files.items():
+        if file_id in replacements:
+            continue
+        path = entry.get("path")
+        folder = entry.get("unzip_into")
+        if path in paths or folder in folders:
+            raise ValueError(f"{file_id}: runtime destination already in use")
+        if file_id.partition("@")[2] in ("", "windows"):
+            if ((path and PureWindowsPath(path) in windows_destinations)
+                    or (folder and PureWindowsPath("runtime", folder) in windows_destinations)):
+                raise ValueError(f"{file_id}: Windows runtime destination already in use")
+
+    for file_id in replacements:
+        entry = files[file_id]
+        pin = inventory(directory / entry["path"], entry["marker"], entry["pick"].copy())
+        validate_pin(pin, entry["marker"], entry["path"], archive_backends[file_id])
+        for field in ("bytes", "sha256", "pick", "contents"):
+            entry[field] = deepcopy(pin[field])
+    result["files"] = {replacements.get(key, key): entry for key, entry in files.items()}
+    return result
