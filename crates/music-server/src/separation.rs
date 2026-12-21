@@ -21,22 +21,50 @@ pub struct SeparationConfig {
     /// Graphics card or processor. "auto" takes the card when there is one,
     /// which is the difference between a minute and ten.
     pub runtime: crate::lyrics_sync::OnnxFlavour,
-    /// Which stems to keep. Every one still costs the same run - the model
-    /// returns all six - but writing only what the user wants keeps the
-    /// library from filling with silence they never asked for.
+    /// Which stems to keep from the full model output.
     pub stems: Vec<String>,
-    /// Which separator runs: HT-Demucs for six stems, Mel-Band RoFormer for the
-    /// vocals and the rest. It also separates the vocals the vocals-only mode
-    /// and training take.
     pub engine: Engine,
+    pub overlap_seconds: f32,
+    pub num_overlap: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Engine {
     #[default]
     Htdemucs,
     Roformer,
+    DeformerS,
+    DeformerM,
+    BsRoformerSw,
+}
+
+impl Engine {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Htdemucs, Self::Roformer, Self::DeformerS, Self::DeformerM, Self::BsRoformerSw,
+    ];
+
+    pub(crate) fn profile(self) -> (&'static str, &'static str, &'static [&'static str]) {
+        match self {
+            Self::Htdemucs => ("htdemucs", "HT-Demucs", &STEMS),
+            Self::Roformer => ("roformer", "Mel-Band RoFormer", &ROFORMER_STEMS),
+            Self::DeformerS => ("deformer_s", "DeFormer S", &DEFORMER_STEMS),
+            Self::DeformerM => ("deformer_m", "DeFormer M", &DEFORMER_STEMS),
+            Self::BsRoformerSw => ("bs_roformer_sw", "BS-RoFormer-SW", &SW_STEMS),
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|engine| engine.profile().0 == id)
+    }
+
+    pub(crate) fn asset(self) -> Result<&'static Asset> {
+        match self {
+            Self::Htdemucs => crate::components::asset("htdemucs-6s"),
+            Self::Roformer => crate::components::asset("roformer"),
+            _ => Ok(StemWeights::from_id(self.profile().0)?.asset()),
+        }
+    }
 }
 
 impl Default for SeparationConfig {
@@ -47,11 +75,47 @@ impl Default for SeparationConfig {
             runtime: crate::lyrics_sync::OnnxFlavour::Auto,
             stems: STEMS.iter().map(|stem| (*stem).to_string()).collect(),
             engine: Engine::Htdemucs,
+            overlap_seconds: 2.0,
+            num_overlap: 2,
         }
     }
 }
 
 
+
+impl SeparationConfig {
+    pub(crate) fn normalize(&mut self) -> Result<()> {
+        if !(0.0..=3.9).contains(&self.overlap_seconds) {
+            bail!("DeFormer overlap must be between 0 and 3.9 seconds");
+        }
+        if !matches!(self.num_overlap, 1 | 2 | 4 | 8) {
+            bail!("BS-RoFormer-SW num_overlap must be 1, 2, 4 or 8");
+        }
+        let offered = self.engine.profile().2;
+        let mut seen = std::collections::HashSet::new();
+        self.stems.retain(|name| offered.contains(&name.as_str()) && seen.insert(name.clone()));
+        if self.stems.is_empty() {
+            self.stems.extend(offered.iter().copied().map(str::to_owned));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn separate_acpp(
+        &self, separator: &Separator, acpp: &crate::acpp::Acpp, audio: &[f32],
+        build: acpp_server::asset::Build, stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Separated> {
+        if stop() {
+            bail!("stopped");
+        }
+        match self.engine {
+            Engine::Htdemucs => separate_htdemucs(acpp, &separator.model_path(), audio, build, stop),
+            Engine::Roformer => bail!("Mel-Band RoFormer requires BSRoformer.cpp"),
+            engine => StemWeights::from_id(engine.profile().0)?.separate(
+                separator, acpp, audio, self.overlap_seconds, self.num_overlap, build, stop,
+            ),
+        }
+    }
+}
 
 pub fn model() -> &'static Asset {
     crate::components::required("htdemucs-6s")
@@ -660,6 +724,138 @@ mod tests {
             });
         }
         ModelSets::fixture("hotstep", json!({"files": files, "sets": {"hotstep": []}}))
+    }
+
+    #[test]
+    fn stem_route_settings_and_install_follow_the_named_engine() -> Result<()> {
+        use crate::lyrics_sync::OnnxFlavour::Cpu;
+        let mut saved: SeparationConfig = serde_json::from_value(json!({"engine":"htdemucs"}))?;
+        assert_eq!((saved.overlap_seconds, saved.num_overlap), (2.0, 2));
+        saved.runtime = Cpu;
+        for (id, label, stems) in [
+            ("deformer_s", "DeFormer S", &DEFORMER_STEMS[..]),
+            ("bs_roformer_sw", "BS-RoFormer-SW", &SW_STEMS[..]),
+            ("deformer_m", "DeFormer M", &DEFORMER_STEMS[..]),
+            ("roformer", "Mel-Band RoFormer", &ROFORMER_STEMS[..]),
+            ("htdemucs", "HT-Demucs", &STEMS[..]),
+        ] {
+            let request: crate::SeparateTrackRequest = serde_json::from_value(json!({"engine": id}))?;
+            let engine = request.engine.unwrap();
+            assert_eq!(engine.profile(), (id, label, stems));
+            assert_eq!(crate::separation_install_choice(id, &saved), Some((engine, Cpu)));
+            assert_eq!(crate::removal_engine(Some(id))?, engine);
+            let mut update = json!({"engine": id, "stems": ["unknown", "vocals", "vocals"]});
+            if id == "deformer_s" {
+                update["overlap_seconds"] = json!(0);
+                update["num_overlap"] = json!(8);
+            }
+            saved = serde_json::from_value::<crate::SeparationSettingsRequest>(update)?.apply(saved)?;
+            assert_eq!(saved.stems, ["vocals"]);
+            assert_eq!((saved.overlap_seconds, saved.num_overlap), (0.0, 8));
+            assert_eq!(crate::separation_install_choice("selected", &saved), Some((engine, Cpu)));
+            assert_eq!(serde_json::to_value(&saved)?["engine"], id);
+            saved = serde_json::from_value(serde_json::to_value(&saved)?)?;
+            saved.stems = vec!["invalid".into()];
+            saved.normalize()?;
+            assert_eq!(saved.stems, stems);
+        }
+        assert_eq!(crate::removal_engine(None)?, Engine::Htdemucs);
+        for id in ["", "other", "selected", "auto", "deformer_l", "bs_roformer"] {
+            assert!(crate::removal_engine(Some(id)).is_err());
+        }
+        for seconds in [-0.01, 3.91, f32::NAN, f32::INFINITY] {
+            saved.overlap_seconds = seconds;
+            assert!(saved.normalize().is_err());
+        }
+        saved.overlap_seconds = 3.9;
+        for count in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] {
+            saved.num_overlap = count;
+            assert_eq!(saved.normalize().is_ok(), matches!(count, 1 | 2 | 4 | 8));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stem_route_named_install_reports_and_cancels_only_its_target() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        let installer = &separator.install;
+        let sets = stem_catalogue(&STEM_FILES);
+        for (id, _) in STEM_FILES {
+            let (engine, _) = crate::separation_install_choice(id, &SeparationConfig::default()).unwrap();
+            let asset = StemWeights::from_asset(id, sets.asset(id)?)?.asset();
+            let mut slot = installer.state.lock().await;
+            let stop = installer.start(&mut slot, engine, separator.downloader(), &[asset], None).await;
+            let attempt = slot.attempt.as_mut().unwrap();
+            let completion = attempt.completion.subscribe();
+            let pending = installer.pending(asset.id, asset.bytes);
+            let report = attempt.report(pending, installer.scope, installer.target_key);
+            assert_eq!(report["engine"], id);
+            assert_eq!(report["asset_id"], id);
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let outcome = installer.weights(separator.downloader(), &[asset], &stop).await;
+            assert_eq!(outcome.as_ref().unwrap_err().to_string(), "cancelled");
+            attempt.complete(installer.pending(asset.id, asset.bytes), &outcome);
+            drop(slot);
+            assert_eq!(crate::wait_for_tool_install(completion).await.unwrap_err().to_string(), "cancelled");
+            assert!(!separator.downloader().path_of(asset).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stem_route_inventory_and_removal_isolate_each_weight() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let separator = Separator::new(root.path());
+        let acpp = crate::acpp::Acpp::new(root.path());
+        let weights = separator.downloader();
+        let sets = stem_catalogue(&STEM_FILES);
+        let legacy = stem_catalogue(&[("htdemucs-6s", "ht.gguf"), ("roformer", "mel.gguf")]);
+        let mut models = vec![(Engine::Htdemucs, legacy.asset("htdemucs-6s")?), (Engine::Roformer, legacy.asset("roformer")?)];
+        let inventory = |models: &[(Engine, &'static Asset)], server, mel| {
+            crate::separation_engines(&separator, models.iter().copied(), server, mel)
+        };
+        let old = inventory(&models, true, true);
+        assert_eq!(old.as_object().unwrap().len(), 2);
+        for (id, _) in STEM_FILES {
+            assert!(old.get(id).is_none());
+            let engine = Engine::from_id(id).unwrap();
+            let asset = StemWeights::from_asset(id, sets.asset(id)?)?.asset();
+            models.push((engine, asset));
+            let config = SeparationConfig { engine, ..Default::default() };
+            let error = config.separate_acpp(&separator, &acpp, &[0.0; 2], acpp_server::asset::Build::Cpu, &|| true)
+                .err().unwrap();
+            assert_eq!(error.to_string(), "stopped");
+        }
+        for &(engine, asset) in &models {
+            let id = engine.profile().0;
+            let path = weights.path_of(asset);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, asset.id.as_bytes())?;
+            assert_eq!(inventory(&models, true, true)[id]["stems"], json!(engine.profile().2));
+        }
+        let cpu = inventory(&models, true, false);
+        let mel = inventory(&models, false, true);
+        assert_eq!(cpu["htdemucs"]["ready"], true);
+        assert_eq!(cpu["roformer"]["ready"], false);
+        assert_eq!(mel["roformer"]["ready"], true);
+        assert_eq!(mel["htdemucs"]["ready"], false);
+        for (id, _) in STEM_FILES {
+            assert_eq!(cpu[id]["ready"], true);
+            assert_eq!(mel[id]["ready"], false);
+        }
+        let target = crate::removal_engine(Some("deformer_m"))?;
+        let asset = models.iter().find(|(engine, _)| *engine == target).unwrap().1;
+        weights.remove(asset)?;
+        let after = inventory(&models, true, true);
+        assert_eq!(after["deformer_m"]["ready"], false);
+        assert_eq!(after["deformer_s"]["ready"], true);
+        for (engine, asset) in models {
+            if engine != target {
+                assert_eq!(fs::read(weights.path_of(asset))?, asset.id.as_bytes());
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -3171,10 +3171,7 @@ fn library_stem_path(library: &library::Library, song_id: &str, stem: &str) -> P
 
 /// The stems a separator leaves.
 fn engine_stems(engine: separation::Engine) -> &'static [&'static str] {
-    match engine {
-        separation::Engine::Htdemucs => &separation::STEMS,
-        separation::Engine::Roformer => &separation::ROFORMER_STEMS,
-    }
+    engine.profile().2
 }
 
 /// Whether Mel-Band RoFormer runs on the card: a runtime choice other than the processor, a build for the card - the
@@ -3204,7 +3201,7 @@ fn roformer_library_sources(state: &AppState) -> Vec<std::path::PathBuf> {
 async fn separator_on_card(state: &AppState, runtime: lyrics_sync::OnnxFlavour) -> bool {
     match state.separation_config.read().await.engine {
         separation::Engine::Roformer => roformer_on_card(state, runtime),
-        separation::Engine::Htdemucs => separation_build(runtime).is_ok_and(acpp::on_card),
+        _ => separation_build(runtime).is_ok_and(acpp::on_card),
     }
 }
 
@@ -3253,58 +3250,26 @@ async fn capture_stems(
 /// The separator as an optional module: its files, and whichever download is
 /// running. The same envelope the assistant and karaoke use, because the models
 /// page lists all three the same way.
-async fn separation_assets(State(state): State<AppState>) -> Json<Value> {
-    let config = state.separation_config.read().await.clone();
-    if config.engine == separation::Engine::Roformer {
-        let gpu = roformer_on_card(&state, config.runtime);
-        let set = roformer_set(gpu);
-        let downloader = state.separator.downloader();
-        let assets: Vec<Value> = set
-            .iter()
-            .map(|asset| serde_json::json!({ "id": asset.id, "label": asset.label, "bytes": asset.bytes, "note": asset.note, "installed": downloader.is_installed(asset) }))
-            .collect();
-        let bytes: u64 = set.iter().map(|asset| asset.bytes).sum();
-        let installed_bytes: u64 = set.iter().filter(|asset| downloader.is_installed(asset)).map(|asset| asset.bytes).sum();
-        return Json(serde_json::json!({
-            "assets": assets,
-            "settings": { "runtime": config.runtime, "engine": config.engine },
-            // a platform without a BSRoformer.cpp build has no set to install
-            "set": { "bytes": bytes, "installed_bytes": installed_bytes, "ready": set.len() > 1 && installed_bytes == bytes, "files": set.len() },
-            "active_download": state.separator.install.progress(RuntimeDownloadSources::from(&state), downloader).await,
-            "waiting_for_server": crate::chunked::waiting_for_server(),
-        }));
-    }
-    let build = separation_build(config.runtime);
-    let server: Vec<&'static downloads::Asset> = build.as_ref().map(|build| acpp::assets(*build)).unwrap_or_default();
-    let model_installed = state.separator.is_installed();
-    let mut assets = vec![serde_json::json!({
-        "id": separation::model().id,
-        "label": separation::model().label,
-        "bytes": separation::model().bytes,
-        "note": separation::model().note,
-        "installed": model_installed,
-    })];
-    assets.extend(server.iter().map(|asset| {
-        serde_json::json!({ "id": asset.id, "label": asset.label, "bytes": asset.bytes, "note": asset.note, "installed": state.acpp.downloader().is_installed(asset) })
-    }));
-    let server_progress = set_progress(state.acpp.downloader(), &server);
-    let bytes = server_progress["bytes"].as_u64().unwrap_or(0) + separation::model().bytes;
-    let installed_bytes = server_progress["installed_bytes"].as_u64().unwrap_or(0) + if model_installed { separation::model().bytes } else { 0 };
-    // the model comes first and its finished record stays; the server downloading after it is the one to show
-    Json(serde_json::json!({
-        "assets": assets,
-        "settings": { "runtime": config.runtime, "engine": config.engine },
-        "set": {
-            "bytes": bytes,
-            "installed_bytes": installed_bytes,
-            "ready": build.is_ok() && installed_bytes == bytes,
-            "files": server.len() + 1,
-        },
-        "error": build.err().map(|error| error.to_string()),
-        "active_download": state.separator.install.progress(RuntimeDownloadSources::from(&state), state.separator.downloader()).await,
-        // Not an error and not a stall: the file server is asking us to wait.
-        "waiting_for_server": crate::chunked::waiting_for_server(),
-    }))
+async fn separation_assets(state: State<AppState>) -> Json<Value> {
+    separation_status(state).await
+}
+
+fn separator_ready(
+    state: &AppState, engine: separation::Engine, runtime: lyrics_sync::OnnxFlavour,
+) -> anyhow::Result<bool> {
+    let model = engine.asset()?;
+    let runtime_ready = if engine == separation::Engine::Roformer {
+        state.separator.roformer_runtime_installed(roformer_on_card(state, runtime))
+    } else {
+        state.acpp.installed(separation_build(runtime)?)
+    };
+    Ok(state.separator.downloader().is_installed(model) && runtime_ready)
+}
+
+async fn check_separator(state: &AppState, config: &separation::SeparationConfig) -> anyhow::Result<bool> {
+    let state = state.clone();
+    let (engine, runtime) = (config.engine, config.runtime);
+    tokio::task::spawn_blocking(move || separator_ready(&state, engine, runtime)).await?
 }
 
 #[derive(Debug, Deserialize)]
@@ -3319,11 +3284,9 @@ fn separation_install_choice(asset_id: &str, config: &separation::SeparationConf
     use separation::Engine;
     match asset_id {
         "selected" => Some((config.engine, config.runtime)),
-        "htdemucs" => Some((Engine::Htdemucs, config.runtime)),
-        "roformer" => Some((Engine::Roformer, config.runtime)),
         "auto" | "cuda" => Some((config.engine, OnnxFlavour::Auto)),
         "cpu" => Some((config.engine, OnnxFlavour::Cpu)),
-        _ => None,
+        id => Engine::from_id(id).map(|engine| (engine, config.runtime)),
     }
 }
 
@@ -3959,7 +3922,8 @@ async fn install_separation_asset(
     // for the card - the CUDA provider. Six rows of file names asked the user
     // to work out which of them belong together.
     let config = state.separation_config.read().await.clone();
-    let choice = separation_install_choice(&request.asset_id, &config);
+    let choice = separation_install_choice(&request.asset_id, &config)
+        .or_else(|| (request.asset_id == "card").then_some((config.engine, lyrics_sync::OnnxFlavour::Cuda)));
     if let Some((separation::Engine::Roformer, wanted)) = choice {
         let gpu = roformer_on_card(&state, wanted);
         let set = roformer_set(gpu);
@@ -3992,21 +3956,18 @@ async fn install_separation_asset(
         });
         return Ok(Json(serde_json::json!({ "started": true })));
     }
-    let htdemucs = match (choice, request.asset_id.as_str()) {
-        (Some((separation::Engine::Htdemucs, wanted)), _) => Some(wanted),
-        (_, "card") => Some(lyrics_sync::OnnxFlavour::Cuda),
-        _ => None,
-    };
-    if let Some(wanted) = htdemucs {
-        let build = separation_build(wanted).map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-        let assets = [separation::model()];
+    if let Some((engine, wanted)) = choice {
+        let assets = [engine.asset().map_err(training_error)?];
+        let build = separation_build(wanted).map_err(training_error)?;
         let installer = &state.separator.install;
-        let Some((mut slot, ())) = installer.lock_for_install(|| (!state.separator.is_installed() || !state.acpp.installed(build)).then_some(())).await
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await
             .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
-        else {
+            .expect("unconditional installation lock");
+        let target = separation::SeparationConfig { engine, runtime: wanted, ..config };
+        if check_separator(&state, &target).await.map_err(training_error)? {
             return Ok(Json(serde_json::json!({ "started": true })));
-        };
-        let stop = installer.start(&mut slot, separation::Engine::Htdemucs, state.separator.downloader(), &assets, None).await;
+        }
+        let stop = installer.start(&mut slot, engine, state.separator.downloader(), &assets, None).await;
         drop(slot);
         tokio::spawn(async move {
             let separator = &state.separator;
@@ -4016,7 +3977,7 @@ async fn install_separation_asset(
             }.await;
             separator.install.finish(&state, separator.downloader(), &outcome).await;
             if let Err(error) = outcome {
-                eprintln!("[ERROR] HT-Demucs could not be installed: {error:#}");
+                eprintln!("[ERROR] {} could not be installed: {error:#}", engine.profile().1);
             }
         });
         return Ok(Json(serde_json::json!({ "started": true })));
@@ -4051,16 +4012,44 @@ async fn read_separation_settings(State(state): State<AppState>) -> Json<separat
     Json(state.separation_config.read().await.clone())
 }
 
+#[derive(Deserialize)]
+struct SeparationSettingsRequest {
+    engine: Option<separation::Engine>,
+    runtime: Option<lyrics_sync::OnnxFlavour>,
+    #[serde(default)]
+    stems: Vec<String>,
+    overlap_seconds: Option<f32>,
+    num_overlap: Option<u32>,
+}
+
+impl SeparationSettingsRequest {
+    fn apply(self, mut config: separation::SeparationConfig) -> anyhow::Result<separation::SeparationConfig> {
+        if let Some(engine) = self.engine {
+            config.engine = engine;
+        }
+        if let Some(runtime) = self.runtime {
+            config.runtime = runtime;
+        }
+        config.stems = self.stems;
+        if let Some(seconds) = self.overlap_seconds {
+            config.overlap_seconds = seconds;
+        }
+        if let Some(count) = self.num_overlap {
+            config.num_overlap = count;
+        }
+        config.normalize()?;
+        Ok(config)
+    }
+}
+
 async fn write_separation_settings(
     State(state): State<AppState>,
-    Json(config): Json<separation::SeparationConfig>,
+    Json(request): Json<SeparationSettingsRequest>,
 ) -> Result<Json<separation::SeparationConfig>, (StatusCode, Json<ApiError>)> {
     // A run that writes nothing is a run nobody wanted; an empty choice means
     // everything, which is also what the studio starts with.
-    let offered = engine_stems(config.engine);
-    let stems: Vec<String> = config.stems.iter().filter(|stem| offered.contains(&stem.as_str())).cloned().collect();
-    let stems = if stems.is_empty() { offered.iter().map(|stem| (*stem).to_string()).collect() } else { stems };
-    let stored = separation::SeparationConfig { runtime: config.runtime, stems, engine: config.engine };
+    let stored = request.apply(state.separation_config.read().await.clone()).map_err(training_error)?;
+    stored.engine.asset().map_err(training_error)?;
     persist_studio_settings(&state, |settings| {
         settings.separation = Some(stored.clone());
         Ok(())
@@ -4070,9 +4059,56 @@ async fn write_separation_settings(
 
 async fn separation_status(State(state): State<AppState>) -> Json<Value> {
     let config = state.separation_config.read().await.clone();
+    let worker = state.clone();
+    let mut status = match tokio::task::spawn_blocking(move || separation_snapshot(&worker, config)).await {
+        Ok(status) => status,
+        Err(error) => return Json(serde_json::json!({ "ready": false, "error": error.to_string() })),
+    };
+    let download = state.separator.install.progress(RuntimeDownloadSources::from(&state), state.separator.downloader()).await;
+    status["download"] = serde_json::json!(download);
+    status["active_download"] = serde_json::json!(download);
+    status["waiting_for_server"] = serde_json::json!(crate::chunked::waiting_for_server());
+    status["run"] = with_elapsed(serde_json::to_value(state.separation_run.read().await.clone()).unwrap_or(Value::Null));
+    Json(status)
+}
+
+fn separation_engines(
+    separator: &separation::Separator,
+    models: impl Iterator<Item = (separation::Engine, &'static downloads::Asset)>,
+    acpp_ready: bool,
+    roformer_ready: bool,
+) -> Value {
+    let mut engines = serde_json::json!({});
+    for (candidate, asset) in models {
+        let (id, _, stems) = candidate.profile();
+        let runtime_ready = if candidate == separation::Engine::Roformer { roformer_ready } else { acpp_ready };
+        engines[id] = serde_json::json!({
+            "ready": runtime_ready && separator.downloader().is_installed(asset),
+            "stems": stems,
+        });
+    }
+    engines
+}
+
+fn separation_snapshot(state: &AppState, config: separation::SeparationConfig) -> Value {
     let engine = config.engine;
-    let (model, server_installed, runtime_missing_bytes, card, card_installed, card_missing_bytes) = match engine {
-        separation::Engine::Htdemucs => {
+    let engines = separation_engines(
+        &state.separator,
+        separation::Engine::ALL.into_iter().filter_map(|engine| engine.asset().ok().map(|asset| (engine, asset))),
+        separation_build(config.runtime).is_ok_and(|build| state.acpp.installed(build)),
+        state.separator.roformer_runtime_installed(roformer_on_card(state, config.runtime)),
+    );
+    let model = match engine.asset() {
+        Ok(model) => model,
+        Err(error) => return serde_json::json!({
+            "settings": config, "engines": engines, "engine": engine, "stems": engine_stems(engine),
+            "error": format!("{}: {error:#}. Choose another separator.", engine.profile().1),
+            "ready": false, "assets": [], "runtime_installed": false,
+            "set": { "ready": false, "files": 0, "bytes": 0, "installed_bytes": 0 },
+        }),
+    };
+    let (server_installed, runtime_missing_bytes, card, card_installed, card_missing_bytes) =
+        if engine != separation::Engine::Roformer {
             let gpu = separation_build(lyrics_sync::OnnxFlavour::Cuda).ok().filter(|build| acpp::on_card(*build));
             let card = gpu.map(|build| match build.backend() {
                 acpp_server::Backend::Cuda => "cuda",
@@ -4080,10 +4116,9 @@ async fn separation_status(State(state): State<AppState>) -> Json<Value> {
                 _ => "metal",
             });
             let selected = separation_build(config.runtime).ok();
-            (separation::model(), selected.is_some_and(|build| state.acpp.installed(build)),
-                selected.map_or(0, |build| acpp_missing_bytes(&state, build)), card, gpu.is_some_and(|build| state.acpp.installed(build)), gpu.map_or(0, |build| acpp_missing_bytes(&state, build)))
-        }
-        separation::Engine::Roformer => {
+            (selected.is_some_and(|build| state.acpp.installed(build)),
+                selected.map_or(0, |build| acpp_missing_bytes(state, build)), card, gpu.is_some_and(|build| state.acpp.installed(build)), gpu.map_or(0, |build| acpp_missing_bytes(state, build)))
+        } else {
             use separation::RoformerBuild;
             let build = separation::machine_roformer_build(true);
             let card = match build {
@@ -4100,38 +4135,49 @@ async fn separation_status(State(state): State<AppState>) -> Json<Value> {
                 _ => Vec::new(),
             };
             let shared: u64 = shared.iter().map(|asset| asset.bytes).sum();
-            let gpu = roformer_on_card(&state, config.runtime);
+            let gpu = roformer_on_card(state, config.runtime);
             let selected_bytes = separation::Separator::roformer_engine(gpu).filter(|asset| !state.separator.downloader().is_installed(asset)).map_or(0, |asset| asset.bytes);
-            (separation::roformer_model(), state.separator.roformer_runtime_installed(gpu), selected_bytes,
+            (state.separator.roformer_runtime_installed(gpu), selected_bytes,
                 card.filter(|_| available), available && shared == 0 && state.separator.roformer_runtime_installed(true),
                 if available { missing + shared } else { 0 })
+        };
+    let weights = state.separator.downloader();
+    let (runtime, files, error) = if engine == separation::Engine::Roformer {
+        let build = separation::Separator::roformer_engine(roformer_on_card(state, config.runtime));
+        (weights, build.into_iter().collect::<Vec<_>>(), build.is_none().then(|| "No Mel-Band RoFormer build for this platform".to_owned()))
+    } else {
+        match separation_build(config.runtime) {
+            Ok(build) => (state.acpp.downloader(), acpp::assets(build), None),
+            Err(error) => (state.acpp.downloader(), Vec::new(), Some(error.to_string())),
         }
     };
-    let model_installed = state.separator.downloader().is_installed(model);
-    Json(serde_json::json!({
-        "model": {
-            "id": model.id,
-            "label": model.label,
-            "bytes": model.bytes,
-            "note": model.note,
-            "installed": model_installed,
-        },
+    let model_installed = weights.is_installed(model);
+    let mut assets = Vec::new();
+    let mut bytes = 0_u64;
+    let mut installed_bytes = 0_u64;
+    for (asset, installed) in std::iter::once((model, model_installed))
+        .chain(files.into_iter().map(|asset| (asset, runtime.is_installed(asset))))
+    {
+        bytes += asset.bytes;
+        if installed {
+            installed_bytes += asset.bytes;
+        }
+        assets.push(serde_json::json!({
+            "id": asset.id, "label": asset.label, "bytes": asset.bytes, "note": asset.note, "installed": installed,
+        }));
+    }
+    let ready = model_installed && server_installed;
+    serde_json::json!({
+        "model": assets[0], "assets": assets, "error": error,
+        "set": { "bytes": bytes, "installed_bytes": installed_bytes, "files": assets.len(), "ready": ready },
         "runtime_installed": server_installed,
         "card": card,
         "card_runtime_installed": card_installed,
         "card_missing_bytes": card_missing_bytes,
         "missing_bytes": runtime_missing_bytes + if model_installed { 0 } else { model.bytes },
-        "ready": model_installed && server_installed,
-        "engines": {
-            "htdemucs": { "ready": htdemucs_installed(&state, config.runtime) },
-            "roformer": { "ready": state.separator.roformer_installed(roformer_on_card(&state, config.runtime)) }
-        },
-        "engine": engine,
-        "stems": engine_stems(engine),
-        "download": state.separator.install.progress(RuntimeDownloadSources::from(&state), state.separator.downloader()).await,
-        "settings": config,
-        "run": with_elapsed(serde_json::to_value(state.separation_run.read().await.clone()).unwrap_or(Value::Null)),
-    }))
+        "ready": ready, "engines": engines, "engine": engine,
+        "stems": engine_stems(engine), "settings": config,
+    })
 }
 
 /// Fetches the separation model. Nothing here downloads on its own; this is the
@@ -4785,7 +4831,8 @@ async fn remove_song_version(
 /// The studio's separator, handed to training for the vocals lyric timing
 /// and lyric recognition are measured on.
 struct StudioSeparator {
-    model: PathBuf,
+    separator: Arc<separation::Separator>,
+    config: separation::SeparationConfig,
     acpp: Arc<acpp::Acpp>,
     /// audio.cpp's build the separation settings chose.
     build: acpp_server::asset::Build,
@@ -4794,7 +4841,7 @@ struct StudioSeparator {
 impl training::VocalSeparator for StudioSeparator {
     fn separate(&self, mix: &std::path::Path, out: &std::path::Path) -> anyhow::Result<()> {
         let audio = audio_pcm::decode_stereo_44k(mix)?;
-        let separated = separation::separate_htdemucs(&self.acpp, &self.model, &audio, self.build, &|| false)?;
+        let separated = self.config.separate_acpp(&self.separator, &self.acpp, &audio, self.build, &|| false)?;
         let vocals = separated.stems.into_iter().find(|stem| stem.name == "vocals").context("the separator returned no vocals")?;
         separation::write_wav_stereo(out, &vocals.samples)
     }
@@ -4824,33 +4871,37 @@ async fn vocal_separator(state: &AppState) -> Option<Arc<dyn training::VocalSepa
         let gpu = roformer_on_card(state, config.runtime);
         return state.separator.roformer_installed(gpu).then(|| Arc::new(RoformerVocals { separator: state.separator.clone(), gpu }) as Arc<dyn training::VocalSeparator>);
     }
-    if !htdemucs_installed(state, config.runtime) {
+    if !check_separator(state, &config).await.ok()? {
         return None;
     }
     let build = separation_build(config.runtime).ok()?;
-    Some(Arc::new(StudioSeparator { model: state.separator.model_path(), acpp: state.acpp.clone(), build }))
+    Some(Arc::new(StudioSeparator { separator: state.separator.clone(), config, acpp: state.acpp.clone(), build }))
 }
 
-/// Everything the separator still lacks, through the same downloaders the
-/// separator's own panel uses: HT-Demucs's model and audio.cpp's server of the build its device setting runs.
 async fn install_training_separator(state: &AppState, scope: &str) {
-    let wanted = state.separation_config.read().await.runtime;
-    let build = match separation_build(wanted) {
-        Ok(build) => build,
-        Err(error) => {
-            eprintln!("[ERROR] the separator cannot be installed: {error:#}");
-            return;
+    let config = state.separation_config.read().await.clone();
+    let outcome: anyhow::Result<()> = async {
+        if check_separator(state, &config).await? {
+            return Ok(());
         }
-    };
-    let separator = state.separator.clone();
-    if !separator.is_installed() {
-        if let Err(error) = separator.downloader().install_all(scope, &[separation::model()]).await {
-            eprintln!("[ERROR] the separator model could not be installed: {error:#}");
-            return;
+        let downloader = state.separator.downloader();
+        if config.engine == separation::Engine::Roformer {
+            let gpu = roformer_on_card(state, config.runtime);
+            let set = roformer_set(gpu);
+            anyhow::ensure!(set.len() == 2, "Mel-Band RoFormer has no build for this platform");
+            downloader.install_all(scope, &set).await?;
+            if gpu {
+                state.separator.link_cuda_libraries(&roformer_library_sources(state))?;
+            }
+        } else {
+            let build = separation_build(config.runtime)?;
+            downloader.install_all(scope, &[config.engine.asset()?]).await?;
+            install_acpp(state, build, scope).await?;
         }
-    }
-    if let Err(error) = install_acpp(state, build, scope).await {
-        eprintln!("[ERROR] audio.cpp's server could not be installed for the separator: {error:#}");
+        Ok(())
+    }.await;
+    if let Err(error) = outcome {
+        eprintln!("[ERROR] {} could not be installed: {error:#}", config.engine.profile().1);
     }
 }
 
@@ -6204,13 +6255,13 @@ fn produce_roformer_stems(
 /// Runs the selected separator and writes the requested stems.
 #[allow(clippy::too_many_arguments)]
 fn separate_song_audio(
-    state: &AppState, song_id: &str, audio_path: &std::path::Path, engine: separation::Engine,
-    runtime: lyrics_sync::OnnxFlavour, roformer_gpu: bool, wanted: &[String], control: &impl StemSeparationControl,
+    state: &AppState, song_id: &str, audio_path: &std::path::Path, config: &separation::SeparationConfig,
+    roformer_gpu: bool, wanted: &[String], control: &impl StemSeparationControl,
 ) -> anyhow::Result<(Vec<String>, bool)> {
     let cancelled = || control.stop_requested();
     anyhow::ensure!(!cancelled(), "Separation cancelled.");
     let audio = audio_pcm::decode_stereo_44k(audio_path)?;
-    if engine == separation::Engine::Roformer {
+    if config.engine == separation::Engine::Roformer {
         let written = produce_roformer_stems(
             &state.library, &state.stem_revisions, song_id, audio_path, wanted,
             || state.separator.separate_roformer(&audio, roformer_gpu, &cancelled),
@@ -6218,7 +6269,7 @@ fn separate_song_audio(
         )?;
         return Ok((written, roformer_gpu));
     }
-    let separated = separation::separate_htdemucs(&state.acpp, &state.separator.model_path(), &audio, separation_build(runtime)?, &cancelled)?;
+    let separated = config.separate_acpp(&state.separator, &state.acpp, &audio, separation_build(config.runtime)?, &cancelled)?;
     let written = publish_song_stems(
         &state.library, &state.stem_revisions, song_id, audio_path, wanted, separated.stems, control,
     )?;
@@ -6258,27 +6309,13 @@ async fn start_separation(
         config.engine = engine;
         config.stems = engine_stems(engine).iter().map(|stem| (*stem).into()).collect();
     }
-    let wanted_runtime = config.runtime;
+    config.normalize().map_err(training_error)?;
     let engine = config.engine;
-    // audio.cpp's server of the chosen device is HT-Demucs's; Mel-Band RoFormer runs its own engine
-    let build = separation_build(wanted_runtime);
-    if engine == separation::Engine::Htdemucs {
-        if let Err(error) = &build {
-            return Err(api_error(StatusCode::BAD_REQUEST, format!("{error:#}")));
-        }
-    }
-    let roformer_gpu = roformer_on_card(&state, wanted_runtime);
-    let installed = move |state: &AppState| match engine {
-        separation::Engine::Roformer => state.separator.roformer_installed(roformer_gpu),
-        separation::Engine::Htdemucs => htdemucs_installed(state, wanted_runtime),
-    };
-    let not_installed = match engine {
-        separation::Engine::Roformer => "Mel-Band RoFormer is not installed yet: Settings - Models - Stems",
-        separation::Engine::Htdemucs => "HT-Demucs is not installed yet: Settings - Models - Stems",
-    };
+    let roformer_gpu = engine == separation::Engine::Roformer && roformer_on_card(&state, config.runtime);
+    let not_installed = format!("{} is not installed yet: Settings - Models - Stems", engine.profile().1);
     let completion = {
         let slot = state.separator.install.state.lock().await;
-        if installed(&state) {
+        if check_separator(&state, &config).await.map_err(training_error)? {
             None
         } else if let Some(attempt) = slot.attempt.as_ref().filter(|attempt| attempt.target == engine && !attempt.finished()) {
             Some(attempt.completion.subscribe())
@@ -6308,10 +6345,11 @@ async fn start_separation(
         let _guard = separation_guard;
         let preparation = if let Some(completion) = completion {
             let (stop, signal) = &*control.stop;
-            cancellable_tool_install(stop, signal, wait_for_tool_install(completion)).await.and_then(|()| {
-                anyhow::ensure!(installed(&background), "{not_installed}");
+            cancellable_tool_install(stop, signal, async {
+                wait_for_tool_install(completion).await?;
+                anyhow::ensure!(check_separator(&background, &config).await?, "{not_installed}");
                 Ok(())
-            })
+            }).await
         } else {
             Ok(())
         };
@@ -6324,8 +6362,8 @@ async fn start_separation(
                     if let Some(run) = worker_control.run.blocking_write().as_mut() {
                         run.stage = "separating";
                     }
-                    let outcome = separate_song_audio(&worker, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &worker_control);
-                    let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
+                    let outcome = separate_song_audio(&worker, &song_id, &audio_path, &config, roformer_gpu, &wanted, &worker_control);
+                    let model = engine.profile().1;
                     let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&worker.library, &song_id, stems, model));
                     (outcome, library)
                 }).await {
@@ -12295,18 +12333,23 @@ async fn karaoke_remove(
     Ok(Json(state.lyrics_sync.status(&config).await))
 }
 
+fn removal_engine(id: Option<&str>) -> anyhow::Result<separation::Engine> {
+    match id {
+        None | Some("htdemucs-6s") => Ok(separation::Engine::Htdemucs),
+        Some(id) => separation::Engine::from_id(id).with_context(|| format!("unknown separator {id}")),
+    }
+}
+
 async fn remove_separation_model(State(state): State<AppState>, request: Option<Json<InstallSeparationAssetRequest>>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let roformer = request.is_some_and(|Json(request)| request.asset_id == "roformer");
+    let engine = removal_engine(request.as_ref().map(|Json(request)| request.asset_id.as_str())).map_err(training_error)?;
+    let asset = engine.asset().map_err(training_error)?;
     let downloader = state.separator.downloader();
-    let freed = if roformer {
-        let mut freed = downloader.remove(separation::roformer_model()).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
-        for engine in separation::RoformerBuild::ALL.into_iter().filter_map(separation::roformer_asset) {
-            freed += downloader.remove(engine).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+    let mut freed = downloader.remove(asset).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+    if engine == separation::Engine::Roformer {
+        for runtime in separation::RoformerBuild::ALL.into_iter().filter_map(separation::roformer_asset) {
+            freed += downloader.remove(runtime).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
         }
-        freed
-    } else {
-        downloader.remove(separation::model()).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
-    };
+    }
     Ok(Json(serde_json::json!({ "freed_bytes": freed })))
 }
 
@@ -15342,7 +15385,9 @@ fn update_catalogue(part: update_screen::Part) -> Vec<&'static downloads::Asset>
     let mut assets: Vec<&'static downloads::Asset> = match part {
         Part::Engine => engine_runtime::assets(),
         Part::Karaoke => lyrics_sync::assets(),
-        Part::Separation => std::iter::once(separation::model()).chain(roformer_set(true)).chain(roformer_set(false)).chain(std::iter::once(restore::model())).collect(),
+        Part::Separation => separation::Engine::ALL.into_iter().filter_map(|engine| engine.asset().ok())
+            .chain([true, false].into_iter().filter_map(separation::Separator::roformer_engine))
+            .chain(std::iter::once(restore::model())).collect(),
         Part::Midi => midi::SIZES.iter().flat_map(midi::weight_assets).collect(),
         Part::Training => training::pack().iter()
             .chain((cfg!(windows) && trainer_cuda_build() == Some(hardware::CudaBuild::Cuda12)).then(training::cuda12_backend))
@@ -16642,21 +16687,16 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         },
         None => None,
     };
-    if request.vocals_only {
+    let vocal_config = if request.vocals_only {
         let config = state.separation_config.read().await.clone();
-        let ready = match config.engine {
-            separation::Engine::Htdemucs => {
-                if let Err(error) = separation_build(config.runtime) {
-                    return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, SongError::SeparatorUnavailable(format!("{error:#}")))));
-                }
-                htdemucs_installed(&state, config.runtime)
-            }
-            separation::Engine::Roformer => state.separator.roformer_installed(roformer_on_card(&state, config.runtime)),
-        };
-        if !ready {
-            return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, SongError::VocalsNeedSeparator)));
+        match check_separator(&state, &config).await {
+            Ok(true) => Some(config),
+            Ok(false) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, SongError::VocalsNeedSeparator))),
+            Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, SongError::SeparatorUnavailable(format!("{error:#}"))))),
         }
-    }
+    } else {
+        None
+    };
     // an adapter named without strengths starts where the create page starts it
     let slot_ids: Vec<&str> = music_engine::yue_server::ADAPTER_SLOTS.iter().map(|slot| slot.id).collect();
     for adapter in request.adapters.iter_mut().filter(|adapter| adapter.scales.is_empty()) {
@@ -16730,6 +16770,9 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
     }
     match state.music_server.submit(engine_submission(&body)).await {
         Ok(remote) => {
+            if let Some(config) = vocal_config {
+                body["vocal_separator"] = serde_json::json!(config);
+            }
             let job = MusicJob {
                 derived,
                 id: remote.id,
@@ -16870,11 +16913,23 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
     if generation_is_paused(&state).await {
         return Err(api_error(StatusCode::CONFLICT, "Resume generation before submitting a re-render.".into()));
     }
+    let vocal_config = if body["vocals_only"] == true {
+        let config = state.separation_config.read().await.clone();
+        if !check_separator(&state, &config).await.map_err(training_error)? {
+            return Err(api_error(StatusCode::BAD_REQUEST, format!("Install {} before extracting vocals", config.engine.profile().1)));
+        }
+        Some(config)
+    } else {
+        None
+    };
     let remote = state
         .music_server
         .submit(engine_submission(&body))
         .await
         .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("the engine refused the job: {error}")))?;
+    if let Some(config) = vocal_config {
+        body["vocal_separator"] = serde_json::json!(config);
+    }
     let title = request.title.clone().filter(|value| !value.trim().is_empty()).or(source_title);
     let mut job = MusicJob {
         derived,
@@ -17767,30 +17822,24 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
             }
             audio = std::sync::Arc::try_unwrap(shared).map_err(|_| anyhow::anyhow!("the engine's track is still held by its check"))?;
         }
-        let mut vocals_used_gpu = None;
+        let mut vocals_extraction = None;
         if vocals_only {
-            let model = state.separator.model_path();
-            let config = state.separation_config.read().await.clone();
-            let build = separation_build(config.runtime);
-            if config.engine == separation::Engine::Htdemucs && !htdemucs_installed(state, config.runtime) {
-                anyhow::bail!("HT-Demucs is the chosen separator and is not installed: Settings - Models - Stems");
-            }
+            let config: separation::SeparationConfig = serde_json::from_value(job.generation_settings["vocal_separator"].clone())
+                .context("Missing or invalid vocals separator snapshot")?;
+            anyhow::ensure!(check_separator(state, &config).await?, "Install {} in Settings - Models - Stems", config.engine.profile().1);
+            let engine = config.engine;
+            let separator = state.separator.clone();
             let acpp = state.acpp.clone();
             let progress_state = state.clone();
             let progress_id = job_id.to_string();
-            let roformer = (config.engine == separation::Engine::Roformer).then(|| (state.separator.clone(), roformer_on_card(state, config.runtime)));
-            if let Some((separator, gpu)) = &roformer {
-                if !separator.roformer_installed(*gpu) {
-                    anyhow::bail!("Mel-Band RoFormer is the chosen separator and is not installed: Settings - Models - Stems");
-                }
-            }
+            let gpu = engine == separation::Engine::Roformer && roformer_on_card(state, config.runtime);
             {
                 let mut jobs = state.jobs.write().await;
                 let active = jobs.get_mut(job_id).context("the vocals-only job no longer exists")?;
                 if matches!(active.status, MusicJobStatus::Cancelled) { anyhow::bail!("Vocals extraction cancelled"); }
                 active.status = MusicJobStatus::Running;
                 active.phase = MusicJobPhase::ExtractingVocals;
-                active.message = if roformer.is_some() { "Extracting vocals with Mel-Band RoFormer.".into() } else { "Loading the vocals separator.".into() };
+                active.message = format!("Extracting vocals with {}.", engine.profile().1);
             }
             let (voice_audio, used_gpu) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, bool)> {
                 let temporary = tempfile::tempdir()?;
@@ -17798,7 +17847,7 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
                 std::fs::write(&input, audio)?;
                 let samples = audio_pcm::decode_stereo_44k(&input)?;
                 let cancelled = || progress_state.jobs.blocking_read().get(&progress_id).is_none_or(|active| matches!(active.status, MusicJobStatus::Cancelled));
-                if let Some((separator, gpu)) = roformer {
+                if engine == separation::Engine::Roformer {
                     let (voice, _) = separator.separate_roformer(&samples, gpu, &cancelled)
                         .map_err(|error| if cancelled() { anyhow::anyhow!("Vocals extraction cancelled") } else { error })?;
                     let stereo = audio_post::Stereo { rate: 44_100, left: voice.iter().step_by(2).copied().collect(), right: voice.iter().skip(1).step_by(2).copied().collect() };
@@ -17806,13 +17855,7 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
                     audio_pcm::write_wav_f32(&output, &stereo)?;
                     return Ok((std::fs::read(output).context("read the extracted vocals")?, gpu));
                 }
-                {
-                    let mut jobs = progress_state.jobs.blocking_write();
-                    if let Some(active) = jobs.get_mut(&progress_id) {
-                        active.message = "Extracting vocals with HT-Demucs.".into();
-                    }
-                }
-                let separated = separation::separate_htdemucs(&acpp, &model, &samples, build?, &cancelled)
+                let separated = config.separate_acpp(&separator, &acpp, &samples, separation_build(config.runtime)?, &cancelled)
                     .map_err(|error| if cancelled() { anyhow::anyhow!("Vocals extraction cancelled") } else { error })?;
                 let voice = separated.stems.into_iter().find(|stem| stem.name == "vocals").context("the separator returned no vocals")?;
                 let stereo = audio_post::Stereo {
@@ -17825,7 +17868,9 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
                 Ok((std::fs::read(output).context("read the extracted vocals")?, separated.used_gpu))
             }).await.context("the vocals separator stopped")??;
             audio = voice_audio;
-            vocals_used_gpu = Some(used_gpu);
+            vocals_extraction = Some(serde_json::json!({
+                "used_gpu": used_gpu, "model": engine.asset()?.id, "engine": engine,
+            }));
             extension = "wav";
             replay["vocals_only"] = Value::Bool(true);
             if let Some(id) = job.generation_settings.get("backing_song_id").and_then(Value::as_str) {
@@ -17892,7 +17937,7 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
             "tracks_asked": job.tracks_asked,
             // the window showing this job's card hands the card to the song
             "job_id": job_id,
-            "vocals_extraction": vocals_used_gpu.map(|used_gpu| serde_json::json!({ "used_gpu": used_gpu, "model": separation::model().id })),
+            "vocals_extraction": vocals_extraction,
         });
         // Several tracks from one request share its name; number them so the
         // library can tell the takes apart.
@@ -21159,6 +21204,39 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn stem_route_partial_publication_records_the_actual_separator() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let media = root.path().join("media");
+        std::fs::create_dir(&media)?;
+        let library = library::Library::open_at(root.path().join("library.sqlite"), media)?;
+        let song = library.create_song(library::SongInput {
+            title: "Mix".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
+            metadata: Value::Null, generation_settings: Value::Null, engine_id: "manual".into(),
+            profile_id: None, replay_request: None, audio_codes: None, source: "manual".into(),
+        })?;
+        let mix = library.media_dir().join("mix.wav");
+        separation::write_wav_stereo(&mix, &[0.0, 0.0])?;
+        for (engine, wanted, label) in [
+            (separation::Engine::DeformerS, "ac_guitar", "DeFormer S"),
+            (separation::Engine::DeformerM, "strings", "DeFormer M"),
+            (separation::Engine::BsRoformerSw, "other", "BS-RoFormer-SW"),
+        ] {
+            let stems = engine_stems(engine).iter().map(|&name| separation::Stem {
+                name, samples: vec![0.25; 200],
+            }).collect();
+            let written = publish_song_stems(&library, &StemRevisions::default(), &song.id, &mix,
+                &[wanted.into()], stems, &|| false)?;
+            assert_eq!(written, [wanted]);
+            assert_eq!(separation::active::names(library.media_dir(), &song.id), written);
+            let (ids, _) = stems_into_library(&library, &song.id, &written, engine.profile().1)?;
+            let derived = library.get_song(&ids[0])?.unwrap();
+            assert_eq!(derived.metadata["derived"]["settings"]["model"], label);
+            assert_eq!(derived.metadata["derived"]["settings"]["stem"], wanted);
+        }
+        Ok(())
     }
 
     #[test]

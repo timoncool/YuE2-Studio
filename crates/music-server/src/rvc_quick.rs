@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AppState, MusicJobStatus, StemRevisions, coded_error, htdemucs_installed, roformer_on_card, rvc_audition,
+    AppState, MusicJobStatus, StemRevisions, coded_error, roformer_on_card, rvc_audition,
     rvc_apply::{self, ApplyRequest, Backend},
     rvc_voices, separate_song_audio, separation, stem_path,
 };
@@ -997,19 +997,13 @@ async fn prepare_stems(
         return Ok(());
     }
     let config = state.separation_config.read().await.clone();
-    let runtime = config.runtime;
     let engine = config.engine;
-    let gpu = roformer_on_card(state, runtime);
-    match engine {
-        separation::Engine::Roformer if !state.separator.roformer_installed(gpu) => {
-            return Err(coded_error(StatusCode::CONFLICT, "separator_missing",
-                "Install Mel-Band RoFormer in Settings → Models → Stems."));
-        }
-        separation::Engine::Htdemucs if !htdemucs_installed(state, runtime) => {
-            return Err(coded_error(StatusCode::CONFLICT, "separator_missing",
-                "Install HT-Demucs in Settings → Models → Stems."));
-        }
-        _ => {}
+    let gpu = engine == separation::Engine::Roformer && roformer_on_card(state, config.runtime);
+    if !crate::check_separator(state, &config).await
+        .map_err(|error| coded_error(StatusCode::CONFLICT, "separator_missing", format!("{error:#}")))?
+    {
+        return Err(coded_error(StatusCode::CONFLICT, "separator_missing",
+            format!("Install {} in Settings → Models → Stems.", engine.profile().1)));
     }
     let wanted: Vec<_> = crate::engine_stems(engine).iter().copied()
         .filter(|name| needs_backing || *name == "vocals")
@@ -1018,7 +1012,7 @@ async fn prepare_stems(
     let state = state.clone();
     let id = id.to_owned();
     let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        separate_song_audio(&state, &id, &source, engine, runtime, gpu, &wanted, &|| {
+        separate_song_audio(&state, &id, &source, &config, gpu, &wanted, &|| {
             run.cancelled()
         })?;
         Ok(())
