@@ -253,6 +253,7 @@ impl Profile {
         };
         let mut session = serde_json::Map::new();
         let mut hissy_strength = 0.0;
+        let mut plan_triggers = [None, None];
         for field in &recipe.fields {
             if !recipe.field_enabled(field, &request.parameters) {
                 ensure!(!request.parameters.contains_key(&field.key),
@@ -306,9 +307,67 @@ impl Profile {
             } else if self.engine == ACEMUSIC {
                 acemusic::parameter(&mut body, wire, value)?;
             } else if hot_flash {
-                match wire.as_str() {
-                    "generate_score" => body["abc"] = value.clone(),
-                    "redo" => {
+                match (recipe.hot_flash_native_v1, wire.as_str()) {
+                    (true, "bpm") => {
+                        let bpm = value.as_f64().context("Invalid tempo")?;
+                        if bpm != -1.0 {
+                            ensure!((0.08..=300.0).contains(&bpm), "Invalid tempo");
+                            body[wire] = value.clone();
+                        }
+                    }
+                    (true, "plan_trigger_1" | "plan_trigger_2") => {
+                        let text = value.as_str().context("Invalid Flash trigger")?.trim();
+                        if !text.is_empty() {
+                            let index = if wire == "plan_trigger_1" { 0 } else { 1 };
+                            plan_triggers[index] = Some(text.to_owned());
+                        }
+                    }
+                    (true, "keyscale" | "timesignature" | "language" | "plan_caption") => {
+                        let text = value.as_str().context("Invalid Flash plan text")?.trim();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let lower = text.to_ascii_lowercase();
+                        ensure!(!lower.contains("<|") && !lower.contains("<abc>") && !lower.contains("</abc>"),
+                            "Model markers are not allowed in {wire}");
+                        match wire.as_str() {
+                            "plan_caption" => {
+                                ensure!(text.chars().count() <= 2048
+                                    && !matches!(lower.as_str(), "n/a" | "none" | "null" | "~" | "-1"),
+                                    "Invalid Flash plan caption");
+                                body[wire] = json!(text);
+                            }
+                            _ => {
+                                ensure!(text.len() <= 512 && !text.chars().any(|c|
+                                    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+                                    "Expected a single line up to 512 bytes for {wire}");
+                                if wire == "language" {
+                                    ensure!((2..=3).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphabetic()),
+                                        "Expected a two- or three-letter language code");
+                                    body[wire] = json!(lower);
+                                } else {
+                                    body[wire] = json!(text);
+                                }
+                            }
+                        }
+                    }
+                    (true, key) if flash_native_group(key) == Some("adapter_mix") => {
+                        let Some(slot) = adapter_slot else {
+                            request.parameters.remove(key);
+                            continue;
+                        };
+                        if key == "adapter_plan" {
+                            if slot == "lm" {
+                                body["lora_plan_scale"] = value.clone();
+                            }
+                        } else {
+                            let prefix = if slot == "dit" { "dit_lora" } else { "lora" };
+                            let dial = key.strip_prefix("adapter_").context("Invalid adapter control")?;
+                            body[format!("{prefix}_scale_{dial}")] = value.clone();
+                        }
+                    }
+                    (_, "generate_score") => body["abc"] = value.clone(),
+                    (_, "redo") => {
                         let frames = value.as_str().and_then(|s| s.parse::<u32>().ok());
                         ensure!(matches!(frames, Some(12 | 16 | 32)), "Invalid seam overlap");
                         if stream { body["redo"] = json!(frames); }
@@ -326,9 +385,17 @@ impl Profile {
                     }
                     _ => body[wire] = value.clone(),
                 }
-
             } else {
                 body[wire] = value.clone();
+            }
+        }
+        if recipe.hot_flash_native_v1 {
+            ensure!(body["plan_caption_prompt"] != true || body["plan_caption"].is_string(),
+                "Enter a plan caption to use it as a prompt.");
+            let mut triggers: Vec<_> = plan_triggers.into_iter().flatten().collect();
+            triggers.dedup();
+            if !triggers.is_empty() {
+                body["plan_triggers"] = json!(triggers);
             }
         }
         if let Some(seconds) = request.duration_seconds {
@@ -1045,23 +1112,49 @@ mod native_adapter_tests {
     use super::*;
     use super::super::adapter::fixtures;
 
-    fn king() -> Profile {
+    fn flash_profile(king: bool, native: bool) -> Profile {
         let engine = hotstep_cover::ENGINE;
         let mut table: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
         let raw = &mut table["sets"][engine][0]["recipe"];
-        raw["adapter_runtime"] = json!("flash-server");
-        for field in raw["fields"].as_array_mut().unwrap() {
-            if let Some(when) = field.get_mut("when").and_then(Value::as_object_mut) {
-                when.remove("adapter");
+        raw.as_object_mut().unwrap().remove("hot_flash_native_v1");
+        if king {
+            raw["adapter_runtime"] = json!("flash-server");
+            for field in raw["fields"].as_array_mut().unwrap() {
+                if let Some(when) = field.get_mut("when").and_then(Value::as_object_mut) {
+                    when.remove("adapter");
+                }
+                if field["key"] == "generate_score" {
+                    field["default"] = json!(false);
+                }
             }
-            if field["key"] == "generate_score" {
-                field["default"] = json!(false);
+        }
+        if native {
+            let mut fields = vec![json!({"key":"bpm","type":"number","group":"arrangement","label":{"en":"BPM"},
+                "min":-1,"max":300,"step":0.01,"default":-1})];
+            for key in ["keyscale", "timesignature", "language", "plan_trigger_2", "plan_trigger_1"] {
+                fields.push(json!({"key":key,"type":"text","group":"arrangement","label":{"en":key},"default":""}));
             }
+            fields.push(json!({"key":"plan_caption_prompt","type":"boolean","group":"arrangement",
+                "label":{"en":"Prompt"},"default":false}));
+            fields.push(json!({"key":"plan_caption","type":"multiline","group":"arrangement",
+                "label":{"en":"Caption"},"default":""}));
+            for key in ["adapter_plan", "adapter_attn", "adapter_delta", "adapter_mlp",
+                "adapter_early", "adapter_mid", "adapter_late"] {
+                let max = if key == "adapter_plan" { 1 } else { 2 };
+                fields.push(json!({"key":key,"type":"number","group":"adapter_mix","label":{"en":key},
+                    "control":"slider","min":0,"max":max,"step":0.01,"default":1}));
+            }
+            raw["hot_flash_native_v1"] = json!({"groups":{"arrangement":{"en":"Plan"},"adapter_mix":{"en":"Mix"}},
+                "fields":fields});
         }
         let snapshot = components::ModelSets::fixture(engine, table);
         let set = snapshot.sets().unwrap()[0].clone();
         let recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
         Profile { engine, set, recipe, snapshot }
+    }
+
+    fn king() -> Profile {
+        flash_profile(true, false)
     }
 
     fn request(parameters: Value) -> CreateMusicJobRequest {
@@ -1087,6 +1180,183 @@ mod native_adapter_tests {
         data.extend(1.0f32.to_le_bytes().repeat(size as usize / 4));
         std::fs::write(&path, data).unwrap();
         path
+    }
+
+    #[test]
+    fn native_controls_upgrade_only_opted_in_profiles_and_keep_score_defaults() {
+        let legacy = flash_profile(false, false);
+        let (_, plan, _root) = render_fixture();
+        assert!(legacy.recipe.offline_flash_adapter());
+        assert!(legacy.payload(&mut request(json!({"bpm":123})), &plan).is_err());
+        assert!(king().payload(&mut request(json!({"adapter_plan":0.5})), &plan).is_err());
+        for king in [false, true] {
+            let profile = flash_profile(king, true);
+            assert!(profile.recipe.uses_flash_server());
+            assert!(profile.recipe.fields.iter().all(|field| !field.when.contains_key("adapter")));
+            let adapter = profile.recipe.fields.iter().find(|field| field.key == "adapter").unwrap();
+            assert!(adapter.label.values().all(|label| label == "LoRA"));
+            let payload = profile.payload(&mut request(json!({"adapter_attn":0.2})), &plan).unwrap();
+            assert_eq!(payload.body["abc"], !king);
+            assert_eq!(payload.body["plan_caption_prompt"], false);
+            for key in ["bpm", "keyscale", "timesignature", "language", "plan_caption", "plan_triggers"] {
+                assert!(payload.body.get(key).is_none(), "{key}");
+            }
+            assert!(!payload.body.as_object().unwrap().keys().any(|key|
+                key.starts_with("adapter") || key.contains("lora")));
+        }
+    }
+
+    #[test]
+    fn native_controls_leave_legacy_fields_and_wire_names_unchanged() {
+        let (_, plan, _root) = render_fixture();
+        for king in [false, true] {
+            let mut profile = flash_profile(king, false);
+            let mut raw = profile.set.recipe.as_ref().unwrap().clone();
+            let fields = raw["fields"].as_array_mut().unwrap();
+            for key in ["language", "plan_trigger_1", "plan_triggers", "lora_style"] {
+                fields.push(json!({"key":key,"type":"text","label":{"en":key},"default":""}));
+            }
+            fields.push(json!({"key":"plan_caption_prompt","type":"boolean","label":{"en":"Prompt"},"default":true}));
+            for key in ["bpm", "adapter_plan"] {
+                fields.push(json!({"key":key,"type":"number","label":{"en":key},"default":-1}));
+            }
+            profile.recipe = Recipe::decode(profile.engine, &profile.set, &raw).unwrap();
+            let mut song = request(json!({"language":" French ","plan_trigger_1":" first ",
+                "plan_triggers":"legacy","lora_style":"jazz"}));
+            let body = profile.payload(&mut song, &plan).unwrap().body;
+            assert_eq!(body["language"], " French ");
+            assert_eq!(body["plan_trigger_1"], " first ");
+            assert_eq!(body["plan_triggers"], "legacy");
+            assert_eq!(body["lora_style"], "jazz");
+            assert_eq!(body["plan_caption_prompt"], true);
+            assert_eq!(body["bpm"], -1);
+            assert_eq!(body["adapter_plan"], -1);
+        }
+    }
+
+    #[test]
+    fn native_controls_allow_comparisons_and_angle_bracket_triggers_but_not_plan_markers() {
+        let profile = flash_profile(false, true);
+        let (_, plan, _root) = render_fixture();
+        let caption = "intro < 10 seconds, chorus > 30 seconds";
+        let mut song = request(json!({"plan_caption":caption,"plan_trigger_1":" <artist> ",
+            "plan_trigger_2":"<|voice|>"}));
+        let body = profile.payload(&mut song, &plan).unwrap().body;
+        assert_eq!(body["plan_caption"], caption);
+        assert_eq!(body["plan_triggers"], json!(["<artist>", "<|voice|>"]));
+        for key in ["plan_caption", "keyscale", "timesignature"] {
+            for marker in ["<|end|>", "<ABC>", "</abc>"] {
+                let mut song = request(json!({}));
+                song.parameters.insert(key.into(), json!(marker));
+                assert!(profile.payload(&mut song, &plan).is_err(), "{key}: {marker}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_controls_validate_plan_and_normalize_the_wire_request() {
+        let profile = flash_profile(false, true);
+        let (_, plan, _root) = render_fixture();
+        let mut song = request(json!({"bpm":123.45,"keyscale":" F minor ","timesignature":" 3/4 ",
+            "language":" ENG ","plan_caption":" intro\nverse ","plan_caption_prompt":true,
+            "plan_trigger_1":" first ","plan_trigger_2":"second "}));
+        let body = profile.payload(&mut song, &plan).unwrap().body;
+        assert_eq!(body["bpm"], 123.45);
+        assert_eq!(body["keyscale"], "F minor");
+        assert_eq!(body["timesignature"], "3/4");
+        assert_eq!(body["language"], "eng");
+        assert_eq!(body["plan_caption"], "intro\nverse");
+        assert_eq!(body["plan_caption_prompt"], true);
+        assert_eq!(body["plan_triggers"], json!(["first", "second"]));
+        assert!(body.get("plan_trigger_1").is_none() && body.get("plan_trigger_2").is_none());
+        song.parameters.insert("plan_trigger_2".into(), json!("first"));
+        song.parameters.insert("plan_caption".into(), json!("я".repeat(2048)));
+        assert_eq!(profile.payload(&mut song, &plan).unwrap().body["plan_triggers"], json!(["first"]));
+        for invalid in [
+            json!({"bpm":0.079}), json!({"bpm":-0.5}), json!({"bpm":301}), json!({"language":"e1"}),
+            json!({"language":"рус"}), json!({"timesignature":"3\n4"}), json!({"keyscale":"я".repeat(257)}),
+            json!({"keyscale":"<|end|>"}), json!({"plan_caption":"</abc>"}), json!({"plan_caption":" N/A "}),
+            json!({"plan_caption":"я".repeat(2049)}), json!({"plan_caption_prompt":true,"plan_caption":" "}),
+            json!({"plan_trigger_2":"я".repeat(2049)}), json!({"plan_triggers":["bad"]}),
+            json!({"adapter_plan":1.01}), json!({"adapter_late":2.01}), json!({"lora_scale_attn":0.5}),
+            json!({"dit_lora_scale_mid":0.5}), json!({"lora_plan_scale":0.5}), json!({"adapter_path":"bad"}),
+        ] {
+            assert!(profile.payload(&mut request(invalid.clone()), &plan).is_err(), "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn native_controls_target_only_the_selected_snapshot_with_stream_and_score() {
+        let (_, plan, _root) = render_fixture();
+        for (base, prefix, other) in [
+            ("blk.0.attn_q", "lora", "dit_lora"),
+            ("backbone.layer.1.gdn.qkv", "dit_lora", "lora"),
+        ] {
+            write_adapter(&plan, base, fixtures::LORA);
+            for king in [false, true] {
+                let profile = flash_profile(king, true);
+                let mut song = request(json!({"adapter":"choice","adapter_scale":0.7,"stream":true,
+                    "adapter_plan":0.25,"adapter_attn":0,"adapter_delta":0.2,"adapter_mlp":0.4,
+                    "adapter_early":0.6,"adapter_mid":1.5,"adapter_late":2,
+                    "hissy_strength":0.5,"music_sampling_top_k":37}));
+                song.abc = Some("K:C\nCDEF|".into());
+                let mut payload = profile.payload(&mut song, &plan).unwrap();
+                let (path, _work) = payload.prepare_adapter(&profile.recipe, &plan.model_dir).await.unwrap();
+                let body = &payload.body;
+                assert!(path.is_file() && body[prefix] == json!(path));
+                assert!(payload.stream && body["stream"] == true && body["abc"] == true);
+                assert_eq!(body["score"], "K:C\nCDEF|");
+                assert_eq!(payload.hissy_strength, 0.5);
+                assert_eq!(body["sampling"]["music"]["top_k"], 37);
+                assert_eq!(body[format!("{prefix}_scale")], 0.7);
+                for (dial, expected) in [("attn", 0.0), ("delta", 0.2), ("mlp", 0.4),
+                    ("early", 0.6), ("mid", 1.5), ("late", 2.0)] {
+                    assert_eq!(body[format!("{prefix}_scale_{dial}")].as_f64(), Some(expected));
+                }
+                assert_eq!(body["lora_plan_scale"].as_f64(), (prefix == "lora").then_some(0.25));
+                assert!(body.get("dit_lora_plan_scale").is_none());
+                assert!(!body.as_object().unwrap().keys().any(|key|
+                    key.starts_with("adapter") || key.starts_with(other)));
+            }
+        }
+    }
+
+    #[test]
+    fn native_controls_reject_malformed_extensions_and_wire_injection() {
+        let profile = flash_profile(false, true);
+        let raw = profile.set.recipe.as_ref().unwrap();
+        let rejected = |raw: &Value| Recipe::decode(profile.engine, &profile.set, raw).is_err();
+        assert!(Recipe::decode(ACEMUSIC, &profile.set, raw).is_err());
+        for (key, value) in [("trainer", Value::Null), ("hot_flash_score_v1", json!(false)),
+            ("runtimes", json!({})), ("runtimes", json!({"linux-x86_64-cpu":["recipe-hotstep-12345678-linux-x86_64-cpu"]})),
+            ("route", json!("other")), ("adapter_runtime", json!("other"))] {
+            let mut invalid = raw.clone();
+            invalid[key] = value;
+            assert!(rejected(&invalid), "{key}");
+        }
+        for (index, key, value) in [
+            (0, "step", json!(1)), (0, "type", json!("integer")), (0, "wire", json!("bpm")),
+            (1, "key", json!("language")), (1, "key", json!("custom")), (1, "session", json!(true)),
+            (2, "when", json!({"adapter":""})), (6, "default", json!(true)), (7, "type", json!("text")),
+            (8, "max", json!(2)), (9, "group", json!("arrangement")), (10, "control", Value::Null),
+        ] {
+            let mut invalid = raw.clone();
+            invalid["hot_flash_native_v1"]["fields"][index][key] = value;
+            assert!(rejected(&invalid), "{index}: {key}");
+        }
+        let mut invalid = raw.clone();
+        invalid["hot_flash_native_v1"]["fields"].as_array_mut().unwrap().pop();
+        assert!(rejected(&invalid));
+        let mut invalid = raw.clone();
+        invalid["groups"]["arrangement"] = json!({"en":"Duplicate"});
+        assert!(rejected(&invalid));
+        for wire in ["plan_triggers", "dit_lora_scale_mid", "lora_scale_attn", "lora_plan_scale", "lora_path"] {
+            let mut invalid = raw.clone();
+            invalid["fields"].as_array_mut().unwrap().push(json!({
+                "key":"extra","wire":wire,"label":{"en":"extra"},"type":"text","default":""
+            }));
+            assert!(rejected(&invalid), "{wire}");
+        }
     }
 
     #[cfg(unix)]

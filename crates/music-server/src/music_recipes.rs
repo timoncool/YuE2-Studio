@@ -123,6 +123,8 @@ struct Recipe {
     abc: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hot_flash_score_v1: bool,
+    #[serde(skip)]
+    hot_flash_native_v1: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     acpp_flash_score_v1: bool,
     #[serde(skip)]
@@ -190,6 +192,16 @@ fn duration_option(key: &str) -> bool {
     matches!(key, "auto_duration" | "duration_mode" | "natural_duration" | "target_duration_sec" | "max_duration_sec")
 }
 
+fn flash_native_group(key: &str) -> Option<&'static str> {
+    match key {
+        "bpm" | "keyscale" | "timesignature" | "language" | "plan_caption" | "plan_caption_prompt"
+            | "plan_trigger_1" | "plan_trigger_2" => Some("arrangement"),
+        "adapter_plan" | "adapter_attn" | "adapter_delta" | "adapter_mlp" | "adapter_early"
+            | "adapter_mid" | "adapter_late" => Some("adapter_mix"),
+        _ => None,
+    }
+}
+
 impl Recipe {
     fn flash_no_abc(&self) -> bool {
         self.needs.iter().any(|feature| feature == "flash-no-abc-v1")
@@ -210,6 +222,59 @@ impl Recipe {
 
     fn has_duration_mode(&self) -> bool {
         self.fields.iter().any(|field| field.key == "duration_mode")
+    }
+
+    fn add_flash_native_controls(&mut self, extension: &Value) -> anyhow::Result<()> {
+        ensure!(self.hot_flash_score_v1 && self.uses_flash_corpus() && self.dit_adapter_format.is_some()
+            && self.runtimes.values().flatten().all(|id| id.starts_with("recipe-hotstep-b31997c1-")),
+            "Native Flash controls require a managed HOT-Step Flash adapter profile");
+        ensure!(extension.as_object().is_some_and(|object| object.len() == 2),
+            "Invalid hot_flash_native_v1 extension");
+        let groups: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_value(extension["groups"].clone())?;
+        ensure!(groups.len() == 2 && ["arrangement", "adapter_mix"].iter().all(|key|
+            !self.groups.contains_key(*key) && groups.get(*key).is_some_and(|labels|
+                labels.contains_key("en") && labels.values().all(|label| !label.trim().is_empty()))),
+            "Invalid or duplicate native Flash groups");
+        let fields = extension["fields"].as_array().context("Missing native Flash fields")?;
+        ensure!(fields.len() == 15, "Expected 15 native Flash controls");
+        self.adapter_runtime = Some("flash-server".into());
+        for field in &mut self.fields {
+            if let Some(condition) = field.when.remove("adapter") {
+                ensure!(condition == "", "Invalid Flash adapter condition");
+            }
+            if field.key == "adapter" {
+                for label in field.label.values_mut() {
+                    *label = "LoRA".into();
+                }
+            }
+        }
+        self.groups.extend(groups);
+        for raw in fields {
+            ensure!(raw.as_object().is_some_and(|object| object.keys().all(|key|
+                matches!(key.as_str(), "key" | "type" | "group" | "label" | "hint" | "default"
+                    | "control" | "min" | "max" | "step"))), "Invalid native Flash field properties");
+            let field: Field = serde_json::from_value(raw.clone())?;
+            let key = field.key.as_str();
+            let group = flash_native_group(key).context("Unknown native Flash control")?;
+            let valid = match key {
+                "bpm" => field.kind == "number" && field.control.is_none()
+                    && field.default.as_f64() == Some(-1.0) && field.min == Some(-1.0)
+                    && field.max == Some(300.0) && field.step == Some(0.01),
+                _ if group == "adapter_mix" => field.kind == "number" && field.control.as_deref() == Some("slider")
+                    && field.default.as_f64() == Some(1.0) && field.min == Some(0.0)
+                    && field.max == Some(if key == "adapter_plan" { 1.0 } else { 2.0 }) && field.step == Some(0.01),
+                _ => field.control.is_none() && field.min.is_none() && field.max.is_none() && field.step.is_none()
+                    && match key {
+                        "plan_caption_prompt" => field.kind == "boolean" && field.default == false,
+                        "plan_caption" => field.kind == "multiline" && field.default == "",
+                        _ => field.kind == "text" && field.default == "",
+                    },
+            };
+            ensure!(valid && field.group.as_deref() == Some(group)
+                && field.label.values().all(|label| !label.trim().is_empty()), "Invalid native Flash control {key}");
+            self.fields.push(field);
+        }
+        Ok(())
     }
 
     fn decode(engine: &str, set: &components::ModelSet, raw: &Value) -> anyhow::Result<Self> {
@@ -261,6 +326,16 @@ impl Recipe {
                 && field.omit_session_value.is_none(),
                 "Invalid duration_mode_control for this profile");
             recipe.fields.insert(1, field);
+        }
+        if let Some(extension) = raw.get("hot_flash_native_v1") {
+            ensure!(engine == hotstep_cover::ENGINE && recipe.route == "flash",
+                "hot_flash_native_v1 requires HOT-Step Flash");
+            ensure!(!set.roles.keys().any(|key| flash_native_group(key).is_some())
+                && !recipe.fields.iter().any(|field| flash_native_group(&field.key).is_some()
+                    || field.wire.as_deref().and_then(flash_native_group).is_some()),
+                "Declare native Flash controls only in hot_flash_native_v1");
+            recipe.add_flash_native_controls(extension)?;
+            recipe.hot_flash_native_v1 = true;
         }
         recipe.validate(engine, set)?;
         Ok(recipe)
@@ -332,6 +407,8 @@ impl Recipe {
                 "HOT-Step Flash score is reserved for the Studio request");
             let reserved = |key: &str| matches!(key, "lora" | "dit_lora" | "lora_scale" | "dit_lora_scale"
                 | "lora_file" | "dit_lora_file" | "adapter_file" | "path" | "paths")
+                || (self.hot_flash_native_v1 && (key == "plan_triggers"
+                    || key.starts_with("lora_") || key.starts_with("dit_lora_")))
                 || key.ends_with("_path") || key.ends_with("_paths")
                 || (self.uses_flash_server() && key.ends_with("_scale") && key != "adapter_scale");
             ensure!(!set.roles.contains_key("adapter_scale") && !set.roles.keys().any(|key| reserved(key))
