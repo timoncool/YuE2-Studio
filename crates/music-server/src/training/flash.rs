@@ -1084,10 +1084,19 @@ impl Training {
         let Some(local) = std::env::var_os("YUE_TRAIN_BIN") else {
             return self.flash_trainer();
         };
-        // A failed signed verification must never turn a managed directory into a writable local one.
+        let current = self.downloader().picked_into(&super::selected_pack()[0]);
+        let previous = self.previous_trainer();
+        let previous = previous.parent().context("Missing previous trainer directory")?;
+        // An override must not bypass managed receipts, even through a directory alias.
         for program in [PathBuf::from(&local), corpus_program(Path::new(&local))] {
-            ensure!(!in_flash_generation(&program) && !in_flash_generation(&fs::canonicalize(&program)?),
+            let resolved = fs::canonicalize(&program)?;
+            ensure!(!in_flash_generation(&program) && !in_flash_generation(&resolved),
                 "Managed Flash tools require a verified generation");
+            for managed in [current.as_path(), previous] {
+                ensure!(!program.starts_with(managed)
+                    && !(managed.try_exists()? && resolved.starts_with(fs::canonicalize(managed)?)),
+                    "Remove YUE_TRAIN_BIN to use managed HOT-Step tools with a verified receipt");
+            }
         }
         let (trainer, identity) = self.select_builtin_trainer(None, false, super::BuiltinPackage::Current)?;
         ensure!(trainer == Path::new(&local) && identity.version.starts_with("local-")

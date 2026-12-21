@@ -1203,8 +1203,26 @@ mod tests {
         Ok(())
     }
 
+    fn run_without_trainer_override(test: &str) -> Result<bool> {
+        const CHILD: &str = "FLASH_ADAPTER_NO_OVERRIDE_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            assert!(std::env::var_os("YUE_TRAIN_BIN").is_none());
+            return Ok(false);
+        }
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .arg(test)
+            .env(CHILD, "1")
+            .env_remove("YUE_TRAIN_BIN")
+            .status()?;
+        assert!(status.success());
+        Ok(true)
+    }
+
     #[test]
     fn flash_adapter_needs_only_verified_tools_and_matching_shared_cuda() -> Result<()> {
+        if run_without_trainer_override("flash_adapter_needs_only_verified_tools_and_matching_shared_cuda")? {
+            return Ok(());
+        }
         let temp = tempfile::tempdir()?;
         let training = Training::new(temp.path(), "hotstep");
         let downloader = training.downloader();
@@ -1317,9 +1335,56 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn flash_adapter_override_rejects_managed_legacy_directories() -> Result<()> {
+        use crate::training::{PREVIOUS_TRAINER, selected_pack};
+
+        const CHILD: &str = "FLASH_ADAPTER_LEGACY_OVERRIDE_TEST_CHILD";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let training = Training::new(Path::new(&root), "hotstep");
+            let trainer = PathBuf::from(std::env::var_os("YUE_TRAIN_BIN").unwrap());
+            assert!(trainer.is_file() && corpus_program(&trainer).is_file());
+            let Err(error) = training.flash_adapter_trainer() else {
+                anyhow::bail!("Managed legacy trainer accepted as a local override");
+            };
+            assert!(error.to_string().contains("Remove YUE_TRAIN_BIN"), "{error:#}");
+            return Ok(());
+        }
+        let (temp, downloader) = fixture()?;
+        let alias = temp.path().join("alias");
+        for asset in [&selected_pack()[0], &PREVIOUS_TRAINER] {
+            let dir = downloader.picked_into(asset);
+            let trainer = dir.join(asset.marker);
+            fs::create_dir_all(&dir)?;
+            fs::write(&trainer, b"trainer")?;
+            fs::write(corpus_program(&trainer), b"companion")?;
+            let record = downloader.record_of(asset);
+            assert!(!record.exists());
+            junction::create(&dir, &alias)?;
+            for path in [trainer, alias.join(asset.marker)] {
+                if path.starts_with(&alias) {
+                    fs::create_dir_all(record.parent().unwrap())?;
+                    fs::write(&record, b"{}")?;
+                }
+                let status = std::process::Command::new(std::env::current_exe()?)
+                    .arg("flash_adapter_override_rejects_managed_legacy_directories")
+                    .env(CHILD, temp.path())
+                    .env("YUE_TRAIN_BIN", path)
+                    .status()?;
+                assert!(status.success());
+            }
+            fs::remove_dir(&alias)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn flash_adapter_prefers_signed_cuda12_over_verified_legacy_tools() -> Result<()> {
         use crate::training::{cuda12_backend, linux_trainer_sha256, selected_pack};
 
+        if run_without_trainer_override("flash_adapter_prefers_signed_cuda12_over_verified_legacy_tools")? {
+            return Ok(());
+        }
         let temp = tempfile::tempdir()?;
         let training = Training::new(temp.path(), "hotstep");
         let downloader = training.downloader();
