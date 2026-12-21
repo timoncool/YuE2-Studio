@@ -19,7 +19,15 @@ for (const lang of ['en', 'ru', 'pt', 'hu', 'ko', 'ja', 'zh']) {
     assert.ok(html.startsWith('<h3 id="flash-start">ACE Music V1 Flash</h3>'));
     assert.deepEqual(Array.from(html.matchAll(/<a href="([^"]+)">/g), match => match[1]),
       [training, guide].map(path => `${repo}/blob/main/${path}`));
-    assert.equal(html.split('<p>').length - 1, lang === 'en' ? 5 : 6);
+    const expectedParagraphs = lang === 'en' ? 6 : 7;
+    assert.equal(html.split('<p>').length - 1, expectedParagraphs);
+    const paragraphs = Array.from(html.matchAll(/<p>(.*?)<\/p>/gs), match => match[1]);
+    assert.equal(paragraphs.length, expectedParagraphs);
+    assert.equal(html.split('<ul>').length - 1, lang === 'en' ? 1 : 0);
+    const king = paragraphs.at(-2);
+    for (const term of ['King Balance', 'King Diverse', 'LoRA', 'ABC']) {
+      assert.ok(king.includes(term), 'King paragraph missing ' + term);
+    }
     assert.match(html, /\[Verse\].*\[Chorus\]/);
     assert.doesNotMatch(html, /\*\*|\]\(|RTX 4090/);
     if (lang === 'en') {
@@ -28,7 +36,7 @@ for (const lang of ['en', 'ru', 'pt', 'hu', 'ko', 'ja', 'zh']) {
         ['acemusic.cpp', 'HOT-Step-CPP', 'audio.cpp']);
       assert.match(html, /<\/li>\s*<\/ul>/);
     }
-    const blocks = source.split(heading + '\n\n')[1].split('\n\n').slice(0, 6);
+    const blocks = source.split(heading + '\n\n')[1].split('\n\n').slice(0, 7);
     const plain = blocks.join('\n').replace(/^- /gm, '').replaceAll('\n', ' ')
       .replaceAll('**', '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
     assert.equal(html.split('</h3>')[1].replace(/<[^>]+>/g, '').trim().replace(/\s+/g, ' '), escape(plain));
