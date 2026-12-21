@@ -772,6 +772,21 @@ enum InstallPackage<'a> {
     FlashExtra(&'a str),
 }
 
+struct InstallProgress {
+    download: Option<downloads::DownloadProgress>,
+    flash_extra: bool,
+}
+
+impl InstallProgress {
+    fn installing(&self) -> bool {
+        self.download.as_ref().is_some_and(|download| !download.done)
+    }
+
+    fn base_ready(&self, missing: &[&str]) -> bool {
+        missing.is_empty() && (!self.installing() || self.flash_extra)
+    }
+}
+
 #[cfg(test)]
 use optional_missing_bytes as hissyfilter_missing_bytes;
 
@@ -833,6 +848,11 @@ impl Profile {
     fn scope(&self) -> String {
         format!("recipe-{}-{}", self.engine, self.set.id)
     }
+
+    fn extra_scope(&self) -> String {
+        format!("{}:flash-extra", self.scope())
+    }
+
     fn downloader<'a>(&self, state: &'a AppState) -> &'a Downloader {
         if self.engine == audio_cpp_music::ENGINE {
             state.acpp.downloader()
@@ -986,18 +1006,29 @@ impl Profile {
 
     pub(super) async fn cancel(&self, state: &AppState) -> Json<Value> {
         let scope = self.scope();
+        let dl = self.downloader(state);
         let cancelled = state.engine_runtime.downloader().cancel_for(&scope).await
-            || self.downloader(state).cancel_for(&scope).await;
+            || dl.cancel_for(&scope).await
+            || dl.cancel_for(&self.extra_scope()).await;
         Json(json!({"cancelled":cancelled}))
     }
 
-    async fn progress(&self, state: &AppState) -> Option<downloads::DownloadProgress> {
+    async fn progress(&self, shared: &Downloader, dl: &Downloader) -> InstallProgress {
         let scope = self.scope();
-        let shared = state.engine_runtime.downloader().active_for(&scope).await;
-        if shared.as_ref().is_some_and(|d| !d.done || d.error.is_some()) {
-            return shared;
+        let shared = shared.active_for(&scope).await;
+        let base = if shared.as_ref().is_some_and(|d| !d.done || d.error.is_some()) {
+            shared
+        } else {
+            dl.active_for(&scope).await.or(shared)
+        };
+        if base.as_ref().is_none_or(|d| d.done)
+            && let Some(mut extra) = dl.active_for(&self.extra_scope()).await
+        {
+            // The queue distinguishes packages, but clients still track and cancel by model.
+            extra.scope = Some(scope);
+            return InstallProgress { download: Some(extra), flash_extra: true };
         }
-        self.downloader(state).active_for(&scope).await.or(shared)
+        InstallProgress { download: base, flash_extra: false }
     }
 
     pub(super) async fn install(&self, state: &AppState) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
@@ -1025,20 +1056,22 @@ impl Profile {
                 pending_optional(dl, self.flash_extra_assets(dl, &plan, extra)).await?
             }
         };
-        if self.progress(state).await.is_some_and(|p| !p.done) {
+        let shared = state.engine_runtime.downloader();
+        if self.progress(shared, dl).await.installing() {
             return Ok(Json(json!({"started":false, "installing":true})));
         }
         let scope = self.scope();
-        let shared = state.engine_runtime.downloader();
+        let extra_scope = self.extra_scope();
         shared.clear_finished(&scope).await;
         dl.clear_finished(&scope).await;
+        dl.clear_finished(&extra_scope).await;
         let Some(files) = pending else {
             return Ok(Json(json!({"started":false, "installing":false})));
         };
-        let common = if matches!(package, InstallPackage::Base) {
-            state.engine_runtime.missing(plan.shared_cuda)
-        } else {
-            Vec::new()
+        let (scope, common) = match package {
+            InstallPackage::Base => (scope, state.engine_runtime.missing(plan.shared_cuda)),
+            InstallPackage::Hissyfilter => (scope, Vec::new()),
+            InstallPackage::FlashExtra(_) => (extra_scope, Vec::new()),
         };
         if common.is_empty() {
             tokio::spawn(dl.queue_set(scope, files));
@@ -1185,8 +1218,8 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
     for mut p in candidates(engine) {
         let dl = p.downloader(state);
         let Ok(plan) = p.resolve(dl, build) else { continue };
-        let download = p.progress(state).await;
-        let installing = download.as_ref().is_some_and(|d| !d.done);
+        let progress = p.progress(state.engine_runtime.downloader(), dl).await;
+        let installing = progress.installing();
         // Polling, setup and generation must agree even for a wrong quant of
         // exactly the expected size. Hash manual installs once off the async pool.
         let check = dl.clone();
@@ -1249,8 +1282,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         }
         let hissyfilter = p.recipe.publish_hissyfilter(filter_bytes);
         let label = p.set.label.get("en").unwrap_or(&p.recipe.title);
-        // Flash extras share the download scope, so a busy scope need not mean the base is incomplete.
-        let ready = missing.is_empty() && (!installing || flash_extra.is_some());
+        let ready = progress.base_ready(&missing);
         let mut profile = json!({
             "id":p.set.id,"label":label,"labels":p.set.label,"roles":p.set.roles,"recipe":p.recipe,
             "hissyfilter":hissyfilter,
@@ -1260,7 +1292,7 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
             "ready":ready, "installable":install.is_some(), "install_path":install,
             "missing":missing, "missing_bytes":bytes, "total_bytes":shared_bytes + plan.assets.iter().map(|a| a.bytes).sum::<u64>(),
             "vram_gb":p.set.vram_gb, "recommended":p.recipe.recommended, "advanced":p.set.advanced,
-            "catalogue_sequence":p.snapshot.sequence(),"download":download,"installing":installing
+            "catalogue_sequence":p.snapshot.sequence(),"download":progress.download,"installing":installing
         });
         if let Some(extra) = flash_extra {
             profile["flash_extra"] = extra;
@@ -1363,7 +1395,16 @@ mod flash_extra_tests {
         data
     }
 
-    fn profile(engine: &'static str, data: Value) -> Profile {
+    fn profile(engine: &'static str, mut data: Value) -> Profile {
+        // Resolve a CPU test plan even on hosts where the catalogue only offers Metal.
+        let target = machine(Build::Cpu);
+        let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
+        let id = format!("recipe-{package}-0123abcd-{target}");
+        let source = data["sets"][engine][0]["recipe"]["runtimes"]["windows-x86_64-cpu"][0].as_str().unwrap();
+        let mut runtime = data["files"][source].clone();
+        runtime["unzip_into"] = json!(id);
+        data["files"][&id] = runtime;
+        data["sets"][engine][0]["recipe"]["runtimes"] = json!({(target): [id]});
         let snapshot = components::ModelSets::fixture(engine, data);
         let set = snapshot.sets().unwrap()[0].clone();
         let recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
@@ -1423,6 +1464,37 @@ mod flash_extra_tests {
                 assert!(plan.exe.is_some());
                 assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_base_reinstall_blocks_readiness_but_flash_extra_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(root.path().join("models"));
+        let shared = Downloader::new(root.path().join("shared"));
+        for (engine, id) in [(audio_cpp_music::ENGINE, "hoppou_v3"), (ACEMUSIC, "tokenizer")] {
+            let p = profile(engine, with_extras());
+            let plan = p.resolve(&dl, Build::Cpu).unwrap();
+            assert_eq!(plan.runtime_key, machine(Build::Cpu));
+            let files = p.flash_extra_assets(&dl, &plan, id).unwrap();
+            assert!(p.progress(&shared, &dl).await.base_ready(&[]));
+
+            // Registration is synchronous; leaving the futures unpolled keeps both checks offline.
+            let reinstall = dl.queue_set(p.scope(), plan.assets);
+            let base = p.progress(&shared, &dl).await;
+            assert!(base.installing());
+            assert!(!base.base_ready(&[]));
+            drop(reinstall);
+
+            let install = dl.queue_set(p.extra_scope(), files);
+            let extra = p.progress(&shared, &dl).await;
+            assert!(extra.installing());
+            assert!(extra.base_ready(&[]));
+            assert!(!extra.base_ready(&["Missing weight"]));
+            assert_eq!(extra.download.unwrap().scope, Some(p.scope()));
+            assert!(dl.cancel_for(&p.extra_scope()).await);
+            drop(install);
+            assert!(!p.progress(&shared, &dl).await.installing());
         }
     }
 
