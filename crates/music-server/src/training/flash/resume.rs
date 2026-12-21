@@ -51,7 +51,22 @@ impl Training {
 
     fn save_flash_resume(&self, saved: &Run, from: u32, steps: u32) -> Result<Run> {
         let _edit = self.edits.lock().unwrap_or_else(|p| p.into_inner());
-        let mut run = self.run(&saved.id)?;
+        let dir = self.run_dir(&saved.id)?;
+        let mut run: Run = crate::training::read_json(&dir.join("run.json"))
+            .context("Cannot read the saved Flash run")?;
+        let history = dir.join(STEPS_FILE);
+        // Unlike the display reader, a rewrite must not skip corrupt records.
+        match fs::symlink_metadata(&history) {
+            Ok(_) => {
+                let text = fs::read_to_string(&history).context("Cannot read Flash step history")?;
+                let complete = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+                run.steps = complete.lines().map(serde_json::from_str)
+                    .collect::<serde_json::Result<Vec<TrainingStepRecord>>>()
+                    .context("Invalid Flash step history")?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         ensure!(
             run.id == saved.id && run.trigger == saved.trigger && run.dataset_id == saved.dataset_id
                 && serde_json::to_value((&run.flash_settings, &run.trainer))?
@@ -313,6 +328,31 @@ mod tests {
         assert!(stage().is_err());
         assert!(training.save_flash_resume(&run, 1, 2).is_err());
         assert_eq!(serde_json::to_value(training.run(&run.id)?)?, serde_json::to_value(run)?);
+        Ok(())
+    }
+
+    #[test]
+    fn flash_resume_run_rejects_corrupt_history_without_rewriting_either_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = Training::new(temp.path(), "hotstep");
+        let (run, dir) = fixture(&training, Target::Lm)?;
+        crate::training::write_steps(&dir, &run.steps)?;
+        training.save_run(&run)?;
+        let metadata = dir.join("run.json");
+        let history = dir.join(STEPS_FILE);
+        let original = fs::read(&metadata)?;
+        let valid = fs::read(&history)?;
+        for tail in [b"{\xff".as_slice(), b"{\n", b"{}\n"] {
+            let damaged = [valid.as_slice(), tail].concat();
+            fs::write(&history, &damaged)?;
+            assert!(training.save_flash_resume(&run, 1, 2).is_err());
+            assert_eq!(fs::read(&metadata)?, original);
+            assert_eq!(fs::read(&history)?, damaged);
+        }
+        fs::write(&history, [valid.as_slice(), b"{"].concat())?;
+        let resumed = training.save_flash_resume(&run, 1, 2)?;
+        assert_eq!(resumed.steps.len(), 1);
+        assert_eq!(resumed.steps[0].step, 1);
         Ok(())
     }
 
