@@ -1,6 +1,7 @@
 //! Serveurperso's am-server protocol. The audio is a single WAV stream;
 //! the job result is multipart JSON + latents and is NOT the track.
 use super::*;
+use reqwest::multipart::{Form, Part};
 
 pub(super) fn parameter(body: &mut Value, wire: &str, value: &Value) -> anyhow::Result<()> {
     for group in ["plan_sampling", "abc_sampling", "music_sampling"] {
@@ -223,6 +224,46 @@ fn unicode_profile_works_with_normal_and_filtered_server_directories() {
     assert_eq!(model_argument(&cwd, other), other);
 }
 
+const SYNTH_MODELS: [&str; 3] = ["lm", "dit", "decoder"];
+const ENCODE_MODELS: [&str; 2] = ["encoder", "tokenizer"];
+
+async fn start(
+    exe: &FsPath,
+    mut command: tokio::process::Command,
+    paths: &BTreeMap<String, PathBuf>,
+    extra_models: &[&str],
+    build: Build,
+    stop: &AtomicBool,
+) -> anyhow::Result<(hotstep_runtime::Server, reqwest::Client, String, Value)> {
+    let add_paths = |cmd: &mut tokio::process::Command, cwd: &FsPath| {
+        for role in SYNTH_MODELS.into_iter().chain(extra_models.iter().copied()) {
+            let model = paths.get(role).context("Missing acemusic.cpp model")?;
+            cmd.arg(format!("--{role}")).arg(model_argument(cwd, model));
+        }
+        Ok(())
+    };
+    let device = match build {
+        Build::Cpu => "CPU".to_owned(),
+        Build::Cuda12 | Build::Cuda13 => "CUDA0".to_owned(), // masked to the selected UUID by start_server
+        Build::Vulkan => {
+            let gpu = cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            format!("Vulkan{}", gpu.resolved_vulkan_gpu.context("No Vulkan device")?.index)
+        }
+        Build::Metal => "MTL0".to_owned(),
+    };
+    command.arg("--device").arg(device);
+    let (process, http, url, props) =
+        hotstep_runtime::start_with_paths(exe, command, add_paths, "acemusic.cpp", "/props", stop)
+            .await.context(native_music_jobs::RecipeFailure::Runtime)?;
+    ensure!(props["sample_rate"] == 48000 && props["lm"].is_string(), "Incompatible acemusic.cpp runtime");
+    Ok((process, http, url, props))
+}
+
+fn job_id(accepted: &Value) -> anyhow::Result<&str> {
+    accepted["id"].as_str().filter(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .context("Invalid acemusic.cpp job ID")
+}
+
 pub(super) async fn render(
     recipe: &Recipe,
     exe: &FsPath,
@@ -271,36 +312,15 @@ pub(super) async fn render(
             .arg("--vae-overlap").arg(overlap.to_string());
         eprintln!("[acemusic.cpp] decoder tile={frames}/{overlap}");
     }
-    let add_paths = |cmd: &mut tokio::process::Command, cwd: &FsPath| {
-        for role in ["lm", "dit", "decoder"] {
-            let model = paths.get(role).context("Missing acemusic.cpp model")?;
-            cmd.arg(format!("--{role}")).arg(model_argument(cwd, model));
-        }
-        Ok(())
-    };
     if let Some(language) = body.as_object_mut().and_then(|o| o.remove("language")) {
         let code = language.as_str().context("Expected lyrics language")?;
         ensure!((2..=12).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'),
             "Invalid lyrics language");
         command.env("ACEMUSIC_LYRICS_LANGUAGE", code);
     }
-    let device = match build {
-        Build::Cpu => "CPU".to_owned(),
-        Build::Cuda12 | Build::Cuda13 => "CUDA0".to_owned(), // masked to the selected UUID by start_server
-        Build::Vulkan => {
-            let gpu = cached_engine_gpu().map_err(anyhow::Error::msg)?;
-            format!("Vulkan{}", gpu.resolved_vulkan_gpu.context("No Vulkan device")?.index)
-        }
-        Build::Metal => "MTL0".to_owned(),
-    };
-    command.arg("--device").arg(device);
-    let (process, http, url, props) =
-        hotstep_runtime::start_with_paths(exe, command, add_paths, "acemusic.cpp", "/props", stop)
-            .await.context(native_music_jobs::RecipeFailure::Runtime)?;
-    ensure!(props["sample_rate"] == 48000 && props["lm"].is_string(), "Incompatible acemusic.cpp runtime");
+    let (process, http, url, _) = start(exe, command, paths, &[], build, stop).await?;
     let accepted = hotstep_runtime::json_response(http.post(format!("{url}/synth")).json(&body).send().await?).await?;
-    let id = accepted["id"].as_str().filter(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-        .context("Invalid acemusic.cpp job ID")?;
+    let id = job_id(&accepted)?;
     let job = format!("{url}/job?id={id}");
     let listen = async {
         let reply = http.get(format!("{job}&stream=0")).timeout(Duration::from_secs(3600))
@@ -323,9 +343,263 @@ pub(super) async fn render(
     Ok((audio, details, process.dit_backend()))
 }
 
+const JSON_LIMIT: usize = 128 * 1024;
+const FRAME_BYTES: usize = 128 * size_of::<f32>();
+
+async fn read_reply(request: reqwest::RequestBuilder, limit: usize) -> anyhow::Result<Vec<u8>> {
+    let mut reply = request.send().await?;
+    let status = reply.status();
+    ensure!(status.is_success(), "acemusic.cpp request failed ({status})");
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reply.chunk().await? {
+        ensure!(chunk.len() <= limit - bytes.len(), "acemusic.cpp response too large");
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn token_job(
+    http: &reqwest::Client,
+    url: &str,
+    stage: &str,
+    form: Form,
+    result_limit: usize,
+    stop: &AtomicBool,
+) -> anyhow::Result<Vec<u8>> {
+    let mut active = None;
+    let interrupted = tokio::select! {
+        biased;
+        _ = async {
+            while !stop.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        } => "Stopped.",
+        _ = tokio::time::sleep(Duration::from_secs(3600)) => "acemusic.cpp job timed out",
+        result = async {
+            let submit = http.post(format!("{url}/{stage}")).multipart(form);
+            let accepted: Value = serde_json::from_slice(&read_reply(submit, JSON_LIMIT).await?)?;
+            let id = job_id(&accepted)?;
+            let job = active.insert(format!("{url}/job?id={id}"));
+            loop {
+                ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+                let bytes = read_reply(http.get(job.as_str()), JSON_LIMIT).await?;
+                ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+                let status: Value = serde_json::from_slice(&bytes)?;
+                match status["status"].as_str() {
+                    Some("done") => break,
+                    Some("running") => tokio::time::sleep(Duration::from_millis(300)).await,
+                    _ => anyhow::bail!("acemusic.cpp {stage} job failed"),
+                }
+            }
+            read_reply(http.get(format!("{job}&result=1")), result_limit).await
+        } => {
+            if !stop.load(Ordering::SeqCst) {
+                return result;
+            }
+            "Stopped."
+        }
+    };
+    if let Some(job) = active {
+        let _ = http.post(format!("{job}&cancel=1")).timeout(Duration::from_secs(2)).send().await;
+    }
+    anyhow::bail!(interrupted)
+}
+
+async fn tokenize_audio(
+    url: &str,
+    audio: Vec<u8>,
+    caption: &str,
+    lyrics: &str,
+    stop: &AtomicBool,
+) -> anyhow::Result<String> {
+    ensure!(url.strip_prefix("http://127.0.0.1:")
+        .and_then(|port| port.parse::<u16>().ok()).is_some_and(|port| port != 0),
+        "Expected local acemusic.cpp server");
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let filename = if audio.starts_with(b"RIFF") { "audio.wav" } else { "audio.mp3" };
+    let input = Form::new().part("audio", Part::bytes(audio).file_name(filename));
+    let latents = token_job(&http, url, "vae", input, 15000 * FRAME_BYTES, stop).await?;
+    ensure!(!latents.is_empty() && latents.len() % FRAME_BYTES == 0, "Invalid acemusic.cpp latent shape");
+    for sample in latents.chunks_exact(size_of::<f32>()) {
+        ensure!(f32::from_le_bytes(sample.try_into()?).is_finite(), "Nonfinite acemusic.cpp latent");
+    }
+    let input = Form::new()
+        .part("src_latents", Part::bytes(latents).file_name("latents.bin"))
+        .text("caption", caption.to_owned())
+        .text("lyrics", lyrics.to_owned());
+    let bytes = token_job(&http, url, "tokenize", input, JSON_LIMIT, stop).await?;
+    let result: Value = serde_json::from_slice(&bytes)?;
+    let mut body = json!({});
+    parameter(&mut body, "music_tokens", &result["codes"])?;
+    body["music_tokens"].as_str().context("Empty acemusic.cpp music codes").map(str::to_owned)
+}
+
+pub(super) async fn tokenize(
+    exe: &FsPath,
+    paths: &BTreeMap<String, PathBuf>,
+    build: Build,
+    audio: Vec<u8>,
+    caption: &str,
+    lyrics: &str,
+    stop: &AtomicBool,
+) -> anyhow::Result<String> {
+    ensure!(!audio.is_empty(), "Empty acemusic.cpp recording");
+    ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+    for role in SYNTH_MODELS.into_iter().chain(ENCODE_MODELS) {
+        ensure!(paths.get(role).is_some_and(|path| path.is_file()), "Missing acemusic.cpp {role} model");
+    }
+    let command = tokio::process::Command::new(exe);
+    let (_process, _, url, props) = start(exe, command, paths, &ENCODE_MODELS, build, stop).await?;
+    ensure!(props["encoder"] == true && props["tokenizer"] == true, "acemusic.cpp tokenization unavailable");
+    tokenize_audio(&url, audio, caption, lyrics, stop).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        Router,
+        extract::{FromRequest, Multipart, Request, State},
+        response::{IntoResponse, Response},
+    };
+    use std::sync::{Arc, Mutex};
+
+    const RECORDING: &[u8] = b"RIFF\x00\x00\x00\x00WAVE";
+    const VAE_ID: &str = "0123456789abcdef";
+
+    struct Mock {
+        vae_id: &'static str,
+        vae_status: &'static str,
+        latents: Vec<u8>,
+        codes: Value,
+        calls: Mutex<Vec<String>>,
+        stop: AtomicBool,
+    }
+
+    async fn am_server(State(mock): State<Arc<Mock>>, request: Request) -> Response {
+        let call = format!("{} {}", request.method(), request.uri());
+        mock.calls.lock().unwrap().push(call.clone());
+        match call.as_str() {
+            "POST /vae" | "POST /tokenize" => {
+                let mut form = Multipart::from_request(request, &()).await.unwrap();
+                let mut fields = BTreeMap::new();
+                while let Some(field) = form.next_field().await.unwrap() {
+                    let name = field.name().unwrap().to_owned();
+                    assert_eq!(field.file_name().is_some(), matches!(name.as_str(), "audio" | "src_latents"));
+                    assert!(fields.insert(name, field.bytes().await.unwrap()).is_none());
+                }
+                if call == "POST /vae" {
+                    assert_eq!(fields.len(), 1);
+                    assert!(fields["audio"].as_ref() == RECORDING);
+                    Json(json!({"id":mock.vae_id})).into_response()
+                } else {
+                    assert_eq!(fields.len(), 3);
+                    assert!(fields["src_latents"].as_ref() == mock.latents.as_slice());
+                    assert!(fields["caption"].as_ref() == b"instrumental");
+                    assert!(fields["lyrics"].as_ref() == "текст\nпесни".as_bytes());
+                    Json(json!({"id":"FEDCBA9876543210"})).into_response()
+                }
+            }
+            "GET /job?id=0123456789abcdef" => {
+                if mock.vae_status == "running" {
+                    mock.stop.store(true, Ordering::SeqCst);
+                }
+                Json(json!({"status":mock.vae_status})).into_response()
+            }
+            "POST /job?id=0123456789abcdef&cancel=1" => StatusCode::OK.into_response(),
+            "GET /job?id=0123456789abcdef&result=1" => mock.latents.clone().into_response(),
+            "GET /job?id=FEDCBA9876543210" => Json(json!({"status":"done"})).into_response(),
+            "GET /job?id=FEDCBA9876543210&result=1" => Json(json!({"codes":mock.codes})).into_response(),
+            _ => StatusCode::BAD_REQUEST.into_response(),
+        }
+    }
+
+    async fn run_mock(
+        vae_id: &'static str, vae_status: &'static str, latents: Vec<u8>, codes: Value,
+    ) -> (anyhow::Result<String>, Vec<String>) {
+        let mock = Arc::new(Mock {
+            vae_id, vae_status, latents, codes,
+            calls: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+        });
+        let app = Router::new().fallback(am_server).with_state(mock.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let result = tokio::time::timeout(Duration::from_secs(5),
+            tokenize_audio(&url, RECORDING.to_vec(), "instrumental", "текст\nпесни", &mock.stop)
+        ).await.unwrap();
+        server.abort();
+        let calls = mock.calls.lock().unwrap().clone();
+        (result, calls)
+    }
+
+    #[tokio::test]
+    async fn recording_passes_raw_latents_and_text_to_a_second_job() {
+        let latents = (-0.25f32).to_le_bytes().repeat(256);
+        let (result, calls) = run_mock(VAE_ID, "done", latents, json!(" 0,123,32767 ")).await;
+        assert_eq!(result.unwrap(), "0,123,32767");
+        assert_eq!(calls, [
+            "POST /vae", "GET /job?id=0123456789abcdef", "GET /job?id=0123456789abcdef&result=1",
+            "POST /tokenize", "GET /job?id=FEDCBA9876543210", "GET /job?id=FEDCBA9876543210&result=1",
+        ]);
+    }
+
+    #[tokio::test]
+    async fn failed_or_cancelled_vae_never_submits_tokenize() {
+        let (result, calls) = run_mock(VAE_ID, "failed", vec![], Value::Null).await;
+        assert!(result.is_err());
+        assert_eq!(calls, ["POST /vae", "GET /job?id=0123456789abcdef"]);
+        let (result, calls) = run_mock(VAE_ID, "running", vec![], Value::Null).await;
+        assert_eq!(result.unwrap_err().to_string(), "Stopped.");
+        assert_eq!(calls, [
+            "POST /vae", "GET /job?id=0123456789abcdef", "POST /job?id=0123456789abcdef&cancel=1",
+        ]);
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_job_ids_and_latents_before_tokenize() {
+        for id in ["", "1234", "0123456789abcdeG", "0123456789abcdef&result=1"] {
+            let (result, calls) = run_mock(id, "done", vec![], Value::Null).await;
+            assert!(result.is_err());
+            assert_eq!(calls, ["POST /vae"]);
+        }
+        for latents in [
+            vec![], vec![0; FRAME_BYTES - 1], vec![0; 15001 * FRAME_BYTES],
+            f32::NAN.to_le_bytes().repeat(128), f32::INFINITY.to_le_bytes().repeat(128),
+        ] {
+            let (result, calls) = run_mock(VAE_ID, "done", latents, Value::Null).await;
+            assert!(result.is_err());
+            assert_eq!(calls, ["POST /vae", "GET /job?id=0123456789abcdef", "GET /job?id=0123456789abcdef&result=1"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_or_invalid_tokenizer_codes() {
+        for codes in [json!(""), json!("  "), json!("1,32768"), json!("1,,2"), json!([1,2])] {
+            let (result, calls) = run_mock(VAE_ID, "done", vec![0; FRAME_BYTES], codes).await;
+            assert!(result.is_err());
+            assert_eq!(calls.last().unwrap(), "GET /job?id=FEDCBA9876543210&result=1");
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_models_and_empty_recording_fail_before_launch() {
+        let stop = AtomicBool::new(false);
+        let exe = FsPath::new("not-a-server");
+        let mut paths = BTreeMap::new();
+        for role in SYNTH_MODELS.into_iter().chain(ENCODE_MODELS) {
+            let error = tokenize(exe, &paths, Build::Cpu, RECORDING.to_vec(), "", "", &stop).await.unwrap_err();
+            assert_eq!(error.to_string(), format!("Missing acemusic.cpp {role} model"));
+            paths.insert(role.to_owned(), std::env::current_exe().unwrap());
+        }
+        let error = tokenize(exe, &paths, Build::Cpu, vec![], "", "", &stop).await.unwrap_err();
+        assert_eq!(error.to_string(), "Empty acemusic.cpp recording");
+    }
 
     #[test]
     fn wav_accepts_live_or_complete_headers_but_not_truncated_audio() {
