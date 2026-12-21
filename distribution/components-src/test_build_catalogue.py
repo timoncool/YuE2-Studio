@@ -106,30 +106,52 @@ class BuildCatalogueTest(unittest.TestCase):
                 label = f"ACE Music V1 Flash · HOT-Step-CPP · {variant}"
                 self.assertEqual(king["label"], dict.fromkeys(build_catalogue.LANGUAGES, label))
                 recipe = king["recipe"]
+                standard = base["recipe"]
                 self.assertEqual(recipe["variant"], variant)
-                for key in ("title", "runtimes", "min_seconds", "max_seconds", "default_seconds"):
-                    self.assertEqual(recipe[key], base["recipe"][key])
                 self.assertIs(recipe["recommended"], False)
                 self.assertIs(recipe["abc"], False)
-                self.assertIs(recipe["adapters"], False)
-                self.assertIn("flash-no-abc-v1", recipe["needs"])
-                self.assertNotIn("abc", recipe["groups"])
-                self.assertEqual(recipe.get("hissyfilter_control"), base["recipe"].get("hissyfilter_control"))
-                for key in ("trainer", "adapter_format", "dit_adapter_format", "adapter_runtime",
-                            "adapter_kinds", "hf_queries", "hot_flash_score_v1", "classic_server_revision",
-                            "classic_lyrics_guidance"):
-                    self.assertNotIn(key, recipe)
+                self.assertIs(recipe["hot_flash_score_v1"], True)
+                self.assertNotIn("flash-no-abc-v1", recipe.get("needs", []))
+                self.assertIn("abc", recipe["groups"])
+                self.assertIs(recipe["adapters"], True)
+                self.assertEqual(recipe["adapter_runtime"], "flash-server")
+                self.assertEqual(standard["adapter_runtime"], "flash-corpus")
+                self.assertEqual(recipe["adapter_format"], "flash-lm-lora-v1")
+                self.assertEqual(recipe["dit_adapter_format"], "flash-dit-lora-v1")
+                self.assertEqual(recipe["trainer"], "flash-lm-train")
+                self.assertTrue(recipe["adapter_kinds"])
+                self.assertTrue(recipe["hf_queries"])
+                self.assertEqual(recipe.keys(), standard.keys())
+                for key in standard.keys() - {"variant", "recommended", "adapter_runtime", "fields", "presets"}:
+                    self.assertEqual(recipe[key], standard[key], key)
+
                 fields = {field["key"]: field for field in recipe["fields"]}
+                self.assertIn("adapter", fields)
+                self.assertIn("adapter_scale", fields)
+                self.assertIn("abc_sampling_temperature", fields)
+                score = fields["generate_score"]
+                self.assertEqual(score["type"], "boolean")
+                self.assertIs(score["default"], False)
+                self.assertNotIn("default_when", score)
+                self.assertNotIn("when", score)
                 self.assertEqual(fields["steps"]["default_when"]["key"], "sampler_mode")
-                for field in fields.values():
-                    if "when" in field:
-                        self.assertTrue(field["when"])
-                        self.assertNotIn("adapter", field["when"])
+                for field, original_field in zip(recipe["fields"], standard["fields"], strict=True):
+                    expected = original_field.copy()
+                    if expected.get("when") == {"adapter": ""}:
+                        del expected["when"]
+                    if expected["key"] == "generate_score":
+                        self.assertIs(expected["default"], True)
+                        expected["default"] = False
+                    self.assertEqual(field, expected)
                     if "default_when" in field:
                         self.assertIn(field["default_when"]["key"], fields)
-                for controls in (fields, *(preset["parameters"] for preset in recipe["presets"])):
-                    self.assertFalse({"adapter", "adapter_scale", "generate_score"} & controls.keys())
-                    self.assertFalse(any(key.startswith("abc_sampling_") for key in controls))
+
+                self.assertTrue(recipe["presets"])
+                for preset, original_preset in zip(recipe["presets"], standard["presets"], strict=True):
+                    parameters = original_preset["parameters"]
+                    self.assertIs(parameters["generate_score"], True)
+                    self.assertIs(preset["parameters"]["generate_score"], False)
+                    self.assertEqual(preset, dict(original_preset, parameters=dict(parameters, generate_score=False)))
 
     def test_king_requires_complete_distinct_pins_and_base_profiles(self):
         pins = json.loads(self.builder.with_name("flash-king.json").read_bytes())["files"]

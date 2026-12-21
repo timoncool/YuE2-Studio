@@ -179,9 +179,6 @@ def expand_flash_king(files, sets):
             if other["sha256"] == entry["sha256"] or PureWindowsPath(other["path"]) == destination:
                 fail(f"files {file_id} and {other_id} share a King LM path or digest")
 
-    def keep_control(key):
-        return key not in ("adapter", "adapter_scale", "generate_score") and not key.startswith("abc_sampling_")
-
     profiles = {profile["id"]: profile for profile in sets.get("hotstep", [])}
     additions = []
     for file_id, (style, quant) in expected.items():
@@ -198,28 +195,18 @@ def expand_flash_king(files, sets):
         profile["roles"]["lm"] = file_id
         profile["label"] = dict.fromkeys(LANGUAGES, f"ACE Music V1 Flash · HOT-Step-CPP · {variant}")
         recipe = profile["recipe"]
-        recipe.update(variant=variant, recommended=False, abc=False, adapters=False)
-        needs = [feature for feature in recipe.get("needs", []) if feature != "hot_flash_score_v1"]
-        if "flash-no-abc-v1" not in needs:
-            needs.append("flash-no-abc-v1")
-        recipe["needs"] = needs
-        for key in ("trainer", "adapter_format", "dit_adapter_format", "adapter_runtime",
-                    "adapter_kinds", "hf_queries", "hot_flash_score_v1", "classic_server_revision",
-                    "classic_lyrics_guidance"):
-            recipe.pop(key, None)
-        recipe["groups"].pop("abc", None)
-
-        recipe["fields"] = [field for field in recipe["fields"] if keep_control(field["key"])]
-        retained = {field["key"] for field in recipe["fields"]}
+        recipe.update(variant=variant, recommended=False, adapter_runtime="flash-server")
         for field in recipe["fields"]:
+            if field["key"] == "generate_score":
+                field["default"] = False
+                field.pop("default_when", None)
             if "when" in field and field["when"].get("adapter") == "":
                 del field["when"]["adapter"]
                 if not field["when"]:
                     del field["when"]
-            if "default_when" in field and field["default_when"]["key"] not in retained:
-                del field["default_when"]
         for preset in recipe["presets"]:
-            preset["parameters"] = {key: value for key, value in preset["parameters"].items() if keep_control(key)}
+            if "generate_score" in preset["parameters"]:
+                preset["parameters"]["generate_score"] = False
         additions.append(profile)
     sets["hotstep"].extend(additions)
 
