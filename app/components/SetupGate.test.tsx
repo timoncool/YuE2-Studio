@@ -1546,6 +1546,21 @@ describe('where each part runs', () => {
     expect(row('HT-Demucs')?.other).toBe('vulkan');
     expect(row('Mel-Band RoFormer')?.other).toBe('vulkan');
   });
+
+  it('lists exactly the five separation engines', () => {
+    const names = WHERE_IT_RUNS.filter(row => row.part === 'hubPartStems').map(row => row.name);
+    expect(names.sort()).toEqual(['BS-RoFormer-SW', 'DeFormer M', 'DeFormer S', 'HT-Demucs', 'Mel-Band RoFormer']);
+  });
+
+  it.each(['DeFormer S', 'DeFormer M', 'BS-RoFormer-SW'])('shows the hardware paths for %s', name => {
+    expect(WHERE_IT_RUNS.find(row => row.name === name)).toMatchObject({
+      nvidia: 'cuda', other: 'vulkan', none: 'cpu',
+    });
+  });
+
+  it('uses unique engine names as row keys', () => {
+    expect(new Set(WHERE_IT_RUNS.map(row => row.name)).size).toBe(WHERE_IT_RUNS.length);
+  });
 });
 
 it.each([0.9, 1, 1.2])('reveals only the clipped part of the current settings button across layout changes and reopening at zoom %s', async zoom => {

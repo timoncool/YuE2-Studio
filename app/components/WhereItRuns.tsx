@@ -20,6 +20,9 @@ export const WHERE_IT_RUNS: { part: TranslationKey; name: string; nvidia: Path; 
   { part: 'hubPartTempo', name: 'Beat This!', nvidia: 'cpu', other: 'cpu', none: 'cpu' },
   { part: 'hubPartStems', name: 'HT-Demucs', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
   { part: 'hubPartStems', name: 'Mel-Band RoFormer', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
+  { part: 'hubPartStems', name: 'DeFormer S', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
+  { part: 'hubPartStems', name: 'DeFormer M', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
+  { part: 'hubPartStems', name: 'BS-RoFormer-SW', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
   { part: 'restoreTitle', name: 'Apollo', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
   { part: 'hubPartKaraoke', name: 'Parakeet', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
   { part: 'hubPartKaraoke', name: 'CrisperWhisper', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
@@ -36,28 +39,30 @@ export const WhereItRuns: FC<{ trainingVram: number | null; failure?: Failure }>
     <Disclosure title={t('hubRunsTitle')}>
       <div className="space-y-2">
         <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('hubRunsHint')}</p>
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              <th className="py-1 pr-2 font-semibold">{t('hubColPart')}</th>
-              <th className="py-1 pr-2 font-semibold">{t('hubColNvidia')}</th>
-              <th className="py-1 pr-2 font-semibold">{t('hubColOther')}</th>
-              <th className="py-1 font-semibold">{t('hubColNone')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-100 dark:divide-white/5">
-            {WHERE_IT_RUNS.map((row) => (
-              <tr key={row.name}>
-                <td className="py-1.5 pr-2 text-zinc-800 dark:text-zinc-100">
-                  {t(row.part)} <span className="text-zinc-500 dark:text-zinc-400">· {row.name}</span>
-                </td>
-                <td className={`py-1.5 pr-2 ${tone(row.nvidia)}`}>{cell(row.nvidia)}</td>
-                <td className={`py-1.5 pr-2 ${tone(row.other)}`}>{cell(row.other)}</td>
-                <td className={`py-1.5 ${tone(row.none)}`}>{cell(row.none)}</td>
+        <div className="min-w-0 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                <th className="py-1 pr-2 font-semibold">{t('hubColPart')}</th>
+                <th className="py-1 pr-2 font-semibold">{t('hubColNvidia')}</th>
+                <th className="py-1 pr-2 font-semibold">{t('hubColOther')}</th>
+                <th className="py-1 font-semibold">{t('hubColNone')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-white/5">
+              {WHERE_IT_RUNS.map((row) => (
+                <tr key={row.name}>
+                  <td className="py-1.5 pr-2 text-zinc-800 dark:text-zinc-100">
+                    {t(row.part)} <span className="whitespace-nowrap text-zinc-500 dark:text-zinc-400">· {row.name}</span>
+                  </td>
+                  <td className={`py-1.5 pr-2 ${tone(row.nvidia)}`}>{cell(row.nvidia)}</td>
+                  <td className={`py-1.5 pr-2 ${tone(row.other)}`}>{cell(row.other)}</td>
+                  <td className={`py-1.5 ${tone(row.none)}`}>{cell(row.none)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <Notice role={null} text={t('hubRunsExperimental')} />
         {failure && <FailureNote compact failure={failure} />}
         {trainingVram !== null && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsTraining').replace('{vram}', String(trainingVram))}</p>}
