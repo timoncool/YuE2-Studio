@@ -461,8 +461,9 @@ const Card: React.FC<{
   foldedByDefault?: boolean;
   foldState?: [boolean, React.Dispatch<React.SetStateAction<boolean>>];
   keepMounted?: React.ReactNode;
+  foldedContent?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, icon, actions, fold, foldedByDefault, foldState, keepMounted, children }) => {
+}> = ({ title, icon, actions, fold, foldedByDefault, foldState, keepMounted, foldedContent, children }) => {
   // a card folded by default is kept open by an "!id" entry in the same list, any other card is kept folded by its id
   const keptState = () => (fold ? (foldedByDefault ? !keptFolded().includes(`!${fold}`) : keptFolded().includes(fold)) : false);
   const localFoldState = useState(keptState);
@@ -501,7 +502,7 @@ const Card: React.FC<{
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
       {keepMounted && <div hidden={folded} className="px-3 pt-3 empty:hidden">{keepMounted}</div>}
-      {!folded && <div className="p-3">{children}</div>}
+      {(!folded || foldedContent) && <div className="p-3">{folded ? foldedContent : children}</div>}
     </div>
   );
 };
@@ -3417,6 +3418,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [fieldIssue, setFieldIssue] = useState<string | null>(null);
   const openIssue = fieldIssue !== null && block?.kind === 'field' && block.field === fieldIssue ? fieldIssue : null;
   const issueAt = (field: string) => (openIssue === field && block ? <FieldError>{block.text}</FieldError> : null);
+  const durationControl = recipe && flashDuration && parameters && (
+    <div className="col-span-2 min-w-0 space-y-1 text-xs">
+      <span className="block">{durationLabels[language].title}</span>
+      <FlashDuration recipe={recipe}
+        mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
+        seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
+        control={CONTROL} onChange={native.setParameters}
+        onSeconds={value => native.set('duration_seconds', value)} />
+      {issueAt('flash-duration')}
+    </div>
+  );
   useEffect(() => {
     if (!openIssue) return;
     const box = document.querySelector<HTMLElement>(`[data-create-field="${openIssue}"]`);
@@ -4377,14 +4389,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       : mmText.captionVocalGenderMissing} /></div>
                 ))}
               </Card>}
-              {recipe && flashDuration && parameters && <Card title={durationLabels[language].title}>
-                <FlashDuration recipe={recipe}
-                  mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
-                  seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
-                  control={CONTROL} onChange={native.setParameters}
-                  onSeconds={value => native.set('duration_seconds', value)} />
-                {issueAt('flash-duration')}
-              </Card>}
               {(packedYue || recipe?.abc) && scoreCard}
               {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={effectiveAceDit}
                 onPickDit={aceDitDownload.select} listening={aceListening} onListen={what => void listenAce(what)}
@@ -4413,6 +4417,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {(nativeEngine && native.profile && !packedYue && !recipe?.abc && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
               {nativeEngine && (native.profile || native.originalModels) && (
                 <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover}
+                  foldedContent={durationControl}
                   keepMounted={recipeInstall && native.profile && filterMissing && (filterInstalling || native.ready) &&
                     <AudioCppModelInstall key={`hissyfilter:${native.profile.id}`} secondary model={native.profile.id}
                       canInstall={!offlineAdapter} installDisabled={filterInstalling}
@@ -4430,6 +4435,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
                   </div>}
                   <div className="grid grid-cols-2 gap-2">
+                    {durationControl}
                     {nativeControls.filter(([key]) => recipe
                       ? Object.hasOwn(controlRanges, key) && !(flashDuration && key === 'duration_seconds')
                       : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (

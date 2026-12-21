@@ -3605,6 +3605,18 @@ it('Flash defaults to Auto after style and lyrics and restores manual duration w
   expect(slider()?.value).toBe('153');
   click(buttonNamed('create')!);
   expect(sent[5]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'target' } });
+
+  act(() => { window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: 'native-settings' })); });
+  expect(host.querySelectorAll('[role="group"][aria-label="Duration"]')).toHaveLength(1);
+  const settings = host.querySelector('[data-create-field="parameters"]')!;
+  const expanded = settings.querySelector('[role="group"][aria-label="Duration"]')!;
+  const seed = settings.querySelector('input[type="number"][min="-1"][max="4294967295"]')!;
+  expect(expanded.compareDocumentPosition(seed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(expanded.querySelector('[aria-pressed="true"]')?.textContent).toBe('About');
+  expect(expanded.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('153');
+  expect(expanded.querySelector<HTMLInputElement>('input[type="range"]')?.value).toBe('153');
+  expect(listField('Duration mode')).toBeNull();
+  expect(settings.querySelector('[role="switch"][aria-label="Automatic duration"]')).toBeNull();
 });
 
 const flashTargets = [
