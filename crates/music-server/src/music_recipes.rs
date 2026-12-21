@@ -743,8 +743,50 @@ const HISSYFILTER_FILES: [(&str, &str); 3] = [
     ("flash-hissyfilter-license", "flash-hissyfilter-LICENSE"),
 ];
 
-fn hissyfilter_missing_bytes(dl: &Downloader, files: &[&'static Asset]) -> u64 {
+struct FlashExtra {
+    id: &'static str,
+    files: &'static [(&'static str, &'static str)],
+}
+
+const HOPPOU_V3: FlashExtra = FlashExtra {
+    id: "hoppou_v3",
+    files: &[
+        ("ace-flash-hoppouai-v3", "hoppouai-v3/hoppouai-flash-lm-lora.safetensors"),
+        ("ace-flash-hoppouai-notice", "hoppouai-v3/NOTICE"),
+    ],
+};
+
+const TOKENIZER: FlashExtra = FlashExtra {
+    id: "tokenizer",
+    files: &[
+        ("ace-flash-am-encoder-bf16", "ACE-Music-V1-Flash-encoder-BF16.gguf"),
+        ("ace-flash-am-tokenizer-f32", "ACE-Music-V1-Flash-tokenizer-F32.gguf"),
+        ("ace-flash-am-notice", "NOTICE"),
+        ("ace-flash-am-apache", "LICENSE-APACHE-2.0.txt"),
+    ],
+};
+
+enum InstallPackage<'a> {
+    Base,
+    Hissyfilter,
+    FlashExtra(&'a str),
+}
+
+#[cfg(test)]
+use optional_missing_bytes as hissyfilter_missing_bytes;
+
+fn optional_missing_bytes(dl: &Downloader, files: &[&'static Asset]) -> u64 {
     files.iter().filter(|asset| !dl.is_installed(asset)).map(|asset| asset.bytes).sum()
+}
+
+async fn pending_optional(
+    dl: &Downloader, files: anyhow::Result<Vec<&'static Asset>>,
+) -> Result<Option<Vec<&'static Asset>>, (StatusCode, Json<ApiError>)> {
+    let files = files.map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let check = dl.clone();
+    tokio::task::spawn_blocking(move || {
+        (optional_missing_bytes(&check, &files) > 0).then_some(files)
+    }).await.map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 impl Plan {
@@ -887,26 +929,50 @@ impl Profile {
         })
     }
 
+    fn flash_extra(&self) -> Option<FlashExtra> {
+        if self.recipe.family != "ace_music" {
+            return None;
+        }
+        match self.engine {
+            audio_cpp_music::ENGINE if self.recipe.route == "ace_music" => Some(HOPPOU_V3),
+            ACEMUSIC => Some(TOKENIZER),
+            _ => None,
+        }
+    }
+
+    fn flash_extra_assets(&self, dl: &Downloader, plan: &Plan, extra: &str) -> anyhow::Result<Vec<&'static Asset>> {
+        let package = self.flash_extra().filter(|package| package.id == extra && plan.exe.is_some())
+            .context("Unknown or incompatible Flash extra for this profile or runtime.")?;
+        self.optional_assets(dl, plan, package.id, "models/recipes/ace-music-native/extras", package.files)
+    }
+
     fn hissyfilter_assets(&self, dl: &Downloader, plan: &Plan) -> anyhow::Result<Vec<&'static Asset>> {
         ensure!(self.engine == hotstep_cover::ENGINE && self.recipe.route == "flash"
             && self.recipe.family == "ace_music" && self.recipe.engine_key.is_none()
             && self.recipe.needs.iter().any(|feature| feature == "hissyfilter-v1")
             && plan.exe.is_some() && plan.model_dir == dl.root().join("models/recipes/hotstep-flash"),
             "Hissyfilter is unavailable for this profile or runtime.");
-        let mut files = Vec::with_capacity(HISSYFILTER_FILES.len());
+        self.optional_assets(dl, plan, "Hissyfilter", "models/recipes/hotstep-flash", &HISSYFILTER_FILES)
+    }
+
+    fn optional_assets(
+        &self, dl: &Downloader, plan: &Plan, package: &str, directory: &str, components: &[(&str, &str)],
+    ) -> anyhow::Result<Vec<&'static Asset>> {
+        let mut files = Vec::with_capacity(components.len());
         let mut total = 0u64;
-        for (id, name) in HISSYFILTER_FILES {
+        for &(id, name) in components {
             let asset = self.snapshot.asset(id)?;
-            let path = plan.model_dir.join(name);
+            let relative = format!("{directory}/{name}");
+            let path = dl.root().join(&relative);
             ensure!(asset.id == id && asset.kind == AssetKind::Model && asset.bytes > 0
                 && asset.unzip_into.is_none() && asset.pick.is_empty()
-                && asset.relative_path == format!("models/recipes/hotstep-flash/{name}")
+                && asset.relative_path == relative
                 && dl.path_of(asset) == path
                 && !self.set.roles.values().any(|component| component == id)
                 && !plan.assets.iter().any(|base| base.id == id || dl.path_of(base) == path
                     || base.relative_path.eq_ignore_ascii_case(asset.relative_path)),
-                "Invalid or duplicate Hissyfilter component {id}");
-            total = total.checked_add(asset.bytes).context("Invalid Hissyfilter package size")?;
+                "Invalid or duplicate {package} component {id}");
+            total = total.checked_add(asset.bytes).with_context(|| format!("Invalid {package} package size"))?;
             files.push(asset);
         }
         Ok(files)
@@ -915,12 +981,7 @@ impl Profile {
     async fn pending_hissyfilter(
         &self, dl: &Downloader, plan: &Plan,
     ) -> Result<Option<Vec<&'static Asset>>, (StatusCode, Json<ApiError>)> {
-        let files = self.hissyfilter_assets(dl, plan)
-            .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
-        let check = dl.clone();
-        tokio::task::spawn_blocking(move || {
-            (hissyfilter_missing_bytes(&check, &files) > 0).then_some(files)
-        }).await.map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        pending_optional(dl, self.hissyfilter_assets(dl, plan)).await
     }
 
     pub(super) async fn cancel(&self, state: &AppState) -> Json<Value> {
@@ -940,25 +1001,29 @@ impl Profile {
     }
 
     pub(super) async fn install(&self, state: &AppState) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-        self.install_package(state, false).await
+        self.install_package(state, InstallPackage::Base).await
     }
 
-    async fn install_package(&self, state: &AppState, hissyfilter: bool) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    async fn install_package(
+        &self, state: &AppState, package: InstallPackage<'_>,
+    ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
         let dl = self.downloader(state);
         let plan = audio_cpp_music::engine_build(state)
             .await
             .and_then(|b| self.resolve(dl, b))
             .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
-        if plan.exe.is_none() {
+        if plan.exe.is_none() && !matches!(package, InstallPackage::FlashExtra(_)) {
             return Err(api_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "No compatible runtime on this platform.".into(),
             ));
         }
-        let pending = if hissyfilter {
-            self.pending_hissyfilter(dl, &plan).await?
-        } else {
-            Some(plan.assets)
+        let pending = match package {
+            InstallPackage::Base => Some(plan.assets),
+            InstallPackage::Hissyfilter => self.pending_hissyfilter(dl, &plan).await?,
+            InstallPackage::FlashExtra(extra) => {
+                pending_optional(dl, self.flash_extra_assets(dl, &plan, extra)).await?
+            }
         };
         if self.progress(state).await.is_some_and(|p| !p.done) {
             return Ok(Json(json!({"started":false, "installing":true})));
@@ -970,7 +1035,11 @@ impl Profile {
         let Some(files) = pending else {
             return Ok(Json(json!({"started":false, "installing":false})));
         };
-        let common = if hissyfilter { Vec::new() } else { state.engine_runtime.missing(plan.shared_cuda) };
+        let common = if matches!(package, InstallPackage::Base) {
+            state.engine_runtime.missing(plan.shared_cuda)
+        } else {
+            Vec::new()
+        };
         if common.is_empty() {
             tokio::spawn(dl.queue_set(scope, files));
         } else {
@@ -1040,14 +1109,23 @@ pub(super) async fn native_profiles(
     Ok(Json(json!({"engine":engine,"engine_installed":profiles.iter().any(|p| p["runtime_installed"] == true),"profiles":profiles})))
 }
 
+#[derive(Deserialize)]
+pub(super) struct NativeInstall {
+    extra: Option<String>,
+}
+
 pub(super) async fn install_native(
     State(state): State<AppState>,
     Path(engine): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<NativeInstall>,
     Json(body): Json<audio_cpp_music::InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    find(managed_engine(&engine)?, &body.model)
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?
-        .install(&state).await
+    let profile = find(managed_engine(&engine)?, &body.model)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?;
+    match query.extra.as_deref() {
+        Some(extra) => profile.install_package(&state, InstallPackage::FlashExtra(extra)).await,
+        None => profile.install(&state).await,
+    }
 }
 
 pub(super) async fn cancel_native(
@@ -1078,9 +1156,10 @@ pub(super) async fn install_hotstep(
     Path(model): Path<String>,
     axum::extract::Query(query): axum::extract::Query<HotstepInstall>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let package = if query.hissyfilter { InstallPackage::Hissyfilter } else { InstallPackage::Base };
     find(hotstep_cover::ENGINE, &model)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?
-        .install_package(&state, query.hissyfilter)
+        .install_package(&state, package)
         .await
 }
 
@@ -1119,7 +1198,10 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         let adapters = p.recipe.adapters && (!p.recipe.offline_flash_adapter()
             || jobs::corpus_available(state, &plan));
         let filter = p.hissyfilter_assets(dl, &plan).ok();
-        let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed, filter_bytes)) = tokio::task::spawn_blocking(move || {
+        let extra = p.flash_extra().and_then(|package| {
+            p.flash_extra_assets(dl, &plan, package.id).ok().map(|files| (package.id, files))
+        });
+        let status = tokio::task::spawn_blocking(move || {
             let mut weights_installed = true;
             let mut runtime_installed = shared.is_empty() && plan.exe.as_ref().is_some_and(|p| p.is_file());
             let mut missing: Vec<_> = shared.iter().map(|asset| asset.label).collect();
@@ -1140,11 +1222,14 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
             } else {
                 BTreeMap::new()
             };
-            let filter_bytes = filter.map(|files| hissyfilter_missing_bytes(&check, &files));
-            (plan, missing, bytes, names, runtime_installed, weights_installed, filter_bytes)
-        })
-        .await
-        else {
+            let filter_bytes = filter.map(|files| optional_missing_bytes(&check, &files));
+            let flash_extra = extra.map(|(id, files)| {
+                let missing_bytes = optional_missing_bytes(&check, &files);
+                json!({"id":id, "ready":missing_bytes == 0, "missing_bytes":missing_bytes})
+            });
+            (plan, missing, bytes, names, runtime_installed, weights_installed, filter_bytes, flash_extra)
+        }).await;
+        let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed, filter_bytes, flash_extra)) = status else {
             continue;
         };
         if plan.exe.as_ref().is_none_or(|e| !e.is_file()) && !plan.assets.iter().any(|a| a.kind == AssetKind::Runtime) {
@@ -1164,17 +1249,23 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         }
         let hissyfilter = p.recipe.publish_hissyfilter(filter_bytes);
         let label = p.set.label.get("en").unwrap_or(&p.recipe.title);
-        profiles.push(json!({
+        // Flash extras share the download scope, so a busy scope need not mean the base is incomplete.
+        let ready = missing.is_empty() && (!installing || flash_extra.is_some());
+        let mut profile = json!({
             "id":p.set.id,"label":label,"labels":p.set.label,"roles":p.set.roles,"recipe":p.recipe,
             "hissyfilter":hissyfilter,
             "runtime_installed":runtime_installed,"runtime":plan.runtime_key,
             "weights_installed":weights_installed, "runtime_files":p.recipe.runtimes.get(&plan.runtime_key),
             "model_directory":plan.model_dir,"adapters":adapters.keys().collect::<Vec<_>>(),"adapter_slots":adapters,
-            "ready":missing.is_empty() && !installing, "installable":install.is_some(), "install_path":install,
+            "ready":ready, "installable":install.is_some(), "install_path":install,
             "missing":missing, "missing_bytes":bytes, "total_bytes":shared_bytes + plan.assets.iter().map(|a| a.bytes).sum::<u64>(),
             "vram_gb":p.set.vram_gb, "recommended":p.recipe.recommended, "advanced":p.set.advanced,
             "catalogue_sequence":p.snapshot.sequence(),"download":download,"installing":installing
-        }));
+        });
+        if let Some(extra) = flash_extra {
+            profile["flash_extra"] = extra;
+        }
+        profiles.push(profile);
     }
     if let Some((free, total)) = memory {
         if engine == ACEMUSIC {
@@ -1254,5 +1345,147 @@ fn flash_recommendations(engine: &str, profiles: &mut [Value], available: f64) {
         };
         r["recommended"] = json!(recommend);
         p["recommended"] = json!(recommend);
+    }
+}
+
+#[cfg(test)]
+mod flash_extra_tests {
+    use super::*;
+
+    fn table() -> Value {
+        serde_json::from_str(include_str!("../../../distribution/components-src/ace-music.json")).unwrap()
+    }
+
+    fn with_extras() -> Value {
+        let mut data = table();
+        let extras: Value = serde_json::from_str(include_str!("../../../distribution/components-src/flash-extras.json")).unwrap();
+        data["files"].as_object_mut().unwrap().extend(extras["files"].as_object().unwrap().clone());
+        data
+    }
+
+    fn profile(engine: &'static str, data: Value) -> Profile {
+        let snapshot = components::ModelSets::fixture(engine, data);
+        let set = snapshot.sets().unwrap()[0].clone();
+        let recipe = Recipe::decode(engine, &set, set.recipe.as_ref().unwrap()).unwrap();
+        Profile { engine, set, recipe, snapshot }
+    }
+
+    #[test]
+    fn extras_resolve_exact_files_without_changing_base_cost() {
+        let root = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(root.path().to_owned());
+        let directory = root.path().join("models/recipes/ace-music-native/extras");
+        let base = |plan: &Plan| plan.assets.iter().map(|file| (file.id, file.bytes)).collect::<Vec<_>>();
+        for (engine, id, expected) in [
+            (audio_cpp_music::ENGINE, "hoppou_v3", vec![
+                ("ace-flash-hoppouai-v3", "hoppouai-v3/hoppouai-flash-lm-lora.safetensors"),
+                ("ace-flash-hoppouai-notice", "hoppouai-v3/NOTICE"),
+            ]),
+            (ACEMUSIC, "tokenizer", vec![
+                ("ace-flash-am-encoder-bf16", "ACE-Music-V1-Flash-encoder-BF16.gguf"),
+                ("ace-flash-am-tokenizer-f32", "ACE-Music-V1-Flash-tokenizer-F32.gguf"),
+                ("ace-flash-am-notice", "NOTICE"),
+                ("ace-flash-am-apache", "LICENSE-APACHE-2.0.txt"),
+            ]),
+        ] {
+            let legacy = profile(engine, table());
+            let original = legacy.resolve(&dl, Build::Cpu).unwrap();
+            assert!(legacy.flash_extra_assets(&dl, &original, id).is_err());
+            let current = profile(engine, with_extras());
+            let plan = current.resolve(&dl, Build::Cpu).unwrap();
+            let files = current.flash_extra_assets(&dl, &plan, id).unwrap();
+            assert_eq!(base(&plan), base(&original));
+            assert_eq!(plan.paths, original.paths);
+            assert_eq!(files.len(), expected.len());
+            for (asset, (component, name)) in files.iter().zip(expected) {
+                assert_eq!(asset.id, component);
+                assert_eq!(dl.path_of(asset), directory.join(name));
+                assert!(!plan.assets.iter().any(|base| base.id == component));
+            }
+            assert_eq!(optional_missing_bytes(&dl, &files), files.iter().map(|file| file.bytes).sum::<u64>());
+        }
+    }
+
+    #[test]
+    fn missing_or_misplaced_notice_disables_only_the_extra() {
+        let root = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(root.path().to_owned());
+        for (engine, id, notice) in [
+            (audio_cpp_music::ENGINE, "hoppou_v3", "ace-flash-hoppouai-notice"),
+            (ACEMUSIC, "tokenizer", "ace-flash-am-notice"),
+        ] {
+            let mut data = with_extras();
+            data["files"][notice]["path"] = json!("models/recipes/ace-music-native/extras/other-NOTICE");
+            let misplaced = profile(engine, data.clone());
+            data["files"].as_object_mut().unwrap().remove(notice);
+            for p in [misplaced, profile(engine, data)] {
+                let plan = p.resolve(&dl, Build::Cpu).unwrap();
+                assert!(plan.exe.is_some());
+                assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_extra_checks_pinned_bytes_and_skips_complete_packages() {
+        let mut data = with_extras();
+        for id in ["ace-flash-hoppouai-v3", "ace-flash-hoppouai-notice"] {
+            data["files"][id]["bytes"] = json!(3);
+            data["files"][id]["sha256"] = json!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        }
+        let p = profile(audio_cpp_music::ENGINE, data);
+        for (notice, missing) in [(b"bad", 3), (b"abc", 0)] {
+            let root = tempfile::tempdir().unwrap();
+            let dl = Downloader::new(root.path().to_owned());
+            let plan = p.resolve(&dl, Build::Cpu).unwrap();
+            let files = p.flash_extra_assets(&dl, &plan, "hoppou_v3").unwrap();
+            std::fs::create_dir_all(dl.path_of(files[0]).parent().unwrap()).unwrap();
+            std::fs::write(dl.path_of(files[0]), b"abc").unwrap();
+            std::fs::write(dl.path_of(files[1]), notice).unwrap();
+            assert_eq!(optional_missing_bytes(&dl, &files), missing);
+            let Ok(pending) = pending_optional(&dl, Ok(files)).await else { panic!("Invalid Flash extra") };
+            assert_eq!(pending.is_some(), missing != 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn extra_requires_explicit_compatible_selection_and_separate_roles() {
+        let parse = |suffix: &str| axum::extract::Query::<NativeInstall>::try_from_uri(
+            &format!("/install{suffix}").parse().unwrap());
+        assert!(parse("").unwrap().extra.is_none());
+        assert!(parse("?extra=tokenizer&extra=hoppou_v3").is_err());
+        let root = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(root.path().to_owned());
+        for (engine, id, other) in [
+            (audio_cpp_music::ENGINE, "hoppou_v3", "tokenizer"),
+            (ACEMUSIC, "tokenizer", "hoppou_v3"),
+        ] {
+            let mut p = profile(engine, with_extras());
+            let mut plan = p.resolve(&dl, Build::Cpu).unwrap();
+            let files = p.flash_extra_assets(&dl, &plan, id).unwrap();
+            assert_eq!(parse(&format!("?extra={id}")).unwrap().extra.as_deref(), Some(id));
+            for invalid in ["", "unknown", other] {
+                let query = parse(&format!("?extra={invalid}")).unwrap();
+                let requested = query.extra.as_deref().unwrap();
+                assert!(matches!(pending_optional(&dl, p.flash_extra_assets(&dl, &plan, requested)).await,
+                    Err((StatusCode::BAD_REQUEST, _))));
+            }
+            p.set.roles.insert("conflict".into(), files[0].id.into());
+            assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+            p.set.roles.remove("conflict");
+            plan.assets.push(files[0]);
+            assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+            plan.assets.pop();
+            if engine == audio_cpp_music::ENGINE {
+                p.recipe.route = "other".into();
+                assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+                p.recipe.route = "ace_music".into();
+            }
+            p.recipe.family = "other".into();
+            assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+            p.recipe.family = "ace_music".into();
+            plan.exe = None;
+            assert!(p.flash_extra_assets(&dl, &plan, id).is_err());
+        }
     }
 }
