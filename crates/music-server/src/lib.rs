@@ -324,6 +324,7 @@ struct AppState {
     processing_run: Arc<RwLock<Option<processing::ProcessRun>>>,
     /// Adapter training: its optional weights, datasets and runs.
     training: Arc<training::Training>,
+    flash_recording_install: Arc<tokio::sync::Semaphore>,
     /// The dataset preparation in progress or the last one.
     prepare: prepare::Shared,
     prepare_cancel: Arc<std::sync::atomic::AtomicBool>,
@@ -1973,6 +1974,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         prepare_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         prepare_train: Arc::new(std::sync::Mutex::new(None)),
         update_job: Arc::new(RwLock::new(None)),
+        flash_recording_install: Arc::new(tokio::sync::Semaphore::new(1)),
         training: Arc::new(training::Training::new(
             &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")),
             PRIMARY_MUSIC_ENGINE_ID,
@@ -4927,6 +4929,9 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
         "pack_ready": training.pack_ready() && !trainer_runtime_missing(&state),
         "flash_trainer_ready": !trainer_runtime_missing(&state) && training.flash_trainer().is_ok(),
         "flash_limits": flash_limits,
+        "flash_recording_download": flash_recording_download(
+            state.training.downloader(), state.engine_runtime.downloader(), &state.flash_recording_install,
+        ).await,
         "trainer_weights_ready": training.weights_ready() && !trainer_cublas_missing(&state),
         "training_shared_weights_ready": training.shared_weights_ready() && !trainer_cublas_missing(&state),
         "trainers": training.trainer_choices().await,
@@ -4995,38 +5000,57 @@ async fn training_pack_download(state: &AppState, scope: &str) -> Option<downloa
         acpp_download(state, scope).await,
     );
     let cublas_download = state.engine_runtime.downloader().active_for(scope).await;
-    let training_download = state.training.downloader().active_for(scope).await;
-    training_pack_progress(scope, training_download, cublas_download, separator_download)
-}
-
-fn training_pack_progress(
-    scope: &str,
-    training_download: Option<downloads::DownloadProgress>,
-    cublas_download: Option<downloads::DownloadProgress>,
-    separator_download: Option<downloads::DownloadProgress>,
-) -> Option<downloads::DownloadProgress> {
-    // Recording tools publish their final result on the trainer, not the shared downloaders.
-    let recording_failure = scope == training::SCOPE && training_download.as_ref().is_some_and(|item| {
-        item.done && matches!(item.error.as_deref(), Some(FLASH_TRANSFER_ERROR | FLASH_CUDA_ERROR
-            | FLASH_VERIFICATION_ERROR | FLASH_VERIFICATION_TASK_ERROR))
-    });
-    let mut selected = match training_download {
+    match state.training.downloader().active_for(scope).await {
         Some(active) if !active.done => Some(active),
-        other if recording_failure => cublas_download.filter(|item| !item.done)
-            .or_else(|| separator_download.filter(|item| !item.done))
-            .or(other),
         other => match cublas_download {
             Some(active) if !active.done || active.error.is_some() => Some(active),
             _ => separator_download.or(other),
         },
-    };
-    // A downloader can publish its filesystem error before the recording task resumes.
-    if scope == training::SCOPE && let Some(item) = &mut selected
-        && item.error.as_deref().is_some_and(|error| error.contains(['/', '\\']))
-    {
-        item.error = Some("Training tools: download failed".to_owned());
     }
-    selected
+}
+
+use training::flash::RECORDING_SCOPE;
+
+async fn flash_recording_download(
+    trainer: &downloads::Downloader,
+    runtime: &downloads::Downloader,
+    install: &tokio::sync::Semaphore,
+) -> Option<downloads::DownloadProgress> {
+    let installing = install.available_permits() == 0;
+    let tools = trainer.active_for(RECORDING_SCOPE).await;
+    let cuda = runtime.active_for(RECORDING_SCOPE).await;
+    flash_recording_progress(tools, cuda, installing)
+}
+
+fn flash_recording_progress(
+    tools: Option<downloads::DownloadProgress>,
+    cuda: Option<downloads::DownloadProgress>,
+    installing: bool,
+) -> Option<downloads::DownloadProgress> {
+    let (progress, failure) = match (tools, cuda) {
+        (Some(item), _) if !item.done => (item, FLASH_TRANSFER_ERROR),
+        (_, Some(item)) if !item.done => (item, FLASH_CUDA_ERROR),
+        (Some(item), _) if item.error.is_some() => (item, FLASH_TRANSFER_ERROR),
+        (_, Some(item)) if item.error.is_some() => (item, FLASH_CUDA_ERROR),
+        (Some(item), _) => (item, FLASH_TRANSFER_ERROR),
+        (None, _) => return None,
+    };
+    let error = progress.error.as_deref().map(|message| match message {
+        "cancelled" => "cancelled",
+        FLASH_CUDA_ERROR => FLASH_CUDA_ERROR,
+        FLASH_VERIFICATION_ERROR => FLASH_VERIFICATION_ERROR,
+        FLASH_VERIFICATION_TASK_ERROR => FLASH_VERIFICATION_TASK_ERROR,
+        _ => failure,
+    }.to_owned());
+    Some(downloads::DownloadProgress {
+        asset_id: progress.asset_id,
+        scope: Some(RECORDING_SCOPE.into()),
+        downloaded_bytes: progress.downloaded_bytes,
+        total_bytes: progress.total_bytes,
+        done: progress.done && (!installing || error.is_some()),
+        error,
+        manual_archive: None,
+    })
 }
 
 /// A pack as the models page lists an optional part: every file a runtime
@@ -5203,13 +5227,29 @@ fn flash_recording_queue_error(_: anyhow::Error) -> (StatusCode, Json<ApiError>)
     training_error(anyhow::anyhow!("Could not queue Flash recording tools"))
 }
 
-async fn flash_recording_transfer_failed(downloader: &downloads::Downloader, attempt: downloads::RequestId) {
-    if let Some(progress) = downloader.active_for(training::SCOPE).await
-        && progress.done
-        && progress.error.as_deref().is_some_and(|error| error != "cancelled")
-    {
-        downloader.fail_attempt(training::SCOPE, attempt, FLASH_TRANSFER_ERROR.to_owned());
-    }
+async fn flash_recording_transfer_failed(
+    trainer: &downloads::Downloader,
+    attempt: downloads::RequestId,
+    source: &downloads::Downloader,
+    failure: &'static str,
+) {
+    let cancelled = source.active_for(RECORDING_SCOPE).await
+        .is_some_and(|progress| progress.error.as_deref() == Some("cancelled"));
+    let message = if cancelled { "cancelled" } else { failure };
+    trainer.fail_attempt(RECORDING_SCOPE, attempt, message.to_owned());
+}
+
+async fn begin_flash_recording_install(
+    install: &Arc<tokio::sync::Semaphore>,
+    trainer: &downloads::Downloader,
+    runtime: &downloads::Downloader,
+) -> Result<tokio::sync::OwnedSemaphorePermit, (StatusCode, Json<ApiError>)> {
+    // One request owns both downloaders until generation verification finishes.
+    let permit = Arc::clone(install).try_acquire_owned()
+        .map_err(|_| api_error(StatusCode::CONFLICT, "Flash recording tools installation is already running".into()))?;
+    runtime.clear_finished(RECORDING_SCOPE).await;
+    trainer.clear_finished(RECORDING_SCOPE).await;
+    Ok(permit)
 }
 
 async fn install_flash_training(
@@ -5220,23 +5260,27 @@ async fn install_flash_training(
         return Err(api_error(StatusCode::CONFLICT, refusal));
     }
     if let Some(target) = query.recordings {
+        let permit = begin_flash_recording_install(
+            &state.flash_recording_install, state.training.downloader(), state.engine_runtime.downloader(),
+        ).await?;
         let training = Arc::clone(&state.training);
-        let (attempt, transfer) = tokio::task::spawn_blocking(move || {
-            training::flash::queue_recording_tools(&training, target)
+        let ((attempt, transfer), permit) = tokio::task::spawn_blocking(move || {
+            training::flash::queue_recording_tools(&training, target).map(|queued| (queued, permit))
         })
         .await
         .map_err(|_| training_error(anyhow::anyhow!("Flash recording tools queue task failed")))?
         .map_err(flash_recording_queue_error)?;
         tokio::spawn(async move {
+            let _permit = permit;
+            let downloader = state.training.downloader();
             if !transfer.await {
-                flash_recording_transfer_failed(state.training.downloader(), attempt).await;
+                flash_recording_transfer_failed(downloader, attempt, downloader, FLASH_TRANSFER_ERROR).await;
                 return;
             }
-            let downloader = state.training.downloader();
             if cfg!(windows) && state.engine_runtime
-                .install_missing_for(trainer_cuda_build(), training::SCOPE).await.is_err()
+                .install_missing_for(trainer_cuda_build(), RECORDING_SCOPE).await.is_err()
             {
-                downloader.fail_attempt(training::SCOPE, attempt, FLASH_CUDA_ERROR.to_owned());
+                flash_recording_transfer_failed(downloader, attempt, state.engine_runtime.downloader(), FLASH_CUDA_ERROR).await;
                 return;
             }
             let training = Arc::clone(&state.training);
@@ -5248,7 +5292,7 @@ async fn install_flash_training(
                 Ok(Err(_)) => FLASH_VERIFICATION_ERROR,
                 Err(_) => FLASH_VERIFICATION_TASK_ERROR,
             };
-            downloader.fail_attempt(training::SCOPE, attempt, message.to_owned());
+            downloader.fail_attempt(RECORDING_SCOPE, attempt, message.to_owned());
         });
         return Ok(Json(serde_json::json!({ "started": true })));
     }
@@ -5332,9 +5376,26 @@ async fn install_listen_pack(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({ "started": true }))
 }
 
-async fn cancel_training_pack(State(state): State<AppState>) -> Json<Value> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelTrainingPackQuery {
+    #[serde(default)]
+    recordings: bool,
+}
+
+async fn cancel_flash_recording_download(trainer: &downloads::Downloader, runtime: &downloads::Downloader) -> bool {
+    trainer.cancel_for(RECORDING_SCOPE).await | runtime.cancel_for(RECORDING_SCOPE).await
+}
+
+async fn cancel_training_pack(
+    State(state): State<AppState>,
+    Query(query): Query<CancelTrainingPackQuery>,
+) -> Json<Value> {
+    if query.recordings {
+        let stopped = cancel_flash_recording_download(state.training.downloader(), state.engine_runtime.downloader()).await;
+        return Json(serde_json::json!({ "cancelled": stopped }));
+    }
     let stopped = state.training.downloader().cancel_for(training::SCOPE).await
-        | state.engine_runtime.downloader().cancel_for(training::SCOPE).await
         | state.separator.downloader().cancel_for(training::SCOPE).await
         | cancel_acpp_download(&state, training::SCOPE).await;
     Json(serde_json::json!({ "cancelled": stopped }))
@@ -5827,22 +5888,22 @@ async fn flash_recording_install_transfer_error_hides_paths_and_preserves_cancel
     let directory = tempfile::tempdir().unwrap();
     let downloader = downloads::Downloader::new(directory.path().to_owned());
     let failed = downloader.reserve_attempt();
-    downloader.fail_attempt(training::SCOPE, failed, "foreign archive at /home/private/tools".into());
-    flash_recording_transfer_failed(&downloader, failed).await;
-    let result = downloader.active_for(training::SCOPE).await.unwrap();
+    downloader.fail_attempt(RECORDING_SCOPE, failed, "foreign archive at /home/private/tools".into());
+    flash_recording_transfer_failed(&downloader, failed, &downloader, FLASH_TRANSFER_ERROR).await;
+    let result = downloader.active_for(RECORDING_SCOPE).await.unwrap();
     assert!(result.done);
     assert_eq!(result.error.as_deref(), Some("Flash recording tools: download failed"));
 
     let cancelled = downloader.reserve_attempt();
-    downloader.fail_attempt(training::SCOPE, cancelled, "cancelled".into());
-    flash_recording_transfer_failed(&downloader, cancelled).await;
-    let result = downloader.active_for(training::SCOPE).await.unwrap();
+    downloader.fail_attempt(RECORDING_SCOPE, cancelled, "cancelled".into());
+    flash_recording_transfer_failed(&downloader, cancelled, &downloader, FLASH_TRANSFER_ERROR).await;
+    let result = downloader.active_for(RECORDING_SCOPE).await.unwrap();
     assert_eq!(result.error.as_deref(), Some("cancelled"));
 
     let retry = downloader.reserve_attempt();
-    downloader.fail_attempt(training::SCOPE, retry, "newer failure".into());
-    flash_recording_transfer_failed(&downloader, failed).await;
-    let result = downloader.active_for(training::SCOPE).await.unwrap();
+    downloader.fail_attempt(RECORDING_SCOPE, retry, "newer failure".into());
+    flash_recording_transfer_failed(&downloader, failed, &downloader, FLASH_TRANSFER_ERROR).await;
+    let result = downloader.active_for(RECORDING_SCOPE).await.unwrap();
     assert_eq!(result.error.as_deref(), Some("newer failure"));
 }
 
@@ -21138,30 +21199,100 @@ mod tests {
     #[test]
     fn flash_recording_install_cuda_failure_never_returns_the_archive_path() {
         let raw = r"cannot extract C:\Users\private\cuda.zip";
-        let cuda = || Some(separation_test_download("cuda", true, Some(raw)));
-        let transfer = Some(separation_test_download("trainer", true, None));
-        let progress = training_pack_progress(training::SCOPE, transfer, cuda(), cuda()).unwrap();
-        assert_eq!(progress.error.as_deref(), Some("Training tools: download failed"));
-
-        let message = "Flash recording tools: CUDA runtime installation failed";
-        let failure = Some(separation_test_download("trainer", true, Some(message)));
-        let progress = training_pack_progress(training::SCOPE, failure, cuda(), cuda()).unwrap();
-        assert_eq!(progress.error.as_deref(), Some(message));
+        let recording = |id, done, error| {
+            let mut item = separation_test_download(id, done, error);
+            item.scope = Some(RECORDING_SCOPE.into());
+            Some(item)
+        };
+        let tools = || recording("trainer", true, None);
+        let cuda = || recording("cuda", true, Some(raw));
+        let progress = flash_recording_progress(tools(), cuda(), true).unwrap();
+        assert_eq!(serde_json::to_value(progress).unwrap(), serde_json::json!({
+            "asset_id": "cuda", "scope": RECORDING_SCOPE, "downloaded_bytes": 42,
+            "total_bytes": 100, "done": true, "error": FLASH_CUDA_ERROR
+        }));
+        let failure = recording("trainer", true, Some(FLASH_VERIFICATION_ERROR));
+        let progress = flash_recording_progress(failure, cuda(), false).unwrap();
+        assert_eq!(progress.error.as_deref(), Some(FLASH_VERIFICATION_ERROR));
         assert_eq!(progress.asset_id, "trainer");
+        let active = recording("trainer", false, Some("private diagnostic"));
+        let progress = flash_recording_progress(active, cuda(), true).unwrap();
+        assert!(!progress.done);
+        assert_eq!(progress.error.as_deref(), Some(FLASH_TRANSFER_ERROR));
+        assert!(progress.manual_archive.is_none());
+        let active = recording("cuda", false, None);
+        assert_eq!(flash_recording_progress(tools(), active, true).unwrap().asset_id, "cuda");
+        assert!(!flash_recording_progress(tools(), None, true).unwrap().done);
+        assert!(flash_recording_progress(tools(), None, false).unwrap().done);
     }
 
     #[test]
-    fn flash_recording_install_verification_failure_beats_finished_separator_not_active_downloads() {
-        let message = "Flash recording tools: installed pack failed verification";
-        let failure = || Some(separation_test_download("trainer", true, Some(message)));
-        let finished = Some(separation_test_download("separator", true, None));
-        let progress = training_pack_progress(training::SCOPE, failure(), None, finished).unwrap();
-        assert_eq!(progress.error.as_deref(), Some(message));
+    fn flash_recording_install_legacy_keeps_https_and_progress_structure() {
+        let message = r"Get https://example.test/archive.zip and place in C:\Downloads";
+        let mut legacy = separation_test_download("separator", true, Some(message));
+        legacy.scope = Some(training::SCOPE.into());
+        let expected = serde_json::to_value(&legacy).unwrap();
+        let pack = pack_runtime(Vec::new(), false, Some(legacy));
+        assert_eq!(pack["active_download"], expected);
+        assert_eq!(pack["active_download"]["error"], message);
+    }
 
-        let active = Some(separation_test_download("separator", false, None));
-        let progress = training_pack_progress(training::SCOPE, failure(), None, active).unwrap();
-        assert_eq!(progress.asset_id, "separator");
-        assert!(!progress.done);
+    #[tokio::test]
+    async fn flash_recording_install_cuda_retry_and_cancellation_keep_the_original_attempt() {
+        let temp = tempfile::tempdir().unwrap();
+        let trainer = downloads::Downloader::new(temp.path().join("trainer"));
+        let runtime = downloads::Downloader::new(temp.path().join("runtime"));
+        let install = Arc::new(tokio::sync::Semaphore::new(1));
+        runtime.fail_attempt(training::SCOPE, runtime.reserve_attempt(), "old separator".into());
+        assert!(flash_recording_download(&trainer, &runtime, &install).await.is_none());
+        runtime.fail_attempt(RECORDING_SCOPE, runtime.reserve_attempt(), "old CUDA failure".into());
+        for (raw, expected) in [("cannot read /tmp/private", FLASH_CUDA_ERROR), ("cancelled", "cancelled")] {
+            let permit = begin_flash_recording_install(&install, &trainer, &runtime).await.ok().unwrap();
+            assert!(runtime.active_for(RECORDING_SCOPE).await.is_none());
+            assert!(trainer.active_for(RECORDING_SCOPE).await.is_none());
+            let attempt = trainer.reserve_attempt();
+            runtime.fail_attempt(RECORDING_SCOPE, runtime.reserve_attempt(), raw.into());
+            assert!(matches!(begin_flash_recording_install(&install, &trainer, &runtime).await, Err((StatusCode::CONFLICT, _))));
+            assert_eq!(runtime.active_for(RECORDING_SCOPE).await.unwrap().error.as_deref(), Some(raw));
+            let interim = flash_recording_download(&trainer, &runtime, &install).await.unwrap();
+            assert_eq!(interim.error.as_deref(), Some(expected));
+            flash_recording_transfer_failed(&trainer, attempt, &runtime, FLASH_CUDA_ERROR).await;
+            drop(permit);
+            let result = flash_recording_download(&trainer, &runtime, &install).await.unwrap();
+            assert_eq!(result.error.as_deref(), Some(expected));
+            assert_eq!(trainer.active_for(RECORDING_SCOPE).await.unwrap().error.as_deref(), Some(expected));
+        }
+        assert_eq!(runtime.active_for(training::SCOPE).await.unwrap().error.as_deref(), Some("old separator"));
+    }
+
+    #[tokio::test]
+    async fn flash_recording_install_cancel_query_and_queues_are_isolated() {
+        let path = "/v1/training/pack/cancel";
+        for (suffix, expected) in [("", false), ("?recordings=true", true), ("?recordings=false", false)] {
+            let uri = format!("{path}{suffix}").parse().unwrap();
+            let Query(query) = Query::<CancelTrainingPackQuery>::try_from_uri(&uri).unwrap();
+            assert_eq!(query.recordings, expected);
+        }
+        for suffix in ["?recordings=lm", "?recordings=true&recordings=false", "?recording=true"] {
+            let uri = format!("{path}{suffix}").parse().unwrap();
+            assert!(Query::<CancelTrainingPackQuery>::try_from_uri(&uri).is_err());
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let trainer = downloads::Downloader::new(temp.path().join("trainer"));
+        let runtime = downloads::Downloader::new(temp.path().join("runtime"));
+        let install = tokio::sync::Semaphore::new(1);
+        for source in [&trainer, &runtime] {
+            let (_, legacy) = source.queue_set_with_id(training::SCOPE.into(), vec![]);
+            let (_, recording) = source.queue_set_with_id(RECORDING_SCOPE.into(), vec![]);
+            let active = flash_recording_download(&trainer, &runtime, &install).await.unwrap();
+            assert_eq!(active.scope.as_deref(), Some(RECORDING_SCOPE));
+            assert!(!active.done);
+            assert!(cancel_flash_recording_download(&trainer, &runtime).await);
+            assert!(!source.active_for(training::SCOPE).await.unwrap().done);
+            assert!(!recording.await);
+            assert!(source.cancel_for(training::SCOPE).await);
+            assert!(!legacy.await);
+        }
     }
 
     #[test]
