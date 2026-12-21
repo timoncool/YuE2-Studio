@@ -342,6 +342,202 @@ it('opens a configured engine file initially and keeps the user’s collapse acr
   }
 });
 
+it.each([true, false])('saves a different HIP card before launch edits regardless of the old package (installed: %s)', async installed => {
+  const first = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const second = 'vulkan:00000000-0400-0000-0000-000000000000';
+  let options = { backend: 'hip', gpu: first, clamp_fp16: false };
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options') {
+      if (init?.method === 'PUT') {
+        options = JSON.parse(String(init.body));
+        put(options);
+      }
+      return Response.json({ options, platform: 'windows' });
+    }
+    if (url === '/engine/hip') return Response.json({
+      platform_supported: true, supported: true, installed: options.gpu === first ? installed : !installed,
+    });
+    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+      { index: 0, uuid: first, name: 'Radeon A', memory_gb: 24, pci: '03:00.0' },
+      { index: 1, uuid: second, name: 'Radeon B', memory_gb: 16, pci: '04:00.0' },
+    ] });
+    if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
+    return Response.json({ cards: [] });
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')!.click());
+    const card = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('PCI 04:00.0'))!;
+    await act(async () => card.click());
+    const flag = host.querySelector<HTMLInputElement>('label input[type="checkbox"]')!;
+    act(() => flag.click());
+    expect(button('saveAndRestartEngine')).toBeUndefined();
+    expect(button('restartEngine')?.disabled).toBe(true);
+    await act(async () => button('Save · gpuChoice')!.click());
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: second, clamp_fp16: false }));
+    expect(flag.checked).toBe(true);
+    expect(button('restartEngine')?.disabled).toBe(installed);
+    const saveFlags = button(installed ? 'Save' : 'saveAndRestartEngine')!;
+    expect(saveFlags.disabled).toBe(false);
+    await act(async () => saveFlags.click());
+    expect(put).toHaveBeenLastCalledWith(expect.objectContaining({ gpu: second, clamp_fp16: true }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('warns about restart when switching to installed HIP and editing a launch flag', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/engine/options') return Response.json({ options: { backend: 'auto' }, platform: 'windows' });
+    if (url === '/engine/hip') return Response.json({ platform_supported: true, installed: true });
+    if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
+    return Response.json({ cards: [] });
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!;
+    await act(async () => button('computeBackend_hip').click());
+    expect(button('Save').disabled).toBe(false);
+    act(() => host.querySelector<HTMLInputElement>('label input[type="checkbox"]')!.click());
+    expect(button('saveAndRestartEngine').disabled).toBe(false);
+    expect(button('restartEngine').disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['late status', 'late error', 'queued status', 'queued error', 'conflict', 'cancel'])('targets the saved HIP card before installation: %s', async scenario => {
+  const first = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const second = 'vulkan:00000000-0400-0000-0000-000000000000';
+  let options = { backend: 'auto', gpu: null as string | null };
+  const put = vi.fn();
+  const actions = vi.fn();
+  let finishOld!: (response: Response) => void;
+  const old = new Promise<Response>(resolve => { finishOld = resolve; });
+  const queued = scenario.startsWith('queued');
+  let savedTarget!: () => void;
+  const reloading = new Promise<void>(resolve => { savedTarget = resolve; });
+  let finishFresh!: (response: Response) => void;
+  const fresh = new Promise<Response>(resolve => { finishFresh = resolve; });
+  let holdPoll = false;
+  const initial = {
+    platform_supported: true, supported: true, installed: false, gfx: 'gfx1100',
+    installing: scenario === 'cancel', download: { done: false, error: scenario === 'cancel' ? undefined : 'download failed' },
+  };
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const draft = JSON.parse(String(init.body));
+      put(draft);
+      if (scenario === 'conflict') return Response.json({ error: 'HIP package required' }, { status: 409 });
+      options = draft;
+      return Response.json({ options, engine_restarted: false });
+    }
+    if (url === '/engine/options') {
+      if (options.gpu === second) savedTarget();
+      return Response.json({ options, platform: 'windows' });
+    }
+    if (url === '/engine/hip') {
+      if (init?.method) {
+        actions(init.method, options.gpu);
+        return Response.json({});
+      }
+      if (options.gpu === second) return queued ? (await fresh).clone() : Response.json({ ...initial, gfx: 'gfx1201', download: undefined });
+      if (holdPoll) return old;
+      return Response.json(initial);
+    }
+    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+      { index: 0, uuid: first, name: 'Radeon A', memory_gb: 24, pci: '03:00.0' },
+      { index: 1, uuid: second, name: 'Radeon B', memory_gb: 16, pci: '04:00.0' },
+    ] });
+    if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
+    return Response.json({ cards: [] });
+  });
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!;
+  const installs = () => [...host.querySelectorAll('button')].filter(item => item.textContent?.includes('hipInstall') && !item.disabled);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    if (scenario !== 'cancel') expect(installs().length).toBeGreaterThan(0);
+    await act(async () => button('computeBackend_hip').click());
+    expect(installs()).toHaveLength(0);
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')!.click());
+    const card = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('PCI 04:00.0'))!;
+    await act(async () => card.click());
+    expect(put).not.toHaveBeenCalled();
+    expect(installs()).toHaveLength(0);
+    expect(button('restartEngine').disabled).toBe(true);
+    if (scenario === 'cancel') {
+      await act(async () => button('hipCancel').click());
+      expect(actions.mock.calls).toEqual([['DELETE', null]]);
+      return;
+    }
+    holdPoll = true;
+    const calls = fetch.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(3500));
+    expect(fetch.mock.calls.slice(calls)).toContainEqual(['/engine/hip']);
+    await act(async () => {
+      button('Save').click();
+      if (queued) {
+        // Settle the old GET after PUT succeeds but before act flushes effect cleanup.
+        await reloading;
+        finishOld(scenario === 'queued error' ? new Response(null, { status: 503 }) : Response.json({ ...initial, installed: true, download: undefined }));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    });
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: second }));
+    expect(actions).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([url]) => url === '/engine/restart')).toBe(false);
+    if (scenario === 'conflict') {
+      const details = [...host.querySelectorAll<HTMLButtonElement>('[role="alert"] button[aria-expanded="false"]')];
+      act(() => details.forEach(item => item.click()));
+      expect(host.textContent).toContain('HIP package required');
+      expect(host.textContent).not.toContain('The new card applies');
+      expect(installs()).toHaveLength(0);
+      return;
+    }
+    expect(host.textContent).toContain('The new card applies');
+    if (queued) {
+      expect(button('restartEngine').disabled).toBe(true);
+      expect(host.textContent).not.toContain('gfx1100');
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      await act(async () => finishFresh(Response.json({ ...initial, gfx: 'gfx1201', download: undefined })));
+    }
+    expect(host.textContent).toContain('gfx1201');
+    expect(button('restartEngine').disabled).toBe(true);
+    if (!queued) await act(async () => finishOld(scenario === 'late error' ? new Response(null, { status: 503 }) : Response.json(initial)));
+    expect(host.textContent).not.toContain('gfx1100');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('gfx1201');
+    await act(async () => button('hipInstall').click());
+    expect(actions.mock.calls).toEqual([['POST', second]]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it('lists the HIP cards by their PCI slot and saves the chosen one', async () => {
   const xtx = 'vulkan:00000000-0300-0000-0000-000000000000';
   const put = vi.fn();

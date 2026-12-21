@@ -255,25 +255,53 @@ export const EngineSettings: React.FC = () => {
   const [hip, setHip] = useState<{ platform_supported: boolean; gfx?: string; driver?: string; supported: boolean; installed: boolean;
     installing: boolean; missing_bytes: number; reason?: string;
     download?: { downloaded_bytes: number; total_bytes: number; done: boolean; error?: string } } | null>(null);
-  useEffect(() => poll(async () => {
-    const response = await fetch('/engine/hip').catch(() => null);
-    if (response?.ok) await response.json().then(setHip).catch(() => undefined);
-  }, hip?.installing ? 700 : 3500), [hip?.installing]);
+  const [hipRefresh, setHipRefresh] = useState(0);
+  const hipTargetGeneration = useRef(0);
+  const [hipFailure, setHipFailure] = useState<Failure>();
+  const hipPollInterval = hip?.installing ? 700 : 3500;
+  useEffect(() => {
+    let current = true;
+    const generation = hipTargetGeneration.current;
+    const stop = poll(async () => {
+      try {
+        const response = await fetch('/engine/hip');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const status = await response.json();
+        if (current && generation === hipTargetGeneration.current) {
+          setHip(status);
+          setHipFailure(undefined);
+        }
+      } catch (reason) {
+        if (current && generation === hipTargetGeneration.current) setHipFailure(failureOf('hipControl', reason));
+      }
+    }, hipPollInterval);
+    return () => { current = false; stop(); };
+  }, [hipRefresh, hipPollInterval]);
+
+  const dirty = JSON.stringify(options) !== JSON.stringify(saved);
+  const gpuChanged = options.backend !== saved.backend || options.gpu !== saved.gpu;
+  const gpuOnly = gpuChanged && JSON.stringify({ ...options, backend: saved.backend, gpu: saved.gpu }) === JSON.stringify(saved);
+  // The package endpoint targets saved options, never the draft in the picker.
+  const canInstallHip = !macHost && runtime !== null && !busy && !gpuChanged && !hipFailure
+    && hip?.platform_supported && hip.supported && !hip.installed && !hip.installing;
+  // A different card's package is unknown until saved. Keep launch edits in the draft
+  // so this first PUT cannot unexpectedly restart the engine.
+  const saveHipCardFirst = options.backend === 'hip' && options.gpu !== saved.gpu && !gpuOnly;
+  const hipStatusUnknown = options.backend === 'hip' && (!hip || !!hipFailure);
+  const hipUnavailable = hipStatusUnknown || (options.backend === 'hip' && !hip?.installed);
+  const hipNotReady = hipUnavailable || (options.backend === 'hip' && gpuChanged);
 
   const controlHip = async (method: 'POST' | 'DELETE') => {
+    if (method === 'POST' && !canInstallHip) return;
     setError(null);
     try {
       const response = await fetch('/engine/hip', { method });
       if (!response.ok) throw new Error((await response.json()).error);
-      const status = await fetch('/engine/hip');
-      if (status.ok) setHip(await status.json());
+      setHipRefresh(value => value + 1);
     } catch (reason) {
       setError(failureOf('hipControl', reason));
     }
   };
-  const dirty = JSON.stringify(options) !== JSON.stringify(saved);
-  const gpuChanged = options.backend !== saved.backend || options.gpu !== saved.gpu;
-  const gpuOnly = gpuChanged && JSON.stringify({ ...options, backend: saved.backend, gpu: saved.gpu }) === JSON.stringify(saved);
   const backends: ComputeBackend[] = macHost ? ['auto', 'cpu'] :
     (['auto', 'cuda', 'hip', 'vulkan', 'cpu'] as const).filter(value => value !== 'hip' || hip?.platform_supported || options.backend === 'hip');
 
@@ -303,14 +331,22 @@ export const EngineSettings: React.FC = () => {
       const response = await fetch('/engine/options', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(options),
+        body: JSON.stringify(saveHipCardFirst ? { ...saved, backend: options.backend, gpu: options.gpu } : options),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || `Saving the engine options failed (${response.status})`);
+      if (gpuChanged) {
+        // The previous poll can settle before React cleans up its effect.
+        hipTargetGeneration.current++;
+        setHip(null);
+        setHipFailure(undefined);
+        setHipRefresh(value => value + 1);
+      }
       setSaved({ ...DEFAULTS, ...body.options });
       setNotice(gpuChanged ? gpuText[language].next : body.engine_restarted
         ? t('engineOptionsSavedRestarted')
         : t('engineOptionsSavedLater'));
+      if (saveHipCardFirst) return;
       if (restartAfterSaving && gpuOnly) {
         await restart();
         return;
@@ -431,7 +467,7 @@ export const EngineSettings: React.FC = () => {
               type="button"
               role="radio"
               aria-checked={options.backend === value}
-              disabled={value === 'hip' && !hip?.installed}
+              disabled={value === 'hip' && !(hip?.platform_supported && (hip.supported || hip.installed))}
               onClick={() => setOptions(current => {
                 if (current.backend === value) return current;
                 if (value === 'cpu') return { ...current, backend: value };
@@ -448,18 +484,22 @@ export const EngineSettings: React.FC = () => {
           ))}
         </div>
         <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt(macHost && options.backend !== 'cpu' ? 'computeBackendHint_macAuto' : `computeBackendHint_${options.backend}`)}</span>
+        {!macHost && hipFailure && <FailureNote compact failure={hipFailure} />}
         {!macHost && (hip?.platform_supported || options.backend === 'hip') && hip && (
           <div className="mt-2 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             <div>{[hip.gfx, hip.driver].filter(Boolean).join(' · ')}</div>
             {hip.reason && <Notice variant="plain" tone="info" text={ruFixSettings[language].hipUnavailable}><ReasonDetails text={hip.reason} /></Notice>}
-            {hip.download?.error && <FailureNote failure={{ key: 'hipDownload', detail: hip.download.error }} action={{ label: tt('hipInstall'), run: () => void controlHip('POST') }} />}
+            {gpuChanged && (options.backend === 'hip' || !hip.installed) && (
+              <Notice variant="plain" tone="info" text={gpuText[language].save} />
+            )}
+            {hip.download?.error && <FailureNote failure={{ key: 'hipDownload', detail: hip.download.error }} action={canInstallHip ? { label: tt('hipInstall'), run: () => void controlHip('POST') } : undefined} />}
             {hip.installing ? (
               <div>
                 <span role="status">{tt('hipInstalling')}</span>
                 {Boolean(hip.download?.total_bytes) && <progress max={hip.download!.total_bytes} value={hip.download!.downloaded_bytes} />}
                 {!hip.download?.done && <button type="button" onClick={() => void controlHip('DELETE')}>{tt('hipCancel')}</button>}
               </div>
-            ) : hip.supported && !hip.installed && (
+            ) : canInstallHip && (
               <SecondaryButton onClick={() => void controlHip('POST')}>
                 {tt('hipInstall')}{hip.missing_bytes > 0 ? ` · ${formatSize(hip.missing_bytes, language)}` : ''}
               </SecondaryButton>
@@ -682,17 +722,19 @@ export const EngineSettings: React.FC = () => {
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!dirty || busy}
+          disabled={!dirty || busy || (hipStatusUnknown && !gpuOnly && !saveHipCardFirst)}
           className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
         >
-          {busy ? <Loader2 size={14} className="animate-spin" /> : null} {gpuOnly ? gpuText[language].save : t('saveAndRestartEngine')}
+          {busy ? <Loader2 size={14} className="animate-spin" /> : null}
+          {saveHipCardFirst ? `${gpuText[language].save} · ${t('gpuChoice')}`
+            : gpuOnly || hipUnavailable ? gpuText[language].save : t('saveAndRestartEngine')}
         </button>
         <button
           type="button"
           // A restart applies what is saved, so anything typed and not saved
           // is saved first: the button does what the page shows.
           onClick={() => void (dirty ? save(true) : restart())}
-          disabled={busy}
+          disabled={busy || hipNotReady}
           className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
         >
           <RotateCw size={13} /> {t('restartEngine')}
