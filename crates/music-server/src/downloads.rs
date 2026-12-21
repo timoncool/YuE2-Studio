@@ -126,6 +126,12 @@ impl DownloadProgress {
 pub struct ManualArchive {
     url: &'static str,
     path: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<AssetKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1272,6 +1278,20 @@ impl Downloader {
             make_programs_executable(asset.marker, &files)?;
             return crate::install_record::write(&record, asset.url, &sha256, &files, &self.root);
         }
+        if let Some((staged, bytes, sha256)) = manual_beat_model(download, &target) {
+            let destination = target.clone();
+            let cancel = self.cancel.clone();
+            let published = tokio::task::spawn_blocking(move || {
+                publish_manual_beat(download, &staged, &destination, bytes, &cancel)
+                    .with_context(|| format!("{}: expected {bytes} bytes, SHA-256 {sha256}", staged.display()))
+            }).await??;
+            if published {
+                let verified = DownloadAsset { verify_model_bytes: true, ..download };
+                // Publication is the commit point: presence alone will suppress every later retry.
+                let finish_receipt = Arc::new(AtomicBool::new(false));
+                return settle_apart(verified, target, record, self.root.clone(), None, false, finish_receipt).await;
+            }
+        }
         let target = fetch(&self.http, download, &target, cell, self.cancel.clone()).await?;
         settle_apart(download, target, record, self.root.clone(), asset.unzip_into.map(|flavour| self.runtime_dir(flavour)), false, self.cancel.clone()).await
     }
@@ -1480,6 +1500,58 @@ fn release_archive_alias(download: DownloadAsset<'_>, target: &Path) -> Option<P
     (alias != target).then_some(alias)
 }
 
+fn manual_beat_model(download: DownloadAsset<'_>, target: &Path) -> Option<(PathBuf, u64, &'static str)> {
+    let asset = download.asset;
+    if asset.id != "beat-this" || asset.relative_path != "models/audio-facts/beat_this.onnx"
+        || download.adapter_catalogue || !download.is_model_file()
+    {
+        return None;
+    }
+    let bytes = download.expected_bytes.filter(|&bytes| bytes > 0)?;
+    let sha256 = download.sha256.filter(|pin| pin.len() == 64 && pin.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+    let pin = crate::components::asset_pin(asset.url)?;
+    if pin.bytes != bytes || pin.sha256 != sha256 {
+        return None;
+    }
+    Some((target.with_file_name("manual").join("beat_this.onnx"), bytes, sha256))
+}
+
+fn publish_manual_beat(
+    download: DownloadAsset<'_>, staged: &Path, target: &Path, bytes: u64, cancel: &AtomicBool,
+) -> Result<bool> {
+    use std::io::Read;
+
+    for path in [staged.parent().context("missing manual directory")?, staged] {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            anyhow::ensure!(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0, "reparse point: {}", path.display());
+        }
+        let regular = if path == staged { metadata.is_file() } else { metadata.is_dir() };
+        anyhow::ensure!(regular && !metadata.is_symlink(), "unexpected file type: {}", path.display());
+    }
+    match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => bail!("refusing to replace {}", target.display()),
+    }
+    anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+    let source = fs::File::open(staged)?;
+    let mut copy = tempfile::NamedTempFile::new_in(target.parent().context("missing model directory")?)?;
+    let limit = bytes.checked_add(1).context("invalid model size")?;
+    io::copy(&mut source.take(limit), &mut copy)?;
+    anyhow::ensure!(download.matches_file_bytes(copy.path()), "manual model differs from the pinned bytes");
+    anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+    copy.persist_noclobber(target)?;
+    Ok(true)
+}
+
 fn manual_archive_hint(download: DownloadAsset<'_>, target: &Path, error: &anyhow::Error) -> Option<ManualArchive> {
     let asset = download.asset;
     if !asset.url.starts_with("https://")
@@ -1487,9 +1559,17 @@ fn manual_archive_hint(download: DownloadAsset<'_>, target: &Path, error: &anyho
     {
         return None;
     }
+    if let Some((path, bytes, sha256)) = manual_beat_model(download, target) {
+        return Some(ManualArchive {
+            url: asset.url, path, kind: Some(AssetKind::Model), bytes: Some(bytes), sha256: Some(sha256),
+        });
+    }
     Some(ManualArchive {
         url: asset.url,
         path: target.with_file_name(selected_archive_name(download)?),
+        kind: None,
+        bytes: None,
+        sha256: None,
     })
 }
 
@@ -3532,6 +3612,136 @@ mod tests {
         fs::remove_dir_all(&root).ok();
     }
 
+    #[test]
+    fn beat_manual_hint_uses_only_the_selected_catalogue_pin() {
+        let beat = crate::training::listen_pack().iter().find(|asset| asset.id == "beat-this").unwrap();
+        let pin = crate::components::asset_pin(beat.url).unwrap();
+        let selected = DownloadAsset::select(beat);
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join(beat.relative_path);
+        let network = anyhow::anyhow!("could not start {}: invalid certificate", beat.url);
+        assert_eq!(failure_code(&network), "network");
+        let hint = manual_archive_hint(selected, &target, &network).unwrap();
+        assert_eq!(serde_json::to_value(hint).unwrap(), serde_json::json!({
+            "kind": "model", "url": beat.url, "bytes": pin.bytes, "sha256": pin.sha256,
+            "path": root.path().join("models/audio-facts").join("manual").join("beat_this.onnx"),
+        }));
+        assert!(manual_archive_hint(selected, &target, &anyhow::anyhow!("cancelled")).is_none());
+        for rejected in [
+            DownloadAsset { sha256: None, ..selected },
+            DownloadAsset { expected_bytes: None, ..selected },
+            DownloadAsset { expected_bytes: Some(0), ..selected },
+            DownloadAsset { adapter_catalogue: true, ..selected },
+        ] {
+            assert!(manual_archive_hint(rejected, &target, &network).is_none());
+        }
+    }
+
+    fn manual_beat_fixture() -> &'static Asset {
+        let beat: &'static Asset = Box::leak(Box::new(Asset {
+            id: "beat-this", relative_path: "models/audio-facts/beat_this.onnx",
+            url: "https://127.0.0.1:9/beat_this.onnx", bytes: 3, ..asset()
+        }));
+        crate::components::register_pin(beat.url, crate::components::AssetPin { sha256: ADAPTER_FIXTURE_SHA, bytes: 3 });
+        beat
+    }
+
+    #[test]
+    fn beat_cancellation_after_publication_still_writes_the_receipt() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().max_blocking_threads(1).build().unwrap();
+        runtime.block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let downloader = Downloader::new(root.path().to_owned());
+            let beat = manual_beat_fixture();
+            let target = downloader.path_of(beat);
+            let staged = target.with_file_name("manual").join("beat_this.onnx");
+            fs::create_dir_all(staged.parent().unwrap()).unwrap();
+            fs::write(&staged, b"abc").unwrap();
+
+            // Queue publication behind the sole blocking worker, then keep fetch_now
+            // unpolled until publication has finished and cancellation is visible.
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || wait.recv().unwrap());
+            let cell = Arc::new(Mutex::new(None));
+            let mut fetch = std::pin::pin!(downloader.fetch_now(DownloadAsset::select(beat), &cell));
+            assert!(futures_util::poll!(&mut fetch).is_pending());
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            let published = tokio::task::spawn_blocking(move || fs::read(target)).await.unwrap().unwrap();
+            assert_eq!(published, b"abc");
+            assert!(!downloader.record_of(beat).exists());
+            downloader.cancel.store(true, Ordering::Relaxed);
+            fetch.await.unwrap();
+            assert!(downloader.is_selected_verified(DownloadAsset::select_verified(beat)));
+            assert_eq!(fs::read(staged).unwrap(), b"abc");
+        });
+    }
+
+    #[tokio::test]
+    async fn beat_manual_retry_checks_a_private_copy_and_records_only_its_target() {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        let beat = manual_beat_fixture();
+        let selected = DownloadAsset::select(beat);
+        let target = downloader.path_of(beat);
+        let staged = root.path().join("models/audio-facts").join("manual").join("beat_this.onnx");
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        let foreign = root.path().join("other.onnx");
+        fs::write(&foreign, b"abc").unwrap();
+        let record = downloader.record_of(beat);
+        crate::install_record::write(&record, beat.url, ADAPTER_FIXTURE_SHA, std::slice::from_ref(&foreign), root.path()).unwrap();
+        let previous = fs::read(&record).unwrap();
+        let scope = crate::training::LISTEN_SCOPE;
+        assert!(!publish_manual_beat(selected, &staged, &target, 3, &downloader.cancel).unwrap());
+        fs::create_dir(&staged).unwrap();
+        assert!(publish_manual_beat(selected, &staged, &target, 3, &downloader.cancel).is_err());
+        assert!(!target.exists());
+        fs::remove_dir(&staged).unwrap();
+        for invalid in [b"ab".as_slice(), b"abcd", b"xyz"] {
+            fs::write(&staged, invalid).unwrap();
+            let error = downloader.install_all(scope, &[beat]).await.unwrap_err().to_string();
+            assert!(error.contains(&staged.display().to_string()) && error.contains(ADAPTER_FIXTURE_SHA), "{error}");
+            assert!(!target.exists());
+            assert_eq!(fs::read(&staged).unwrap(), invalid);
+            assert_eq!(fs::read(&record).unwrap(), previous);
+            assert_eq!(fs::read(&foreign).unwrap(), b"abc");
+        }
+        fs::remove_file(&staged).unwrap();
+        #[cfg(unix)]
+        let link = std::os::unix::fs::symlink(&foreign, &staged);
+        #[cfg(windows)]
+        let link = std::os::windows::fs::symlink_file(&foreign, &staged);
+        #[cfg(any(unix, windows))]
+        match link {
+            Ok(()) => {
+                assert!(publish_manual_beat(selected, &staged, &target, 3, &downloader.cancel).is_err());
+                assert!(!target.exists());
+                assert!(staged.is_symlink());
+                fs::remove_file(&staged).unwrap();
+            }
+            #[cfg(windows)]
+            Err(error) if error.raw_os_error() == Some(1314) => {}
+            Err(error) => panic!("{error}"),
+        }
+        fs::write(&staged, b"abc").unwrap();
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(publish_manual_beat(selected, &staged, &target, 3, &cancelled).unwrap_err().to_string(), "cancelled");
+        assert!(!target.exists());
+        downloader.install_all(scope, &[beat]).await.unwrap();
+        assert!(downloader.is_selected_verified(DownloadAsset::select_verified(beat)));
+        assert_eq!(fs::read(&foreign).unwrap(), b"abc");
+        assert_eq!(fs::read(&staged).unwrap(), b"abc");
+        fs::write(&staged, b"xyz").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"abc");
+        fs::write(&target, b"existing").unwrap();
+        fs::write(&staged, b"abc").unwrap();
+        assert!(publish_manual_beat(selected, &staged, &target, 3, &downloader.cancel).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"existing");
+        assert_eq!(fs::read(&staged).unwrap(), b"abc");
+    }
+
     #[cfg(windows)]
     #[test]
     fn only_network_failures_of_supported_zip_assets_offer_manual_install() {
@@ -3544,6 +3754,7 @@ mod tests {
         let hint = manual_archive_hint(download, &target, &certificate).unwrap();
         assert_eq!(hint.url, transcribe.url);
         assert_eq!(hint.path, root.path().join("karaoke/runtime/transcribe-windows-cuda13-x64.zip"));
+        assert_eq!(serde_json::to_value(&hint).unwrap(), serde_json::json!({"path": hint.path, "url": transcribe.url}));
         assert!(manual_archive_hint(download, &target, &anyhow::anyhow!("extraction failed")).is_none());
         assert!(manual_archive_hint(DownloadAsset::select(&asset()), &target, &certificate).is_none());
     }
@@ -3661,6 +3872,9 @@ mod tests {
         let archive = ManualArchive {
             url: "https://example.invalid/onnxruntime.zip",
             path: temp.path().join("onnxruntime.zip"),
+            kind: None,
+            bytes: None,
+            sha256: None,
         };
         downloader.queue.lock().expect("download queue poisoned").publish_result(request_id, DownloadProgress {
             asset_id: "onnxruntime".into(), scope: Some("listen".into()), downloaded_bytes: 17,
