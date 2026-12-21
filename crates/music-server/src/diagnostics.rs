@@ -226,12 +226,30 @@ pub async fn make_report(State(state): State<AppState>) -> Result<Json<Value>, (
     Ok(Json(json!({ "path": path.to_string_lossy() })))
 }
 
+#[cfg(any(windows, test))]
+fn explorer_select_arg(path: &Path) -> std::io::Result<std::ffi::OsString> {
+    if path.as_os_str().as_encoded_bytes().contains(&b'"') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the report path contains a double quote"));
+    }
+    // Explorer needs the /select, switch outside the quotes even when the path contains spaces.
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(path);
+    arg.push("\"");
+    Ok(arg)
+}
+
 /// Shows `path` in the system file manager, the file selected where the system can.
 fn reveal(path: &Path, select: bool) -> std::io::Result<()> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+
         let mut explorer = std::process::Command::new("explorer.exe");
-        if select { explorer.arg(format!("/select,{}", path.display())) } else { explorer.arg(path) };
+        if select {
+            explorer.raw_arg(explorer_select_arg(path)?);
+        } else {
+            explorer.arg(path);
+        }
         music_engine::process_group::detach_from_group(&mut explorer).spawn().map(|_| ())
     }
     #[cfg(target_os = "macos")]
@@ -297,6 +315,20 @@ pub async fn player_audio(Json(note): Json<PlayerAudioNote>) -> Json<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_quotes_only_the_report_path() {
+        let path = Path::new(r"D:\My Studio\data\reports\отчёт, дубль.zip");
+        assert_eq!(explorer_select_arg(path).unwrap(), r#"/select,"D:\My Studio\data\reports\отчёт, дубль.zip""#);
+        let plain = Path::new(r"D:\data\reports\take.zip");
+        assert_eq!(explorer_select_arg(plain).unwrap(), r#"/select,"D:\data\reports\take.zip""#);
+    }
+
+    #[test]
+    fn explorer_rejects_a_quote_in_the_report_path() {
+        let path = Path::new(r#"D:\data\reports\bad"name.zip"#);
+        assert_eq!(explorer_select_arg(path).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn a_player_audio_note_is_one_bounded_line() {
