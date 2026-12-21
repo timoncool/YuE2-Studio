@@ -24,55 +24,138 @@ fn auto_control() -> Value {
         "hint":{"en":"Let the model choose","ru":"Выбирает модель"}})
 }
 
-fn duration_profile(engine: &'static str, enabled: bool) -> Profile {
-    let mut data = table();
+fn clear_flash_controls(recipe: &mut Value) {
+    for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "hissyfilter_control"] {
+        recipe.as_object_mut().unwrap().remove(key);
+    }
+}
+
+fn flash_fixture(mut data: Value, engine: &str, pin: &str) -> Value {
+    data["sets"][engine].as_array_mut().unwrap().truncate(1);
+    let mut runtimes = data["sets"][engine][0]["recipe"]["runtimes"].clone();
+    for (platform, ids) in runtimes.as_object_mut().unwrap() {
+        let runtime = ids[0].as_str().unwrap();
+        let mut file = data["files"].get(runtime).unwrap().clone();
+        let id = format!("recipe-{pin}-{platform}");
+        file["unzip_into"] = json!(id);
+        data["files"][&id] = file;
+        *ids = json!([id]);
+    }
     let recipe = &mut data["sets"][engine][0]["recipe"];
+    clear_flash_controls(recipe);
+    recipe["runtimes"] = runtimes;
+    data
+}
+
+fn duration_profile(engine: &'static str, enabled: bool) -> Profile {
+    duration_profile_from(table(), engine, enabled)
+}
+
+fn duration_profile_from(data: Value, engine: &'static str, enabled: bool) -> Profile {
+    let pin = match engine {
+        audio_cpp_music::ENGINE => "acpp-a6aca20a",
+        ACEMUSIC => "acemusic-cpp-8f5717dc",
+        hotstep_cover::ENGINE => "hotstep-d8a79c3e",
+        _ => panic!("Unexpected Flash engine"),
+    };
+    let mut data = flash_fixture(data, engine, pin);
     if enabled {
-        recipe["auto_duration_control"] = auto_control();
-    } else {
-        recipe.as_object_mut().unwrap().remove("auto_duration_control");
+        data["sets"][engine][0]["recipe"]["auto_duration_control"] = auto_control();
     }
     let sets = components::ModelSets::fixture(engine, data);
     profile(&sets, engine, &sets.sets().unwrap()[0])
 }
 
-fn managed_table(engine: &'static str) -> Value {
-    let mut data = table();
-    let platform = machine(Build::Cpu);
-    let (package, revision) = match engine {
-        audio_cpp_music::ENGINE => ("acpp", "a6aca20a"),
-        ACEMUSIC => ("acemusic-cpp", "8f5717dc"),
-        hotstep_cover::ENGINE => ("hotstep", "d8a79c3e"),
-        _ => panic!("Unexpected Flash engine"),
-    };
-    let old = format!("recipe-{package}-{revision}-windows-x86_64-cpu");
-    let new = format!("recipe-{package}-0123abcd-{platform}");
-    let mut file = data["files"].as_object_mut().unwrap().remove(&old).unwrap();
-    file["unzip_into"] = json!(new);
-    data["files"][&new] = file;
-    data["sets"][engine].as_array_mut().unwrap().truncate(1);
-    data["sets"][engine][0]["recipe"]["runtimes"] = json!({(platform):[new]});
-    data
+fn managed_table(mut data: Value, engine: &str) -> Value {
+    let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
+    let runtimes = &mut data["sets"][engine][0]["recipe"]["runtimes"];
+    *runtimes = json!({(machine(Build::Cpu)):runtimes["windows-x86_64-cpu"]});
+    flash_fixture(data, engine, &format!("{package}-0123abcd"))
 }
 
-fn mode_profile(engine: &'static str) -> Profile {
-    let mut data = managed_table(engine);
-    let recipe = &mut data["sets"][engine][0]["recipe"];
+fn add_duration_controls(recipe: &mut Value) {
     recipe["auto_duration_control"] = auto_control();
     recipe["duration_mode_control"] = json!({
         "key":"duration_mode","type":"select","options":["target","limit"],"default":"target",
         "label":{"en":"Duration mode","ru":"Режим длительности"},"when":{"auto_duration":false}
     });
+}
+
+fn mode_profile(engine: &'static str) -> Profile {
+    let mut data = managed_table(table(), engine);
+    add_duration_controls(&mut data["sets"][engine][0]["recipe"]);
     let snapshot = components::ModelSets::fixture(engine, data);
     profile(&snapshot, engine, &snapshot.sets().unwrap()[0])
 }
 
 fn hot_flash_score_profile() -> Profile {
     let engine = hotstep_cover::ENGINE;
-    let mut data = managed_table(engine);
+    let mut data = managed_table(table(), engine);
     data["sets"][engine][0]["recipe"]["hot_flash_score_v1"] = json!(true);
     let snapshot = components::ModelSets::fixture(engine, data);
     profile(&snapshot, engine, &snapshot.sets().unwrap()[0])
+}
+
+#[test]
+fn flash_runtime_fixtures_keep_legacy_requests_after_catalogue_repin() {
+    let dl = Downloader::new(std::env::temp_dir().join(uuid_suffix()));
+    for (engine, package, old, next) in [
+        (audio_cpp_music::ENGINE, "acpp", "a6aca20a", "ae9df7c0"),
+        (hotstep_cover::ENGINE, "hotstep", "d8a79c3e", "b31997c1"),
+        (ACEMUSIC, "acemusic-cpp", "8f5717dc", "bec15d1a"),
+    ] {
+        let mut data = table();
+        let mut recipe = data["sets"][engine][0]["recipe"].take();
+        for (platform, ids) in recipe["runtimes"].as_object_mut().unwrap() {
+            let source = ids[0].as_str().unwrap();
+            let mut file = data["files"].as_object_mut().unwrap().remove(source).unwrap();
+            let id = format!("recipe-{package}-{next}-{platform}");
+            file["unzip_into"] = json!(id);
+            data["files"][&id] = file;
+            *ids = json!([id]);
+        }
+        add_duration_controls(&mut recipe);
+        if engine == hotstep_cover::ENGINE {
+            recipe["hot_flash_score_v1"] = json!(true);
+            recipe["hissyfilter_control"] = json!(hissy_control());
+        }
+        data["sets"][engine][0]["recipe"] = recipe;
+
+        let legacy = duration_profile_from(data.clone(), engine, false);
+        let mut managed = managed_table(data, engine);
+        let recipe = &mut managed["sets"][engine][0]["recipe"];
+        for key in ["auto_duration_control", "duration_mode_control", "hot_flash_score_v1", "hissyfilter_control"] {
+            assert!(legacy.set.recipe.as_ref().unwrap().get(key).is_none(), "{engine} {key}");
+            assert!(recipe.get(key).is_none(), "{engine} {key}");
+        }
+        for platform in ["windows-x86_64-cpu", "windows-x86_64-vulkan"] {
+            let id = format!("recipe-{package}-{old}-{platform}");
+            assert_eq!(legacy.recipe.runtimes[platform], [id.clone()]);
+            assert_eq!(legacy.snapshot.asset(&id).unwrap().unzip_into, Some(id.as_str()));
+        }
+        let plan = legacy.resolve(&dl, Build::Cpu).unwrap();
+        legacy.payload(&mut song(), &plan).unwrap();
+        for mode in ["target", "limit"] {
+            let mut request = song();
+            request.parameters.insert("duration_mode".into(), json!(mode));
+            assert!(legacy.payload(&mut request, &plan).is_err(), "{engine} {mode}");
+        }
+        let mut invalid = legacy.set.clone();
+        add_duration_controls(invalid.recipe.as_mut().unwrap());
+        assert!(validate_set(engine, &invalid).is_err(), "{engine}");
+
+        add_duration_controls(recipe);
+        let sets = components::ModelSets::fixture(engine, managed);
+        let current = profile(&sets, engine, &sets.sets().unwrap()[0]);
+        let platform = machine(Build::Cpu);
+        let id = format!("recipe-{package}-0123abcd-{platform}");
+        assert_eq!(current.recipe.runtimes[&platform], [id.clone()]);
+        assert_eq!(current.snapshot.asset(&id).unwrap().unzip_into, Some(id.as_str()));
+        let plan = current.resolve(&dl, Build::Cpu).unwrap();
+        let mut request = song();
+        request.parameters.insert("duration_mode".into(), json!("limit"));
+        current.payload(&mut request, &plan).unwrap();
+    }
 }
 
 #[test]
@@ -86,8 +169,7 @@ fn hot_flash_score_requires_explicit_opt_in_and_a_managed_flash_runtime() {
     let mut disabled = raw.clone();
     disabled["hot_flash_score_v1"] = json!(false);
     assert!(!Recipe::decode(engine, &p.set, &disabled).unwrap().abc);
-    let sets = components::ModelSets::fixture(engine, table());
-    let legacy = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    let legacy = duration_profile(engine, false);
     assert!(legacy.set.recipe.as_ref().unwrap().get("hot_flash_score_v1").is_none());
     assert!(!legacy.recipe.abc && !legacy.recipe.hot_flash_score_v1);
     let mut mixed = raw["runtimes"].clone();
@@ -667,7 +749,12 @@ fn flash_audio_cpp_uses_one_server_and_the_matching_nvidia_libraries() {
             assert_eq!(plan.shared_cuda.is_some(), matches!(build, Build::Cuda13));
             let servers: Vec<_> = plan.assets.iter().filter(|a| a.marker == "audiocpp_server.exe").collect();
             assert_eq!(servers.len(), 1);
-            assert!(servers[0].url.ends_with(&format!("/server-a6aca20a/audiocpp-server-win-{suffix}-x64.zip")));
+            let runtime = &p.recipe.runtimes[&plan.runtime_key][0];
+            assert_eq!(servers[0].id, runtime.as_str());
+            let revision = runtime.strip_prefix("recipe-acpp-").unwrap()
+                .strip_suffix(&format!("-windows-x86_64-{suffix}")).unwrap();
+            assert!(matches!(revision, "a6aca20a" | "ae9df7c0"));
+            assert!(servers[0].url.ends_with(&format!("/server-{revision}/audiocpp-server-win-{suffix}-x64.zip")));
             assert_eq!(servers[0].pick.iter().filter(|name| name.starts_with("ggml-cpu-")).count(), 9);
             let tools = crate::acpp::assets(build)[0];
             assert_eq!(tools.url, servers[0].url);
@@ -774,7 +861,6 @@ fn all_flash_presets_and_weights_resolve_from_one_snapshot() {
                     assert!(payload.body["lm"].as_str().unwrap().ends_with(".gguf"));
                     assert_eq!(payload.body["lyrics"], "Мотор");
                 }
-                // These stock servers compose their own score; neither accepts an input score.
                 if engine == hotstep_cover::ENGINE {
                     assert_eq!(payload.body["abc"], true);
                     assert_eq!(payload.body["sampling"]["abc"]["penalty"], 1.005);
@@ -784,7 +870,11 @@ fn all_flash_presets_and_weights_resolve_from_one_snapshot() {
                     assert!(payload.body.get("abc").is_none());
                 }
                 request.abc = Some("X:1\nK:C\nCDEF|".into());
-                assert!(p.payload(&mut request, &plan).is_err());
+                if engine == hotstep_cover::ENGINE && set.recipe.as_ref().unwrap()["hot_flash_score_v1"] == true {
+                    assert_eq!(p.payload(&mut request, &plan).unwrap().body["score"], "X:1\nK:C\nCDEF|");
+                } else {
+                    assert!(p.payload(&mut request, &plan).is_err());
+                }
             }
         }
         assert_eq!(recommended, 1);
@@ -1067,8 +1157,7 @@ fn flash_lora_is_offline_and_never_passes_paths_to_the_server() {
 #[test]
 fn hissyfilter_requires_a_matching_flash_control() {
     let engine = hotstep_cover::ENGINE;
-    let sets = components::ModelSets::fixture(engine, table());
-    let mut p = profile(&sets, engine, &sets.sets().unwrap()[0]);
+    let mut p = duration_profile(engine, false);
     p.recipe.needs.push("hissyfilter-v1".into());
     assert!(p.recipe.validate(engine, &p.set).is_err());
     p.recipe.fields.push(hissy_control());
@@ -1115,7 +1204,7 @@ fn hissy_control() -> Field {
 
 fn hissyfilter_table() -> Value {
     let engine = hotstep_cover::ENGINE;
-    let mut data = managed_table(engine);
+    let mut data = managed_table(table(), engine);
     let filter: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/flash-filter.json")).unwrap();
     data["files"].as_object_mut().unwrap().extend(filter["files"].as_object().unwrap().clone());
     data["sets"][engine][0]["recipe"]["hissyfilter_control"] = json!(hissy_control());
@@ -1367,6 +1456,7 @@ fn future_model_can_add_assets_and_controls_but_cannot_accept_arbitrary_options(
     let mut data = table();
     let engine = hotstep_cover::ENGINE;
     let mut next = data["sets"][engine][0].clone();
+    clear_flash_controls(&mut next["recipe"]);
     next["id"] = json!("future-quant");
     next["recipe"]["family"] = json!("future");
     next["recipe"]["route"] = json!("future");
@@ -1434,6 +1524,7 @@ fn runtime_selection_uses_the_music_device_and_preserves_turing() {
 fn another_engine_and_model_are_resolved_from_catalogue_data_only() {
     let mut data = table();
     let mut next = data["sets"]["hotstep"][0].clone();
+    clear_flash_controls(&mut next["recipe"]);
     next["id"] = json!("new-engine-demo-v1");
     next["recipe"]["engine_title"] = json!("Test engine");
     next["recipe"]["engine_key"] = json!("new-engine");
@@ -1454,7 +1545,8 @@ fn another_engine_and_model_are_resolved_from_catalogue_data_only() {
     data["files"]["extra-melody"] = extra;
     next["roles"]["melody"] = json!("extra-melody");
     next["recipe"]["presets"] = json!([{"label":{"en":"Wide"},"parameters":{"mode":"remix","width":1}}]);
-    let mut runtime = data["files"]["recipe-acpp-a6aca20a-windows-x86_64-cpu"].clone();
+    let cpu = data["sets"][audio_cpp_music::ENGINE][0]["recipe"]["runtimes"]["windows-x86_64-cpu"][0].as_str().unwrap();
+    let mut runtime = data["files"].get(cpu).unwrap().clone();
     runtime["marker"] = json!("new-engine.exe");
     runtime["pick"] = json!(["new-engine.exe"]);
     runtime["unzip_into"] = json!("recipe-new-engine");
