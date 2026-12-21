@@ -162,6 +162,7 @@ function validMusicCodes(value: unknown): value is number[] {
 
 function HotMusicCodes({ codes }: { codes: number[] }) {
     const { language, t } = useI18n();
+    const tt = t as unknown as (key: string) => string;
     const words = hotMusicCodesStrings[language];
     const [status, setStatus] = useState<'pending' | 'copied' | 'failed' | null>(null);
     const copy = async () => {
@@ -181,8 +182,11 @@ function HotMusicCodes({ codes }: { codes: number[] }) {
             </button>
             {status === 'copied' && <p role="status">{t('copied')}</p>}
             {status === 'failed' && <p role="alert" className="text-red-700 dark:text-red-300">{words.failed}</p>}
-            <p>{words.hint(Math.ceil(codes.length / 25))}</p>
-            {codes.length > 7500 && <p className="text-amber-800 dark:text-amber-300">{words.maximum}</p>}
+            {codes.length > 7500 ? (
+                <p className="text-amber-800 dark:text-amber-300">{words.maximum}</p>
+            ) : (
+                <p>{words.hint(Math.ceil(codes.length / 25), tt('semanticTokens'), tt('cotOff'))}</p>
+            )}
         </div>
     );
 }

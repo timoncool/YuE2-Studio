@@ -5,7 +5,10 @@ import { RightSidebar } from './RightSidebar';
 import type { Song } from '../types';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => ({ lyricsSection: 'LYRICS', noLyricsSaved: 'No lyrics saved', instrumental: 'Instrumental', copy: 'Copy' }[key] ?? key) }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => ({
+  lyricsSection: 'LYRICS', noLyricsSaved: 'No lyrics saved', instrumental: 'Instrumental', copy: 'Copy',
+  semanticTokens: 'Audio codes', cotOff: 'No score',
+}[key] ?? key) }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../context/SongActionsContext', () => ({ useSongActions: () => ({}) }));
 vi.mock('../services/adapters', () => ({ useAdapterLibrary: () => ({ installed: [], slots: [] }), usesFromSettings: () => [], localized: () => '' }));
@@ -127,8 +130,14 @@ describe('saved HOT-Step Flash plan', () => {
     expect(host.textContent).not.toContain('0,32767');
     expect(host.textContent).not.toContain('Generation stopped');
     expect(host.textContent).not.toContain('Loop recoveries');
-    expect(host.textContent).toContain(`25/s). Set at least ${Math.ceil(count / 25)} s and turn planning off`);
-    expect(host.textContent?.includes('300 s maximum')).toBe(count > 7500);
+    if (count > 7500) {
+      expect(host.textContent).toContain('The full sequence exceeds the 300 s maximum in YuE2 (HOT-Step).');
+      expect(host.textContent).not.toContain('Set at least');
+      expect(host.textContent).not.toContain('paste into');
+    } else {
+      expect(host.textContent).toContain(`paste into “Audio codes” (25/s). Set at least ${Math.ceil(count / 25)} s and select “No score”.`);
+      expect(host.textContent).not.toContain('300 s maximum');
+    }
     await act(async () => copyCodes()!.click());
     expect(writeText).toHaveBeenCalledExactlyOnceWith(codes.join(','));
     expect(host.querySelector('[role="status"]')?.textContent).toBe('copied');
