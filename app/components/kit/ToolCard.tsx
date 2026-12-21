@@ -10,7 +10,7 @@ const TONES = {
 
 /** The model's state in a tool's header, in words: «Готов», «Нужно скачать · 3,7 ГБ», «Скачивается · 42 %». */
 export function ToolState({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
-  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${TONES[tone]}`}>{children}</span>;
+  return <span className={`max-w-full rounded-full px-2 py-0.5 text-xs font-medium [overflow-wrap:anywhere] ${TONES[tone]}`}>{children}</span>;
 }
 
 /** Why the main action waits, to the left of it in an ActionRow: «Выберите трек», «Опишите звук». */
@@ -42,9 +42,11 @@ export function ToolCard({ icon, title, state, description, descriptionMore, chi
   const heading = useId();
   return (
     <section aria-labelledby={heading} className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5 dark:border-white/10 dark:bg-white/3">
-      <header className="flex items-center gap-2.5">
-        <span className="shrink-0 text-pink-500" aria-hidden>{icon}</span>
-        <h2 id={heading} className="min-w-0 flex-1 text-xl leading-7 font-semibold text-zinc-950 dark:text-white">{title}{descriptionMore && <>{' '}<Hint text={descriptionMore} /></>}</h2>
+      <header className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <div className="flex min-w-0 flex-auto items-center gap-2.5">
+          <span className="shrink-0 text-pink-500" aria-hidden>{icon}</span>
+          <h2 id={heading} className="min-w-0 text-xl leading-7 font-semibold text-zinc-950 [overflow-wrap:anywhere] dark:text-white">{title}{descriptionMore && <>{' '}<Hint text={descriptionMore} /></>}</h2>
+        </div>
         {state}
       </header>
       {description && <p className="mt-1 text-sm leading-[22px] text-zinc-700 dark:text-zinc-300">{description}</p>}
