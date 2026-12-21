@@ -90,7 +90,7 @@ impl Profile {
         let acpp = self.engine == audio_cpp_music::ENGINE;
         let hot_flash = self.engine == hotstep_cover::ENGINE && recipe.route == "flash";
         let duration_modes = recipe.has_duration_mode();
-        if duration_modes || recipe.hot_flash_score_v1 {
+        if duration_modes || recipe.hot_flash_score_v1 || recipe.managed_hissyfilter {
             ensure!(plan.exe.is_some() && recipe.runtimes.contains_key(&plan.runtime_key),
                 "No managed runtime for the selected platform and device.");
         }
@@ -588,12 +588,22 @@ pub(crate) async fn submit(
     (StatusCode::ACCEPTED, Json(accepted))
 }
 
+impl Profile {
+    pub(super) fn prepare_render_assets(&self, dl: &Downloader, plan: &mut Plan, strength: f64) -> anyhow::Result<()> {
+        if strength > 0.0 {
+            let files = self.hissyfilter_assets(dl, plan)?;
+            plan.assets.extend(files);
+        }
+        Ok(())
+    }
+}
+
 async fn render(
     state: &AppState,
     profile: &Profile,
     job: &MusicJob,
     request: &CreateMusicJobRequest,
-    plan: Plan,
+    mut plan: Plan,
     payload: Payload,
     preview: Option<Preview>,
     stop: &Arc<AtomicBool>,
@@ -603,6 +613,7 @@ async fn render(
         return Err(anyhow::anyhow!("Install the selected GPU runtime before generating.")
             .context(RecipeFailure::Runtime));
     }
+    profile.prepare_render_assets(&dl, &mut plan, payload.hissy_strength).context(RecipeFailure::Model)?;
     let assets = plan.assets;
     let cancelled = stop.clone();
     tokio::task::spawn_blocking(move || {

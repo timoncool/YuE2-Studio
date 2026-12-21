@@ -1113,6 +1113,186 @@ fn hissy_control() -> Field {
     })).unwrap()
 }
 
+fn hissyfilter_table() -> Value {
+    let engine = hotstep_cover::ENGINE;
+    let mut data = managed_table(engine);
+    let filter: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/flash-filter.json")).unwrap();
+    data["files"].as_object_mut().unwrap().extend(filter["files"].as_object().unwrap().clone());
+    data["sets"][engine][0]["recipe"]["hissyfilter_control"] = json!(hissy_control());
+    data
+}
+
+fn hissyfilter_profile(data: Value) -> Profile {
+    let engine = hotstep_cover::ENGINE;
+    let snapshot = components::ModelSets::fixture(engine, data);
+    profile(&snapshot, engine, &snapshot.sets().unwrap()[0])
+}
+
+#[test]
+fn hissyfilter_control_is_studio_only_and_requires_a_managed_flash_runtime() {
+    let p = hissyfilter_profile(hissyfilter_table());
+    let raw = p.set.recipe.as_ref().unwrap();
+    let decode = |raw: &Value| Recipe::decode(p.engine, &p.set, raw);
+    assert!(!raw["fields"].as_array().unwrap().iter().any(|field| field["key"] == "hissy_strength"));
+    assert!(p.recipe.managed_hissyfilter);
+    assert!(p.recipe.needs.iter().any(|need| need == "hissyfilter-v1"));
+    assert_eq!(p.recipe.fields.iter().filter(|field| field.key == "hissy_strength").count(), 1);
+    assert!(json!(p.recipe).get("hissyfilter_control").is_none());
+    for (key, value) in [
+        ("key", json!("other")), ("wire", json!("hissy_strength")), ("wire", json!("other")),
+        ("label", json!({"en":"  "})), ("label", json!({"ru":"Фильтр"})),
+        ("when", json!({"stream":true})), ("session", json!(true)),
+        ("default_when", json!({"key":"stream","equals":true,"value":1})),
+        ("type", json!("integer")), ("control", Value::Null), ("default", json!(0.5)),
+        ("step", json!(0.1)), ("min", json!(-1)), ("max", json!(2)),
+    ] {
+        let mut invalid = raw.clone();
+        invalid["hissyfilter_control"][key] = value;
+        assert!(decode(&invalid).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("family", json!("other")), ("route", json!("other")), ("engine_key", json!("other")),
+        ("runtimes", json!({})), ("runtimes", json!({"cpu":["recipe-hotstep-d8a79c3e-cpu"]})),
+        ("runtimes", json!({"cpu":["recipe-hotstep-0123abcd-other"]})),
+    ] {
+        let mut invalid = raw.clone();
+        invalid[key] = value;
+        assert!(decode(&invalid).is_err(), "{key}");
+    }
+    let mut mixed = raw.clone();
+    mixed["needs"] = json!(["hissyfilter-v1"]);
+    assert!(decode(&mixed).is_err());
+    mixed["fields"].as_array_mut().unwrap().push(json!(hissy_control()));
+    assert!(decode(&mixed).is_err());
+    mixed.as_object_mut().unwrap().remove("hissyfilter_control");
+    mixed["runtimes"] = json!({"cpu":["recipe-hotstep-d8a79c3e-cpu"]});
+    assert!(!decode(&mixed).unwrap().managed_hissyfilter);
+    let mut alias = raw.clone();
+    alias["fields"].as_array_mut().unwrap().push(json!({
+        "key":"alias","type":"number","wire":"hissy_strength","label":{"en":"Alias"},"default":0
+    }));
+    assert!(decode(&alias).is_err());
+}
+
+#[test]
+fn hissyfilter_package_is_separate_from_base_and_synth() {
+    let p = hissyfilter_profile(hissyfilter_table());
+    let root = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(root.path().to_owned());
+    let mut plan = p.resolve(&dl, Build::Cpu).unwrap();
+    let base = plan.assets.len();
+    let files = p.hissyfilter_assets(&dl, &plan).unwrap();
+    assert_eq!(files.iter().map(|asset| asset.id).collect::<Vec<_>>(),
+        ["flash-hissyfilter-f16", "flash-hissyfilter-notice", "flash-hissyfilter-license"]);
+    assert_eq!(files.iter().map(|asset| asset.bytes).collect::<Vec<_>>(), [481600, 601, 14145]);
+    assert!(files.iter().all(|file| !plan.assets.iter().any(|base| base.id == file.id)));
+    let missing = hissyfilter_missing_bytes(&dl, &files);
+    assert_eq!(missing, 496346);
+    let mut published = p.recipe.clone();
+    assert_eq!(published.publish_hissyfilter(Some(missing)), Some(json!({"ready":false,"missing_bytes":496346})));
+    assert!(!published.fields.iter().any(|field| field.key == "hissy_strength"));
+    assert!(!published.needs.iter().any(|need| need == "hissyfilter-v1"));
+    let plain = p.payload(&mut song(), &plan).unwrap();
+    p.prepare_render_assets(&dl, &mut plan, plain.hissy_strength).unwrap();
+    assert_eq!(plan.assets.len(), base);
+    let mut request = song();
+    request.parameters.insert("hissy_strength".into(), json!(0.5));
+    let filtered = p.payload(&mut request, &plan).unwrap();
+    assert_eq!(filtered.body, plain.body);
+    p.prepare_render_assets(&dl, &mut plan, filtered.hissy_strength).unwrap();
+    assert_eq!(plan.assets.len(), base + 3);
+    assert!(plan.assets[base..].iter().zip(files).all(|(checked, file)| checked.id == file.id));
+}
+
+#[tokio::test]
+async fn hissyfilter_availability_tracks_all_three_installed_files() {
+    let mut data = hissyfilter_table();
+    for (id, _) in HISSYFILTER_FILES {
+        data["files"][id]["bytes"] = json!(3);
+        data["files"][id]["sha256"] = json!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    let p = hissyfilter_profile(data);
+    let root = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(root.path().to_owned());
+    let plan = p.resolve(&dl, Build::Cpu).unwrap();
+    std::fs::create_dir_all(&plan.model_dir).unwrap();
+    let files = p.hissyfilter_assets(&dl, &plan).unwrap();
+    for (index, file) in files.iter().enumerate() {
+        let Ok(Some(pending)) = p.pending_hissyfilter(&dl, &plan).await else {
+            panic!("Expected an installable Hissyfilter package");
+        };
+        assert_eq!(pending.len(), 3);
+        assert!(pending.iter().zip(&files).all(|(queued, expected)| queued.id == expected.id));
+        assert_eq!(hissyfilter_missing_bytes(&dl, &files), 9 - index as u64 * 3);
+        std::fs::write(dl.path_of(file), b"abc").unwrap();
+    }
+    assert!(matches!(p.pending_hissyfilter(&dl, &plan).await, Ok(None)));
+    let missing = hissyfilter_missing_bytes(&dl, &files);
+    assert_eq!(missing, 0);
+    let mut published = p.recipe.clone();
+    assert_eq!(published.publish_hissyfilter(Some(missing)), Some(json!({"ready":true,"missing_bytes":0})));
+    assert!(published.fields.iter().any(|field| field.key == "hissy_strength"));
+    assert!(published.needs.iter().any(|need| need == "hissyfilter-v1"));
+}
+
+#[test]
+fn hissyfilter_invalid_or_missing_snapshot_package_blocks_only_filtering() {
+    let root = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(root.path().to_owned());
+    let complete = hissyfilter_table();
+    let p = hissyfilter_profile(complete.clone());
+    let mut plan = p.resolve(&dl, Build::Cpu).unwrap();
+    assert!(p.hissyfilter_assets(&dl, &plan).is_ok());
+    let mut oversized = complete.clone();
+    oversized["files"]["flash-hissyfilter-f16"]["bytes"] = json!(u64::MAX);
+    assert!(hissyfilter_profile(oversized).hissyfilter_assets(&dl, &plan).is_err());
+    for path in [None, Some("models/recipes/other/flash-hissyfilter-NOTICE"),
+        Some("models/recipes/hotstep-flash/other-NOTICE")] {
+        let mut data = complete.clone();
+        if let Some(path) = path {
+            data["files"]["flash-hissyfilter-notice"]["path"] = json!(path);
+        } else {
+            data["files"].as_object_mut().unwrap().remove("flash-hissyfilter-notice");
+        }
+        let invalid = hissyfilter_profile(data);
+        let mut base = invalid.resolve(&dl, Build::Cpu).unwrap();
+        assert!(invalid.hissyfilter_assets(&dl, &base).is_err());
+        let mut published = invalid.recipe.clone();
+        assert!(published.publish_hissyfilter(None).is_none());
+        assert!(!published.fields.iter().any(|field| field.key == "hissy_strength"));
+        invalid.prepare_render_assets(&dl, &mut base, 0.0).unwrap();
+        assert!(invalid.prepare_render_assets(&dl, &mut base, 0.1).is_err());
+    }
+    let mut other = hissyfilter_profile(complete.clone());
+    other.recipe.family = "other".into();
+    assert!(other.hissyfilter_assets(&dl, &plan).is_err());
+    other.recipe.family = p.recipe.family.clone();
+    other.set.roles.insert("extra".into(), "flash-hissyfilter-f16".into());
+    assert!(other.hissyfilter_assets(&dl, &plan).is_err());
+    let mut legacy = complete;
+    legacy["sets"][p.engine][0]["recipe"].as_object_mut().unwrap().remove("hissyfilter_control");
+    assert!(hissyfilter_profile(legacy).hissyfilter_assets(&dl, &plan).is_err());
+    assert!(p.hissyfilter_assets(&dl, &p.resolve(&dl, Build::Vulkan).unwrap()).is_err());
+    plan.assets.push(p.snapshot.asset("flash-hissyfilter-license").unwrap());
+    assert!(p.hissyfilter_assets(&dl, &plan).is_err());
+    plan.assets.pop();
+    plan.model_dir = root.path().join("models/recipes/other");
+    assert!(p.hissyfilter_assets(&dl, &plan).is_err());
+}
+
+#[test]
+fn hissyfilter_install_query_requires_explicit_true() {
+    let parse = |suffix: &str| axum::extract::Query::<HotstepInstall>::try_from_uri(
+        &format!("/install{suffix}").parse().unwrap());
+    assert!(parse("?hissyfilter=true").unwrap().hissyfilter);
+    for suffix in ["", "?hissyfilter=false", "?other=true"] {
+        assert!(!parse(suffix).unwrap().hissyfilter);
+    }
+    for suffix in ["?hissyfilter", "?hissyfilter=1", "?hissyfilter=True", "?hissyfilter=true&hissyfilter=false"] {
+        assert!(parse(suffix).is_err());
+    }
+}
+
 #[test]
 fn hissyfilter_is_saved_and_replayed_outside_synth() {
     let mut p = mode_profile(hotstep_cover::ENGINE);

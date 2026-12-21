@@ -123,6 +123,8 @@ struct Recipe {
     abc: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hot_flash_score_v1: bool,
+    #[serde(skip)]
+    managed_hissyfilter: bool,
     adapters: bool,
     #[serde(default)]
     adapter_format: Option<String>,
@@ -197,6 +199,18 @@ impl Recipe {
         if engine == hotstep_cover::ENGINE && recipe.route == "flash" {
             ensure!(!recipe.abc, "HOT-Step Flash must declare score support via hot_flash_score_v1");
             recipe.abc = recipe.hot_flash_score_v1;
+        }
+        if let Some(control) = raw.get("hissyfilter_control") {
+            let field: Field = serde_json::from_value(control.clone())?;
+            ensure!(recipe.family == "ace_music" && recipe.engine_key.is_none()
+                && field.key == "hissy_strength" && field.when.is_empty()
+                && field.label.get("en").is_some_and(|label| !label.trim().is_empty())
+                && !recipe.needs.iter().any(|feature| feature == "hissyfilter-v1")
+                && !recipe.fields.iter().any(|field| field.key == "hissy_strength"),
+                "Invalid or duplicate hissyfilter_control for this profile");
+            recipe.managed_hissyfilter = true;
+            recipe.needs.push("hissyfilter-v1".into());
+            recipe.fields.push(field);
         }
         ensure!(!recipe.fields.iter().any(|field| duration_option(&field.key)
             || field.wire.as_deref().is_some_and(duration_option)),
@@ -320,7 +334,7 @@ impl Recipe {
                     || field.wire.as_deref() == Some("duration_seconds")),
                 "duration_seconds is reserved for the Studio request");
         }
-        if duration_modes || self.hot_flash_score_v1 {
+        if duration_modes || self.hot_flash_score_v1 || self.managed_hissyfilter {
             let package = if engine == audio_cpp_music::ENGINE { "acpp" } else { engine };
             let prefix = format!("recipe-{package}-");
             ensure!(!self.runtimes.is_empty(), "This profile requires a managed runtime");
@@ -585,6 +599,16 @@ struct Plan {
     exe: Option<PathBuf>,
 }
 
+const HISSYFILTER_FILES: [(&str, &str); 3] = [
+    ("flash-hissyfilter-f16", "flash-hissyfilter-f16.gguf"),
+    ("flash-hissyfilter-notice", "flash-hissyfilter-NOTICE"),
+    ("flash-hissyfilter-license", "flash-hissyfilter-LICENSE"),
+];
+
+fn hissyfilter_missing_bytes(dl: &Downloader, files: &[&'static Asset]) -> u64 {
+    files.iter().filter(|asset| !dl.is_installed(asset)).map(|asset| asset.bytes).sum()
+}
+
 impl Plan {
     fn adapter_slots(&self, allow_dit: bool, kinds: &[String]) -> BTreeMap<String, &'static str> {
         let dir = self.model_dir.join("adapters");
@@ -718,6 +742,42 @@ impl Profile {
         })
     }
 
+    fn hissyfilter_assets(&self, dl: &Downloader, plan: &Plan) -> anyhow::Result<Vec<&'static Asset>> {
+        ensure!(self.engine == hotstep_cover::ENGINE && self.recipe.route == "flash"
+            && self.recipe.family == "ace_music" && self.recipe.engine_key.is_none()
+            && self.recipe.needs.iter().any(|feature| feature == "hissyfilter-v1")
+            && plan.exe.is_some() && plan.model_dir == dl.root().join("models/recipes/hotstep-flash"),
+            "Hissyfilter is unavailable for this profile or runtime.");
+        let mut files = Vec::with_capacity(HISSYFILTER_FILES.len());
+        let mut total = 0u64;
+        for (id, name) in HISSYFILTER_FILES {
+            let asset = self.snapshot.asset(id)?;
+            let path = plan.model_dir.join(name);
+            ensure!(asset.id == id && asset.kind == AssetKind::Model && asset.bytes > 0
+                && asset.unzip_into.is_none() && asset.pick.is_empty()
+                && asset.relative_path == format!("models/recipes/hotstep-flash/{name}")
+                && dl.path_of(asset) == path
+                && !self.set.roles.values().any(|component| component == id)
+                && !plan.assets.iter().any(|base| base.id == id || dl.path_of(base) == path
+                    || base.relative_path.eq_ignore_ascii_case(asset.relative_path)),
+                "Invalid or duplicate Hissyfilter component {id}");
+            total = total.checked_add(asset.bytes).context("Invalid Hissyfilter package size")?;
+            files.push(asset);
+        }
+        Ok(files)
+    }
+
+    async fn pending_hissyfilter(
+        &self, dl: &Downloader, plan: &Plan,
+    ) -> Result<Option<Vec<&'static Asset>>, (StatusCode, Json<ApiError>)> {
+        let files = self.hissyfilter_assets(dl, plan)
+            .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+        let check = dl.clone();
+        tokio::task::spawn_blocking(move || {
+            (hissyfilter_missing_bytes(&check, &files) > 0).then_some(files)
+        }).await.map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    }
+
     pub(super) async fn cancel(&self, state: &AppState) -> Json<Value> {
         let scope = self.scope();
         let cancelled = state.engine_runtime.downloader().cancel_for(&scope).await
@@ -735,6 +795,10 @@ impl Profile {
     }
 
     pub(super) async fn install(&self, state: &AppState) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+        self.install_package(state, false).await
+    }
+
+    async fn install_package(&self, state: &AppState, hissyfilter: bool) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
         let dl = self.downloader(state);
         let plan = audio_cpp_music::engine_build(state)
             .await
@@ -746,26 +810,34 @@ impl Profile {
                 "No compatible runtime on this platform.".into(),
             ));
         }
-        let scope = self.scope();
-        let started = !self.progress(state).await.is_some_and(|p| !p.done);
-        if started {
-            let shared = state.engine_runtime.downloader();
-            shared.clear_finished(&scope).await;
-            dl.clear_finished(&scope).await;
-            let common = state.engine_runtime.missing(plan.shared_cuda);
-            if common.is_empty() {
-                tokio::spawn(dl.queue_set(scope, plan.assets));
-            } else {
-                let libraries = shared.queue_set_checked(scope.clone(), common);
-                let models = dl.clone();
-                tokio::spawn(async move {
-                    if libraries.await {
-                        models.queue_set(scope, plan.assets).await;
-                    }
-                });
-            }
+        let pending = if hissyfilter {
+            self.pending_hissyfilter(dl, &plan).await?
+        } else {
+            Some(plan.assets)
+        };
+        if self.progress(state).await.is_some_and(|p| !p.done) {
+            return Ok(Json(json!({"started":false, "installing":true})));
         }
-        Ok(Json(json!({"started":started, "installing":true})))
+        let scope = self.scope();
+        let shared = state.engine_runtime.downloader();
+        shared.clear_finished(&scope).await;
+        dl.clear_finished(&scope).await;
+        let Some(files) = pending else {
+            return Ok(Json(json!({"started":false, "installing":false})));
+        };
+        let common = if hissyfilter { Vec::new() } else { state.engine_runtime.missing(plan.shared_cuda) };
+        if common.is_empty() {
+            tokio::spawn(dl.queue_set(scope, files));
+        } else {
+            let libraries = shared.queue_set_checked(scope.clone(), common);
+            let models = dl.clone();
+            tokio::spawn(async move {
+                if libraries.await {
+                    models.queue_set(scope, files).await;
+                }
+            });
+        }
+        Ok(Json(json!({"started":true, "installing":true})))
     }
 }
 
@@ -847,17 +919,37 @@ pub(super) async fn install_named(
     state: State<AppState>,
     Json(body): Json<audio_cpp_music::InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    install_hotstep(state, Path(body.model)).await
+    install_hotstep(state, Path(body.model), axum::extract::Query(HotstepInstall::default())).await
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct HotstepInstall {
+    #[serde(default)]
+    hissyfilter: bool,
 }
 
 pub(super) async fn install_hotstep(
     State(state): State<AppState>,
     Path(model): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<HotstepInstall>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     find(hotstep_cover::ENGINE, &model)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?
-        .install(&state)
+        .install_package(&state, query.hissyfilter)
         .await
+}
+
+impl Recipe {
+    fn publish_hissyfilter(&mut self, missing_bytes: Option<u64>) -> Option<Value> {
+        if missing_bytes != Some(0) {
+            self.fields.retain(|field| field.key != "hissy_strength");
+            self.needs.retain(|feature| feature != "hissyfilter-v1");
+            for preset in &mut self.presets {
+                preset.parameters.remove("hissy_strength");
+            }
+        }
+        missing_bytes.map(|bytes| json!({"ready":bytes == 0, "missing_bytes":bytes}))
+    }
 }
 
 pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Value> {
@@ -880,7 +972,8 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         let adapter_kinds = p.recipe.adapter_kinds.clone();
         let adapters = p.recipe.adapters && (p.recipe.adapter_runtime.is_none()
             || jobs::corpus_available(state, &plan));
-        let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed)) = tokio::task::spawn_blocking(move || {
+        let filter = p.hissyfilter_assets(dl, &plan).ok();
+        let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed, filter_bytes)) = tokio::task::spawn_blocking(move || {
             let mut weights_installed = true;
             let mut runtime_installed = shared.is_empty() && plan.exe.as_ref().is_some_and(|p| p.is_file());
             let mut missing: Vec<_> = shared.iter().map(|asset| asset.label).collect();
@@ -897,7 +990,8 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
                 }
             }
             let names = if adapters { plan.adapter_slots(allow_dit, &adapter_kinds) } else { BTreeMap::new() };
-            (plan, missing, bytes, names, runtime_installed, weights_installed)
+            let filter_bytes = filter.map(|files| hissyfilter_missing_bytes(&check, &files));
+            (plan, missing, bytes, names, runtime_installed, weights_installed, filter_bytes)
         })
         .await
         else {
@@ -918,9 +1012,11 @@ pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Valu
         if let Some((free, total)) = memory {
             p.apply_memory_defaults(build, free.unwrap_or(total));
         }
+        let hissyfilter = p.recipe.publish_hissyfilter(filter_bytes);
         let label = p.set.label.get("en").unwrap_or(&p.recipe.title);
         profiles.push(json!({
             "id":p.set.id,"label":label,"labels":p.set.label,"roles":p.set.roles,"recipe":p.recipe,
+            "hissyfilter":hissyfilter,
             "runtime_installed":runtime_installed,"runtime":plan.runtime_key,
             "weights_installed":weights_installed, "runtime_files":p.recipe.runtimes.get(&plan.runtime_key),
             "model_directory":plan.model_dir,"adapters":adapters.keys().collect::<Vec<_>>(),"adapter_slots":adapters,
