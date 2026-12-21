@@ -34,9 +34,100 @@ pub(super) async fn start_on(
     start_server(exe, command, "HOT-Step", props, stop, device).await
 }
 
+static FLASH_PLUGINS: include_dir::Dir<'static> =
+    include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/hot-flash-plugins");
+
+fn check_flash_plugins(catalog: &serde_json::Value, selected: &[(&str, &str)]) -> Result<()> {
+    for &(group, name) in selected {
+        let entries = catalog.get(group)
+            .and_then(serde_json::Value::as_array)
+            .with_context(|| format!("Missing or invalid Flash {group} list"))?;
+        ensure!(
+            entries.iter().any(|entry| entry.get("name").and_then(serde_json::Value::as_str) == Some(name)),
+            "The selected Flash plugin is not available in {group}."
+        );
+    }
+    Ok(())
+}
+
+fn selected_flash_plugins(body: &serde_json::Value) -> Result<Vec<(&'static str, &str)>> {
+    let mut selected = Vec::new();
+    for (field, group) in [("infer_method", "solvers"), ("scheduler", "schedulers")] {
+        let Some(value) = body.get(field) else { continue };
+        let name = value.as_str().with_context(|| format!("Flash {field} must be a string"))?;
+        if !name.is_empty() {
+            selected.push((group, name));
+        }
+    }
+    if !selected.is_empty() {
+        let catalog = serde_json::from_str(include_str!("../../../app/services/hotFlashPlugins.json"))?;
+        check_flash_plugins(&catalog, &selected).context("Check bundled HOT-Step Flash plugins")?;
+    }
+    Ok(selected)
+}
+
+// Keep launch files with the command until the child takes ownership, including
+// when startup fails before the props endpoint responds.
+pub(super) struct ServerCommand {
+    command: tokio::process::Command,
+    plugins: Option<tempfile::TempDir>,
+}
+
+impl From<tokio::process::Command> for ServerCommand {
+    fn from(command: tokio::process::Command) -> Self {
+        Self { command, plugins: None }
+    }
+}
+
+fn flash_plugin_command(exe: &Path, models: &Path, temp_root: &Path) -> Result<ServerCommand> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("hot-step-flash-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder.tempdir_in(std::path::absolute(temp_root)?)?;
+    FLASH_PLUGINS.extract(dir.path()).context("Extract bundled HOT-Step Flash plugins")?;
+    let mut command = tokio::process::Command::new(exe);
+    command.arg("--models").arg(models).arg("--user-plugins").arg(dir.path());
+    Ok(ServerCommand { command, plugins: Some(dir) })
+}
+
+pub(super) async fn start_flash_with_plugins(
+    exe: &Path,
+    models: &Path,
+    body: &serde_json::Value,
+    stop: &AtomicBool,
+) -> Result<(Server, reqwest::Client, String, serde_json::Value)> {
+    let selected = selected_flash_plugins(body)?;
+    if selected.is_empty() {
+        return start(exe, models, "/flash/props", stop).await;
+    }
+    ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+    let command = flash_plugin_command(exe, models, &std::env::temp_dir())?;
+    let (server, http, url, props) =
+        start_server(exe, command, "HOT-Step", "/flash/props", stop, LaunchDevice::Planned).await?;
+    let catalog = tokio::select! {
+        response = async {
+            let reply = http.get(format!("{url}/plugins")).send().await?;
+            json_response(reply).await
+        } => response.context("Read HOT-Step Flash runtime plugins")?,
+        _ = async {
+            while !stop.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        } => anyhow::bail!("Stopped."),
+    };
+    ensure!(!stop.load(Ordering::SeqCst), "Stopped.");
+    check_flash_plugins(&catalog, &selected).context("Check loaded HOT-Step Flash plugins")?;
+    Ok((server, http, url, props))
+}
+
 pub(super) struct Server {
     child: Option<tokio::process::Child>,
     view: Option<tempfile::TempDir>,
+    plugins: Option<tempfile::TempDir>,
     dit_backend: Arc<Mutex<Option<&'static str>>>,
 }
 
@@ -83,13 +174,15 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         // Windows still locks mapped images after TerminateProcess returns.
-        // Only the rare filtered launch owns a directory that needs cleanup.
-        if let (Some(view), Some(mut child)) = (self.view.take(), self.child.take()) {
+        if (self.view.is_some() || self.plugins.is_some())
+            && let Some(mut child) = self.child.take()
+        {
+            let directories = (self.view.take(), self.plugins.take());
             let _ = child.start_kill();
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
                     let _ = child.wait().await;
-                    drop(view);
+                    drop(directories);
                 });
             }
         }
@@ -267,7 +360,7 @@ fn only_a_dit_stage_proves_the_backend_used_for_music() {
 /// model layouts and HTTP protocols. Never accept process arguments from a recipe.
 pub(super) async fn start_server(
     exe: &Path,
-    command: tokio::process::Command,
+    command: impl Into<ServerCommand>,
     name: &str,
     props: &str,
     stop: &AtomicBool,
@@ -276,7 +369,7 @@ pub(super) async fn start_server(
     // This is the built-in MiniMax Music3 route, not the standalone MiniMax
     // server. Label its startup failures without copying an arbitrary route.
     let name = if name == "HOT-Step" && props == "/mm3/props" { "HOT-Step MiniMax Music3" } else { name };
-    start_with_device_and_paths(exe, command, |_, _| Ok(()), name, props, stop, device).await
+    start_with_device_and_paths(exe, command.into(), |_, _| Ok(()), name, props, stop, device).await
 }
 
 pub(super) async fn start_with_paths(
@@ -287,18 +380,19 @@ pub(super) async fn start_with_paths(
     props: &str,
     stop: &AtomicBool,
 ) -> Result<(Server, reqwest::Client, String, serde_json::Value)> {
-    start_with_device_and_paths(exe, command, add_paths, name, props, stop, LaunchDevice::Planned).await
+    start_with_device_and_paths(exe, command.into(), add_paths, name, props, stop, LaunchDevice::Planned).await
 }
 
 async fn start_with_device_and_paths(
     exe: &Path,
-    mut command: tokio::process::Command,
+    launch: ServerCommand,
     add_paths: impl FnOnce(&mut tokio::process::Command, &Path) -> Result<()>,
     name: &str,
     props: &str,
     stop: &AtomicBool,
     device: LaunchDevice,
 ) -> Result<(Server, reqwest::Client, String, serde_json::Value)> {
+    let ServerCommand { mut command, plugins } = launch;
     #[cfg(target_arch = "x86_64")]
     let view = cpu_view(exe)?;
     #[cfg(not(target_arch = "x86_64"))]
@@ -373,6 +467,7 @@ async fn start_with_device_and_paths(
     let mut server = Server {
         child: Some(child),
         view,
+        plugins,
         dit_backend,
     };
     let http = reqwest::Client::builder()
@@ -501,7 +596,128 @@ pub(super) async fn json_response(reply: reqwest::Response) -> Result<serde_json
 mod tests {
     use super::*;
     use crate::{EngineOptions, VulkanGpu, gpu_plan_fixtures, hardware::CudaBuild};
+    use serde_json::json;
     use std::ffi::OsStr;
+
+    #[test]
+    fn flash_plugin_selection_is_optional_and_group_specific() {
+        for body in [json!({}), json!({"infer_method": "", "scheduler": ""})] {
+            assert!(selected_flash_plugins(&body).unwrap().is_empty());
+        }
+        let solver = json!({"infer_method": "heun", "scheduler": ""});
+        let selected = selected_flash_plugins(&solver).unwrap();
+        assert_eq!(selected, [("solvers", "heun")]);
+        check_flash_plugins(&json!({"solvers": [{"name": "heun"}]}), &selected).unwrap();
+
+        let scheduler = json!({"scheduler": "power"});
+        let selected = selected_flash_plugins(&scheduler).unwrap();
+        assert_eq!(selected, [("schedulers", "power")]);
+        check_flash_plugins(&json!({"schedulers": [{"name": "power"}]}), &selected).unwrap();
+    }
+
+    #[test]
+    fn flash_plugin_selection_rejects_invalid_types_and_inexact_names() {
+        for body in [
+            json!({"infer_method": null}),
+            json!({"scheduler": false}),
+            json!({"infer_method": ["heun"]}),
+            json!({"scheduler": {"name": "power"}}),
+            json!({"infer_method": "unknown"}),
+            json!({"infer_method": "power"}),
+            json!({"scheduler": "heun"}),
+            json!({"infer_method": "Heun"}),
+            json!({"infer_method": "heun "}),
+            json!({"scheduler": " "}),
+            json!({"scheduler": "md_ht_scheduler  v5.1"}),
+            json!({"infer_method": "heun", "scheduler": "../power.lua"}),
+        ] {
+            assert!(selected_flash_plugins(&body).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn flash_plugin_runtime_must_report_both_exact_selections() {
+        let body = json!({"infer_method": "stork4", "scheduler": "md_ht_scheduler v5.1"});
+        let selected = selected_flash_plugins(&body).unwrap();
+        let catalog = json!({
+            "solvers": [{"name": "heun"}, {"name": "stork4", "params": []}],
+            "schedulers": [{"name": "md_ht_scheduler v5.1"}]
+        });
+        check_flash_plugins(&catalog, &selected).unwrap();
+        for invalid in [
+            json!([]),
+            json!({"solvers": {"name": "stork4"}, "schedulers": catalog["schedulers"]}),
+            json!({"solvers": ["stork4"], "schedulers": catalog["schedulers"]}),
+            json!({"solvers": [{"name": "heun"}], "schedulers": catalog["schedulers"]}),
+            json!({"solvers": catalog["solvers"]}),
+            json!({"solvers": catalog["solvers"], "schedulers": [{"name": "md_ht_scheduler v5.1 "}]}),
+            json!({"solvers": catalog["schedulers"], "schedulers": catalog["solvers"]}),
+        ] {
+            assert!(check_flash_plugins(&invalid, &selected).is_err(), "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn flash_plugin_bundle_keeps_paths_intact_and_is_removed_after_child_exit() {
+        let root = tempfile::Builder::new().prefix("Flash plugins ").tempdir().unwrap();
+        let models = root.path().join("model files");
+        let exe = std::env::current_exe().unwrap();
+        let ServerCommand { command, plugins } = flash_plugin_command(&exe, &models, root.path()).unwrap();
+        let path = plugins.as_ref().unwrap().path().to_owned();
+        assert!(path.is_absolute());
+        assert_eq!(
+            command.as_std().get_args().collect::<Vec<_>>(),
+            [OsStr::new("--models"), models.as_os_str(), OsStr::new("--user-plugins"), path.as_os_str()]
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+
+        let mut directories = vec![path.clone()];
+        let mut lua = Vec::new();
+        while let Some(directory) = directories.pop() {
+            for entry in directory.read_dir().unwrap() {
+                let file = entry.unwrap().path();
+                if file.is_dir() {
+                    directories.push(file);
+                    continue;
+                }
+                let relative = file.strip_prefix(&path).unwrap();
+                let bundled = FLASH_PLUGINS.get_file(relative).unwrap();
+                assert_eq!(std::fs::read(&file).unwrap(), bundled.contents());
+                if file.extension() == Some(OsStr::new("lua")) {
+                    lua.push(file);
+                }
+            }
+        }
+        assert_eq!(lua.len(), 32);
+        assert!(lua.iter().any(|file| file.ends_with("beta_math.lua")));
+        assert!(lua.iter().any(|file| file.ends_with("stork4_constants.lua")));
+        assert!(path.join("LICENSE").is_file());
+
+        let child = tokio::process::Command::new(exe)
+            .args(["--ignored", "--exact", "hotstep_runtime::tests::hotstep_slow_start_fixture"])
+            .env("YUE_TEST_HOTSTEP_SLOW_START", "1")
+            .kill_on_drop(true)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn().unwrap();
+        let server = Server {
+            child: Some(child),
+            view: None,
+            plugins,
+            dit_backend: Arc::new(Mutex::new(None)),
+        };
+        assert!(path.is_dir());
+        drop(server);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while path.try_exists().unwrap() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+    }
 
     fn env<'a>(command: &'a std::process::Command, key: &str) -> Option<&'a OsStr> {
         command
@@ -682,6 +898,7 @@ mod tests {
         let mut server = Server {
             child: Some(command.spawn().unwrap()),
             view: None,
+            plugins: None,
             dit_backend: Arc::new(Mutex::new(None)),
         };
         let mut stderr = None;
