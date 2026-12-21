@@ -12,6 +12,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Select ACE Music V1 Flash · HOT-Step. Install the compatible package for recordings when Studio prompts you. You need a supported NVIDIA GPU with CUDA.',
           'Build a dataset from your own recordings, up to 600 seconds each. Remove duplicates and damaged files.',
           'Describe the style of each track. Add lyrics or mark it as instrumental. Optionally set a rare trigger word for the dataset. A style filter includes only matching tracks.',
+          'If any fields are blank, click “Fill in what is missing”. A connected audio model describes the style, and speech recognition (ASR), if enabled, transcribes the lyrics. Mark tracks without lyrics as instrumental. Review and correct the results by hand before training.',
         ],
       },
       {
@@ -34,6 +35,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Start training and save intermediate checkpoints.',
           'To resume, keep the run directory, prepared data and both files from the same step: the adapter and optimizer state. The finished LoRA alone cannot restore training.',
+          'If CUDA is active and the step counter is advancing, there’s no need to fill all video memory. Memory usage and GPU utilization measure different things.',
         ],
       },
       {
@@ -62,6 +64,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Выберите ACE Music V1 Flash · HOT-Step. По предложению студии установите совместимый комплект для записей. Нужна поддерживаемая видеокарта NVIDIA с CUDA.',
           'Соберите набор из своих записей длительностью до 600 секунд каждая. Уберите дубли и повреждённые файлы.',
           'Укажите стиль каждого трека. Добавьте слова песни или отметьте инструментальную запись. При желании задайте для набора редкое слово-триггер. Фильтр по стилю оставляет только совпадения.',
+          'Если заполнены не все поля, нажмите «Заполнить недостающее». Подключённая модель прослушает запись и опишет стиль, а распознавание речи (ASR), если оно включено, даст текст песни. Треки без слов отметьте как инструментальные. Перед обучением проверьте разметку и вручную исправьте ошибки.',
         ],
       },
       {
@@ -84,6 +87,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Запустите обучение и сохраняйте промежуточные шаги.',
           'Чтобы продолжить, сохраните каталог запуска, подготовленные данные и оба файла одного шага: адаптер и состояние оптимизатора. Одной готовой LoRA для продолжения недостаточно.',
+          'Если CUDA активна и счётчик шагов растёт, занимать всю видеопамять не нужно. Объём занятой памяти и загрузка GPU — разные показатели.',
         ],
       },
       {
@@ -112,6 +116,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Wählen Sie ACE Music V1 Flash · HOT-Step. Installieren Sie das von Studio vorgeschlagene kompatible Paket für Aufnahmen. Sie benötigen eine unterstützte NVIDIA-Grafikkarte mit CUDA.',
           'Erstellen Sie einen Datensatz aus eigenen Aufnahmen von jeweils höchstens 600 Sekunden. Entfernen Sie Duplikate und beschädigte Dateien.',
           'Beschreiben Sie den Stil jedes Stücks. Ergänzen Sie den Liedtext oder markieren Sie das Stück als instrumental. Optional können Sie ein seltenes Schlüsselwort für den Datensatz festlegen. Der Stilfilter lässt nur Treffer zu.',
+          'Sind noch Felder leer, klicken Sie auf „Fehlendes ergänzen“. Ein verbundenes Audiomodell beschreibt den Stil, die Spracherkennung (ASR) schreibt den Liedtext mit, sofern sie aktiviert ist. Markieren Sie Stücke ohne Text als instrumental. Prüfen und korrigieren Sie die Angaben vor dem Training von Hand.',
         ],
       },
       {
@@ -134,6 +139,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Starten Sie das Training und speichern Sie Zwischenstände.',
           'Bewahren Sie zum Fortsetzen das Laufverzeichnis, die vorbereiteten Daten und beide Dateien desselben Schritts auf: Adapter und Optimiererzustand. Die fertige LoRA allein reicht nicht aus.',
+          'Wenn CUDA aktiv ist und der Schrittzähler weiterläuft, muss der Grafikspeicher nicht voll sein. Speicherbelegung und GPU-Auslastung sind unterschiedliche Messwerte.',
         ],
       },
       {
@@ -162,6 +168,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Selecione ACE Music V1 Flash · HOT-Step. Instale o pacote compatível para gravações sugerido pelo estúdio. É preciso ter uma placa NVIDIA compatível com CUDA e aceita pelo estúdio.',
           'Crie um conjunto com suas gravações de até 600 segundos cada. Remova duplicatas e arquivos danificados.',
           'Descreva o estilo de cada faixa. Adicione a letra ou marque a faixa como instrumental. Se quiser, defina uma palavra rara como gatilho do conjunto. O filtro de estilo mantém apenas as faixas correspondentes.',
+          'Se houver campos em branco, clique em “Completar o que falta”. O modelo de áudio, se conectado, descreve o estilo. O reconhecimento de fala (ASR), se ativado, transcreve a letra. Marque as faixas sem letra como instrumentais. Antes do treino, confira os dados e corrija os erros manualmente.',
         ],
       },
       {
@@ -184,6 +191,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Inicie o treino e salve etapas intermediárias.',
           'Para retomar, mantenha a pasta da execução, os dados preparados e os dois arquivos da mesma etapa: o adaptador e o estado do otimizador. A LoRA pronta não basta para retomar o treino.',
+          'Com CUDA ativa e o contador de etapas avançando, não é preciso ocupar toda a memória de vídeo. A memória ocupada e a utilização da GPU são medidas diferentes.',
         ],
       },
       {
@@ -212,6 +220,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Válaszd az ACE Music V1 Flash · HOT-Step modellt. Telepítsd a stúdió által a felvételekhez javasolt kompatibilis csomagot. Támogatott, CUDA-képes NVIDIA videokártya szükséges.',
           'Állíts össze adathalmazt saját, egyenként legfeljebb 600 másodperces felvételeidből. Távolítsd el a másolatokat és a sérült fájlokat.',
           'Add meg minden szám stílusát és dalszövegét, vagy jelöld hangszeresnek, ha nincs benne ének. Az adathalmazhoz egy ritka hívószót is megadhatsz. A stílusszűrő csak az egyező számokat tartja meg.',
+          'Ha maradt üres mező, kattints a „Hiányok kitöltése” gombra. A csatlakoztatott hangmodell leírja a stílust, a beszédfelismerés (ASR) pedig leírja a dalszöveget, ha be van kapcsolva. A szöveg nélküli számokat jelöld hangszeresnek. Tanítás előtt ellenőrizd az adatokat, és kézzel javítsd a hibákat.',
         ],
       },
       {
@@ -234,6 +243,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Indítsd el a tanítást, és ments köztes állapotokat.',
           'A folytatáshoz őrizd meg a futás mappáját, az előkészített adatokat és ugyanazon lépés két fájlját: az adaptert és az optimalizáló állapotát. A kész LoRA önmagában nem elég.',
+          'Ha a CUDA aktív és a lépésszámláló halad, nem kell megtölteni a videomemóriát. A foglalt memória mennyisége és a GPU kihasználtsága két külön mutató.',
         ],
       },
       {
@@ -262,6 +272,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           '选择 ACE Music V1 Flash · HOT-Step。按工作室提示安装适用于录音的兼容组件包。需要受支持的 NVIDIA 显卡和 CUDA。',
           '用自己的录音建立数据集，每段最长 600 秒。移除重复或损坏的文件。',
           '为每首曲目填写风格，添加歌词或标记为纯音乐。可以为数据集设置一个少见的词作为触发词。风格筛选器只保留匹配的曲目。',
+          '如果有字段未填写，请点击“补全缺失内容”。已连接的音频模型会听取录音并描述风格，启用语音识别（ASR）后还可转写歌词。没有歌词的曲目请标记为纯音乐。训练前请核对并手动纠正错误。',
         ],
       },
       {
@@ -284,6 +295,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           '启动训练，定期保存中间检查点。',
           '如需续训，请保留运行目录、预处理后的数据和同一步的两个文件：适配器和优化器状态。仅有训练好的 LoRA 无法恢复训练。',
+          '只要 CUDA 已启用且训练步数在增加，就不必占满显存。显存占用量和 GPU 利用率是两个不同的指标。',
         ],
       },
       {
@@ -312,6 +324,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'ACE Music V1 Flash · HOT-Step を選び、スタジオの案内に従って録音用の互換パッケージをインストールします。CUDA が使えるサポート対象の NVIDIA GPU が必要です。',
           '自分の録音を集めてデータセットを作ります。各録音は最長 600 秒です。重複や破損のあるファイルは除きます。',
           '各曲のスタイルを記入し、歌詞を入力するか、インストゥルメンタルに指定します。必要なら珍しい単語をデータセットのトリガーワードにします。スタイルの絞り込みでは一致した曲だけが残ります。',
+          '空欄があれば「足りないものを埋める」を押します。音声モデルが接続されていれば録音からスタイルを記述し、音声認識（ASR）が有効なら歌詞を書き起こします。歌詞のない曲はインストゥルメンタルに指定します。学習前に内容を確認し、誤りは手動で修正します。',
         ],
       },
       {
@@ -334,6 +347,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           '学習を開始し、途中のチェックポイントを保存します。',
           '再開には実行フォルダー、準備済みのデータ、同じステップのアダプターとオプティマイザー状態の両ファイルを残します。完成した LoRA だけでは再開できません。',
+          'CUDA が有効でステップ数が増えていれば、ビデオメモリを使い切る必要はありません。メモリ使用量と GPU 使用率は別の指標です。',
         ],
       },
       {
@@ -362,6 +376,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'ACE Music V1 Flash · HOT-Step을 선택하고 스튜디오에서 안내하는 녹음용 호환 패키지를 설치하세요. CUDA를 사용할 수 있는 지원 대상 NVIDIA GPU가 필요합니다.',
           '직접 녹음한 곡으로 데이터 세트를 만드세요. 곡당 최대 600초이며 중복되거나 손상된 파일은 제외하세요.',
           '곡마다 스타일을 입력하고 가사를 넣거나 연주곡으로 표시하세요. 원하면 데이터 세트에 드문 단어를 트리거로 지정하세요. 스타일 필터는 일치하는 곡만 남깁니다.',
+          '빈칸이 있으면 ‘빠진 것 채우기’를 누르세요. 오디오 모델이 연결되어 있으면 녹음을 듣고 스타일을 설명하고, 음성 인식(ASR)이 켜져 있으면 가사를 받아씁니다. 가사가 없는 곡은 연주곡으로 표시하세요. 학습 전에 결과를 확인하고 오류를 직접 수정하세요.',
         ],
       },
       {
@@ -384,6 +399,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           '학습을 시작하고 중간 체크포인트를 저장하세요.',
           '재개하려면 실행 폴더, 준비된 데이터, 같은 단계에서 저장한 어댑터와 옵티마이저 상태 파일을 모두 보관하세요. 완성된 LoRA만으로는 학습을 재개할 수 없습니다.',
+          'CUDA가 활성화되어 있고 단계 수가 늘고 있다면 비디오 메모리를 모두 쓸 필요는 없습니다. 메모리 사용량과 GPU 사용률은 서로 다른 지표입니다.',
         ],
       },
       {
@@ -412,6 +428,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
           'Izberite ACE Music V1 Flash · HOT-Step. Namestite združljiv paket za posnetke, ki ga predlaga studio. Potrebujete podprto grafično kartico NVIDIA s podporo za CUDA.',
           'Sestavite nabor lastnih posnetkov, dolgih največ 600 sekund vsak. Odstranite dvojnike in poškodovane datoteke.',
           'Opišite slog vsake skladbe. Dodajte besedilo ali označite skladbo kot instrumentalno. Po želji za nabor izberite redko sprožilno besedo. Filter sloga ohrani le skladbe, ki se ujemajo.',
+          'Če so nekatera polja prazna, kliknite »Dopolni, kar manjka«. Če je zvočni model povezan, posluša posnetek in opiše slog. Če je prepoznavanje govora (ASR) vključeno, prepiše besedilo. Skladbe brez besedila označite kot instrumentalne. Pred treniranjem preverite podatke in ročno popravite napake.',
         ],
       },
       {
@@ -434,6 +451,7 @@ export const flashTrainingGuide: Record<Language | 'sl', Required<Pick<Guide, 't
         steps: [
           'Začnite treniranje in shranjujte vmesne kontrolne točke.',
           'Za nadaljevanje ohranite mapo zagona, pripravljene podatke in obe datoteki istega koraka: adapter in stanje optimizatorja. Končana LoRA sama ne zadostuje.',
+          'Če je CUDA aktivna in števec korakov napreduje, ni treba zapolniti celotnega videopomnilnika. Zasedenost pomnilnika in obremenitev GPU sta različni merili.',
         ],
       },
       {
