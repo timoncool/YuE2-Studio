@@ -3,6 +3,8 @@ use crate::training::flash::AdapterRuntime;
 use acpp_server::{Mode, ModelEntry};
 use native_music_jobs::RecipeFailure;
 
+const HOPPOU_SCALE: &str = "hoppou_v3_scale";
+
 // Adapted from Code-Explode-Studios' Flash submission and replay (#701).
 fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
     if request.instrumental_only == Some(true) {
@@ -18,6 +20,7 @@ pub(super) struct Payload {
     pub(super) session: serde_json::Map<String, Value>,
     pub(super) stream: bool,
     pub(super) hissy_strength: f64,
+    hoppou_v3_scale: f64,
 }
 
 impl Recipe {
@@ -184,7 +187,28 @@ impl Profile {
         if let Some(steps) = request.steps {
             request.parameters.insert("steps".into(), json!(steps));
         }
-        for key in request.parameters.keys() {
+        let acpp_ace = acpp && recipe.family == "ace_music" && recipe.route == "ace_music";
+        if acpp_ace {
+            let reserved = |name: &str| {
+                matches!(name, HOPPOU_SCALE | "lora" | "lora_scale") || name.starts_with("ace_music.lora")
+            };
+            ensure!(
+                !self.set.roles.keys().chain(plan.paths.keys()).any(|role| reserved(role))
+                    && !recipe.fields.iter().any(|field| reserved(&field.key)
+                        || field.wire.as_deref().is_some_and(reserved)),
+                "Flash LoRA options are reserved for the managed HoppouAI v3 package."
+            );
+        }
+        let mut hoppou_v3_scale = 0.0;
+        for (key, value) in &request.parameters {
+            if key == HOPPOU_SCALE {
+                ensure!(acpp_ace && recipe.acpp_flash_score_v1, "Unsupported profile option {key}");
+                let scale = value.as_f64().context("Expected a number for hoppou_v3_scale")?;
+                ensure!((0.0..=f64::from(f32::MAX)).contains(&scale) && (scale == 0.0 || scale as f32 > 0.0),
+                    "hoppou_v3_scale must be zero or a positive finite float32 value.");
+                hoppou_v3_scale = scale;
+                continue;
+            }
             ensure!(
                 recipe.fields.iter().any(|f| &f.key == key),
                 "Unknown profile option {key}"
@@ -442,7 +466,7 @@ impl Profile {
             .get("steps")
             .and_then(Value::as_u64)
             .and_then(|n| n.try_into().ok());
-        Ok(Payload { body, adapter_slot, session, stream, hissy_strength })
+        Ok(Payload { body, adapter_slot, session, stream, hissy_strength, hoppou_v3_scale })
     }
 }
 
@@ -680,6 +704,21 @@ pub(crate) async fn submit(
 }
 
 impl Profile {
+    fn prepare_hoppou_v3(&self, dl: &Downloader, plan: &mut Plan, payload: &mut Payload) -> anyhow::Result<()> {
+        if payload.hoppou_v3_scale == 0.0 {
+            return Ok(());
+        }
+        let files = self.flash_extra_assets(dl, plan, HOPPOU_V3.id)
+            .context("Install or repair the HoppouAI v3 Flash package before generating.")?;
+        let lora = files.iter().copied().find(|asset| asset.id == "ace-flash-hoppouai-v3")
+            .context("Missing HoppouAI v3 LoRA in the Flash package.")?;
+        let path = dl.path_of(lora);
+        payload.session.insert("lora".into(), json!(path.to_str().context("Invalid HoppouAI v3 path")?));
+        payload.session.insert("lora_scale".into(), json!(payload.hoppou_v3_scale));
+        plan.assets.extend(files);
+        Ok(())
+    }
+
     pub(super) fn prepare_render_assets(&self, dl: &Downloader, plan: &mut Plan, strength: f64) -> anyhow::Result<()> {
         if strength > 0.0 {
             let files = self.hissyfilter_assets(dl, plan)?;
@@ -868,6 +907,7 @@ async fn render(
             .context(RecipeFailure::Runtime));
     }
     profile.prepare_render_assets(&dl, &mut plan, payload.hissy_strength).context(RecipeFailure::Model)?;
+    profile.prepare_hoppou_v3(&dl, &mut plan, &mut payload).context(RecipeFailure::Model)?;
     let assets = plan.assets;
     let cancelled = stop.clone();
     tokio::task::spawn_blocking(move || {
@@ -1118,9 +1158,12 @@ async fn hotstep(
 mod audio_overlap_tests {
     use super::*;
 
-    fn profile() -> Profile {
-        let engine = audio_cpp_music::ENGINE;
+    fn profile(engine: &'static str, with_extras: bool) -> Profile {
         let mut table: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/ace-music.json")).unwrap();
+        if with_extras {
+            let extras: Value = serde_json::from_str(include_str!("../../../../distribution/components-src/flash-extras.json")).unwrap();
+            table["files"].as_object_mut().unwrap().extend(extras["files"].as_object().unwrap().clone());
+        }
         let fields = table["sets"]["audio.cpp"][0]["recipe"]["fields"].as_array_mut().unwrap();
         if !fields.iter().any(|field| field["key"] == "pipeline_overlap") {
             let release = fields.iter().position(|field| field["key"] == "stage_release").unwrap();
@@ -1140,11 +1183,148 @@ mod audio_overlap_tests {
         serde_json::from_value(json!({"style":"Rock","lyrics":"Hello","seed":42,"duration_seconds":120})).unwrap()
     }
 
+    fn fixture_plan(profile: &Profile, dl: &Downloader) -> Plan {
+        let build = if cfg!(target_os = "macos") { Build::Metal } else { Build::Cpu };
+        let plan = profile.resolve(dl, build).unwrap();
+        assert!(plan.exe.is_some(), "Missing fixture runtime: {}", plan.runtime_key);
+        plan
+    }
+
+    #[test]
+    fn hoppou_v3_uses_managed_session_only_on_submit_and_replay() {
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        for scale in [None, Some(0.0), Some(0.75), Some(1.5), Some(f64::from(f32::from_bits(1))), Some(f64::from(f32::MAX))] {
+            let enabled = scale.is_some_and(|value| value > 0.0);
+            let profile = profile(audio_cpp_music::ENGINE, enabled);
+            for stream in [false, true] {
+                let mut song = request();
+                song.parameters.insert("stream".into(), json!(stream));
+                if let Some(scale) = scale {
+                    song.parameters.insert(HOPPOU_SCALE.into(), json!(scale));
+                }
+                let mut plan = fixture_plan(&profile, &dl);
+                let submitted = profile.payload(&mut song, &plan).unwrap();
+                let saved = stored_request(&song, None);
+                assert_eq!(saved["parameters"].get(HOPPOU_SCALE), scale.map(Value::from).as_ref());
+                let mut replay = serde_json::from_value(saved.clone()).unwrap();
+                let mut replay_plan = fixture_plan(&profile, &dl);
+                let replayed = profile.replay_payload(&mut replay, &replay_plan, &saved, None).unwrap();
+                assert_eq!(replay.parameters, song.parameters);
+                for (mut payload, plan) in [(submitted, &mut plan), (replayed, &mut replay_plan)] {
+                    let base = plan.assets.len();
+                    profile.prepare_hoppou_v3(&dl, plan, &mut payload).unwrap();
+                    assert_eq!(payload.stream, stream);
+                    for key in [HOPPOU_SCALE, "lora", "lora_scale", "ace_music.lora", "ace_music.lora_scale"] {
+                        assert!(payload.body["options"].get(key).is_none());
+                        if key != HOPPOU_SCALE {
+                            assert!(saved["parameters"].get(key).is_none());
+                        }
+                    }
+                    assert!(!payload.session.contains_key(HOPPOU_SCALE));
+                    if enabled {
+                        let extra = &plan.assets[base..];
+                        assert_eq!(extra.iter().map(|asset| asset.id).collect::<Vec<_>>(),
+                            ["ace-flash-hoppouai-v3", "ace-flash-hoppouai-notice"]);
+                        assert!(extra.iter().all(|asset| !dl.is_installed(asset)));
+                        assert_eq!(payload.session["lora"], json!(dl.path_of(extra[0])));
+                        assert_eq!(payload.session["lora_scale"], json!(scale.unwrap()));
+                    } else {
+                        assert_eq!(plan.assets.len(), base);
+                        assert!(!payload.session.contains_key("lora") && !payload.session.contains_key("lora_scale"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hoppou_v3_rejects_json_scales_that_underflow_float32() {
+        let profile = profile(audio_cpp_music::ENGINE, false);
+        let temp = tempfile::tempdir().unwrap();
+        let plan = fixture_plan(&profile, &Downloader::new(temp.path().to_owned()));
+        for literal in ["1e-300", "-1e-300"] {
+            let input = format!(r#"{{"style":"Rock","parameters":{{"hoppou_v3_scale":{literal}}}}}"#);
+            let mut song: CreateMusicJobRequest = serde_json::from_str(&input).unwrap();
+            let error = profile.payload(&mut song, &plan).err().expect("Underflow accepted");
+            assert!(error.to_string().contains(HOPPOU_SCALE), "{error}");
+        }
+    }
+
+    #[test]
+    fn hoppou_v3_rejects_invalid_requests_and_missing_package() {
+        let mut profile = profile(audio_cpp_music::ENGINE, false);
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        let mut plan = fixture_plan(&profile, &dl);
+        for value in [json!(-1), json!(1e-50), json!(3.5e38), json!("0.5"), json!(null), json!(false),
+            json!("../adapter.safetensors"), json!("ace-flash-hoppouai-v3"), json!({"path":"file"}), json!([])] {
+            let mut song = request();
+            song.parameters.insert(HOPPOU_SCALE.into(), value);
+            assert!(profile.payload(&mut song.clone(), &plan).is_err());
+            assert!(profile.replay_payload(&mut song, &plan, &json!({}), None).is_err());
+        }
+        for key in ["lora", "lora_scale", "ace_music.lora", "ace_music.lora_scale", "lora_path", "hoppou_v3", "adapter"] {
+            let mut song = request();
+            song.parameters.insert(key.into(), json!("ace-flash-hoppouai-v3"));
+            assert!(profile.payload(&mut song, &plan).is_err(), "{key}");
+        }
+        let mut song = request();
+        song.parameters.insert(HOPPOU_SCALE.into(), json!(1));
+        let mut payload = profile.payload(&mut song, &plan).unwrap();
+        let error = profile.prepare_hoppou_v3(&dl, &mut plan, &mut payload).unwrap_err();
+        assert!(error.to_string().contains("Install or repair"));
+        assert!(!payload.session.contains_key("lora") && !payload.session.contains_key("lora_scale"));
+        profile.recipe.acpp_flash_score_v1 = false;
+        for scale in [0, 1] {
+            song.parameters.insert(HOPPOU_SCALE.into(), json!(scale));
+            assert!(profile.payload(&mut song.clone(), &plan).is_err());
+            assert!(profile.replay_payload(&mut song.clone(), &plan, &json!({}), None).is_err());
+        }
+    }
+
+    #[test]
+    fn hoppou_v3_rejects_other_flash_engines() {
+        let temp = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(temp.path().to_owned());
+        for engine in [hotstep_cover::ENGINE, ACEMUSIC] {
+            let profile = profile(engine, true);
+            let plan = fixture_plan(&profile, &dl);
+            let mut song = request();
+            profile.payload(&mut song, &plan).unwrap();
+            song.parameters.insert(HOPPOU_SCALE.into(), json!(0.75));
+            assert!(profile.payload(&mut song.clone(), &plan).is_err(), "{engine}");
+            assert!(profile.replay_payload(&mut song, &plan, &json!({}), None).is_err(), "{engine}");
+        }
+    }
+
+    #[test]
+    fn hoppou_v3_reserves_catalogue_and_runtime_names_even_when_off() {
+        let mut profile = profile(audio_cpp_music::ENGINE, true);
+        let temp = tempfile::tempdir().unwrap();
+        let mut plan = fixture_plan(&profile, &Downloader::new(temp.path().to_owned()));
+        for name in [HOPPOU_SCALE, "lora", "lora_scale", "ace_music.lora", "ace_music.lora_scale"] {
+            plan.paths.insert(name.into(), plan.primary.clone());
+            assert!(profile.payload(&mut request(), &plan).is_err(), "{name}");
+            plan.paths.remove(name);
+            let mut field = profile.recipe.fields[0].clone();
+            field.wire = Some(name.into());
+            profile.recipe.fields.push(field);
+            assert!(profile.payload(&mut request(), &plan).is_err(), "{name}");
+            let mut field = profile.recipe.fields.pop().unwrap();
+            field.wire = None;
+            field.key = name.into();
+            profile.recipe.fields.push(field);
+            assert!(profile.payload(&mut request(), &plan).is_err(), "{name}");
+            profile.recipe.fields.pop();
+        }
+    }
+
     #[test]
     fn offline_overlap_is_session_only_on_submit_and_replay() {
-        let profile = profile();
+        let profile = profile(audio_cpp_music::ENGINE, false);
         let temp = tempfile::tempdir().unwrap();
-        let plan = profile.resolve(&Downloader::new(temp.path().to_owned()), Build::Cuda13).unwrap();
+        let plan = fixture_plan(&profile, &Downloader::new(temp.path().to_owned()));
         for (mode, release, expected) in [
             (None, false, None),
             (Some("auto"), true, None),
@@ -1169,9 +1349,9 @@ mod audio_overlap_tests {
 
     #[test]
     fn forced_overlap_rejects_stage_release_and_streaming_on_submit_and_replay() {
-        let profile = profile();
+        let profile = profile(audio_cpp_music::ENGINE, false);
         let temp = tempfile::tempdir().unwrap();
-        let plan = profile.resolve(&Downloader::new(temp.path().to_owned()), Build::Cuda13).unwrap();
+        let plan = fixture_plan(&profile, &Downloader::new(temp.path().to_owned()));
         for stream in [false, true] {
             let mut song = request();
             song.parameters.insert("stream".into(), json!(stream));
