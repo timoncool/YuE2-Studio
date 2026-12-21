@@ -1,0 +1,108 @@
+import { flashPresetEdits, type FlashPresetId } from './flashTrainingPresets';
+
+type Target = 'lm' | 'dit';
+type Adapter = 'lora' | 'dora' | 'lokr';
+
+export interface FlashRecordingDraft {
+  target: Target;
+  adapter_type: Adapter;
+  rank: number;
+  alpha: number;
+  lr: number;
+  wd: number;
+  steps: number;
+  save_every: number;
+  warmup: number;
+  window: number;
+  seed: number;
+  stats_every: number;
+  caption_filter: string;
+  holdout: number;
+  chunk: number;
+  depth: number;
+  soft: boolean;
+  abc_dropout: number;
+  score_every: number;
+  score_window: number;
+  accum: number;
+  lokr_dim: number;
+  lokr_factor: number;
+}
+
+export function defaultsForFlashRecordings(target: Target): FlashRecordingDraft {
+  return {
+    target, adapter_type: 'lora', rank: 16, alpha: 16, lr: 0.0001, wd: 0,
+    steps: 2000, save_every: 250, warmup: 50, window: target === 'lm' ? 512 : 768,
+    seed: 1, stats_every: 0, caption_filter: '',
+    holdout: 0, chunk: 1024, depth: 2, soft: false, abc_dropout: 0.5,
+    score_every: 5, score_window: 256, accum: 1, lokr_dim: 0, lokr_factor: 8,
+  };
+}
+
+export function applyFlashRecordingPreset(
+  draft: FlashRecordingDraft, id: FlashPresetId, tokens: number,
+): FlashRecordingDraft {
+  if (draft.target !== 'lm') return draft;
+  return { ...draft, ...flashPresetEdits(id, tokens, draft.window, draft.score_every) };
+}
+
+function integer(value: number, min = 0, max = 2147483647): boolean {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+function positiveFloat(value: number): boolean {
+  return Number.isFinite(value) && Math.fround(value) > 0 && Number.isFinite(Math.fround(value));
+}
+
+export function flashRecordingSettings(draft: FlashRecordingDraft, tracks: number) {
+  const {
+    target, adapter_type, rank, alpha, lr, wd, steps, save_every, warmup, window,
+    seed, stats_every, caption_filter, holdout, chunk, depth, soft, abc_dropout,
+    score_every, score_window, accum, lokr_dim, lokr_factor,
+  } = draft;
+  const fields: string[] = [];
+  if (target !== 'lm' && target !== 'dit') fields.push('target');
+  if (adapter_type !== 'lora' && adapter_type !== 'dora' && adapter_type !== 'lokr') fields.push('adapter_type');
+  if (!integer(tracks, 1)) fields.push('tracks');
+  const rankIsLokrDimension = adapter_type === 'lokr' && lokr_dim === 0;
+  if (!integer(rank, 1, rankIsLokrDimension ? 65536 : 2147483647)) fields.push('rank');
+  if (!positiveFloat(alpha)) fields.push('alpha');
+  if (!positiveFloat(lr)) fields.push('lr');
+  if (wd !== 0 && !positiveFloat(wd)) fields.push('wd');
+  if (!integer(steps, 1)) fields.push('steps');
+  if (!integer(save_every, 1)) fields.push('save_every');
+  if (!integer(warmup)) fields.push('warmup');
+  if (!integer(window, target === 'lm' ? 2 : 8)) fields.push('window');
+  if (!integer(seed, 0, Number.MAX_SAFE_INTEGER)) fields.push('seed');
+  if (!integer(stats_every)) fields.push('stats_every');
+  if (typeof caption_filter !== 'string' || caption_filter.includes('\0')) fields.push('caption_filter');
+
+  if (target === 'lm') {
+    if (!integer(holdout) || (integer(tracks, 1) && holdout >= tracks)) fields.push('holdout');
+    if (!integer(chunk, 1)) fields.push('chunk');
+    if (!integer(depth, 1, 3)) fields.push('depth');
+    if (typeof soft !== 'boolean') fields.push('soft');
+    if (!Number.isFinite(abc_dropout) || abc_dropout < 0 || abc_dropout > 1) fields.push('abc_dropout');
+    if (score_every !== 0 && !integer(score_every, 2)) fields.push('score_every');
+    if (!integer(score_window, 2)) fields.push('score_window');
+  } else if (target === 'dit' && !integer(accum, 1)) {
+    fields.push('accum');
+  }
+  if (adapter_type === 'lokr') {
+    if (!integer(lokr_dim, 0, 65536)) fields.push('lokr_dim');
+    if (lokr_factor !== -1 && !integer(lokr_factor, 1, 65536)) fields.push('lokr_factor');
+  }
+  if (fields.length) return { ok: false as const, fields };
+
+  const recipe = target === 'lm'
+    ? { target, holdout, chunk, depth, soft, abc_dropout, score_every, score_window } as const
+    : { target, accum } as const;
+  const adapter = adapter_type === 'lokr'
+    ? { adapter_type, lokr_dim, lokr_factor } as const
+    : { adapter_type } as const;
+  const settings = {
+    ...recipe, ...adapter, rank, alpha, lr, wd, steps, save_every, warmup, window,
+    seed, stats_every, caption_filter,
+  };
+  return { ok: true as const, settings };
+}
