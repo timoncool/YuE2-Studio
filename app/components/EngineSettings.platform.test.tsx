@@ -342,10 +342,16 @@ it('opens a configured engine file initially and keeps the user’s collapse acr
   }
 });
 
-it.each([true, false])('saves a different HIP card before launch edits regardless of the old package (installed: %s)', async installed => {
+it.each([
+  { backend: 'hip', installed: true, reloadFails: false },
+  { backend: 'hip', installed: false, reloadFails: false },
+  { backend: 'vulkan', installed: true, reloadFails: false },
+  { backend: 'vulkan', installed: false, reloadFails: false },
+  { backend: 'vulkan', installed: false, reloadFails: true },
+])('saves the HIP target before launch edits from $backend (installed: $installed, reload failure: $reloadFails)', async ({ backend, installed, reloadFails }) => {
   const first = 'vulkan:00000000-0300-0000-0000-000000000000';
   const second = 'vulkan:00000000-0400-0000-0000-000000000000';
-  let options = { backend: 'hip', gpu: first, clamp_fp16: false };
+  let options = { backend, gpu: backend === 'vulkan' ? second : first, clamp_fp16: false };
   const put = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -353,13 +359,20 @@ it.each([true, false])('saves a different HIP card before launch edits regardles
       if (init?.method === 'PUT') {
         options = JSON.parse(String(init.body));
         put(options);
+        return Response.json({ options, engine_restarted: false });
       }
-      return Response.json({ options, platform: 'windows' });
+      const previous = options.backend !== 'hip' || options.gpu !== second;
+      if (!previous && reloadFails) return new Response(null, { status: 503 });
+      return Response.json({
+        options, platform: 'windows', gpu_reselect: previous,
+        in_effect: { max_seq: previous ? 8192 : 16384, max_seq_reason: previous ? 'fitted' : 'full', flash_attention: true },
+        kv_cache_now: { reason: 'set', q8: !previous },
+      });
     }
     if (url === '/engine/hip') return Response.json({
-      platform_supported: true, supported: true, installed: options.gpu === first ? installed : !installed,
+      platform_supported: true, supported: true, installed: options.backend === 'hip' && options.gpu === second ? !installed : installed,
     });
-    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+    if (url === '/v1/system/gpus?backend=hip' || url === '/v1/system/gpus?backend=vulkan') return Response.json({ cards: [
       { index: 0, uuid: first, name: 'Radeon A', memory_gb: 24, pci: '03:00.0' },
       { index: 1, uuid: second, name: 'Radeon B', memory_gb: 16, pci: '04:00.0' },
     ] });
@@ -372,6 +385,10 @@ it.each([true, false])('saves a different HIP card before launch edits regardles
   const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
   try {
     await act(async () => root.render(<EngineSettings />));
+    expect(host.textContent).toContain('Choose your graphics card again');
+    expect(host.textContent).toContain('kvCacheNowF16Set');
+    expect(button('fittedReset')).toBeDefined();
+    if (backend === 'vulkan') await act(async () => button('computeBackend_hip')!.click());
     act(() => host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')!.click());
     const card = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('PCI 04:00.0'))!;
     await act(async () => card.click());
@@ -382,6 +399,15 @@ it.each([true, false])('saves a different HIP card before launch edits regardles
     await act(async () => button('Save · gpuChoice')!.click());
     expect(put).toHaveBeenCalledTimes(1);
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: second, clamp_fp16: false }));
+    expect(host.textContent).not.toContain('Choose your graphics card again');
+    expect(host.textContent).not.toContain('kvCacheNowF16Set');
+    expect(button('fittedReset')).toBeUndefined();
+    if (reloadFails) {
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(host.textContent).not.toContain('kvCacheNowQ8Set');
+    } else {
+      expect(host.textContent).toContain('kvCacheNowQ8Set');
+    }
     expect(flag.checked).toBe(true);
     expect(button('restartEngine')?.disabled).toBe(installed);
     const saveFlags = button(installed ? 'Save' : 'saveAndRestartEngine')!;

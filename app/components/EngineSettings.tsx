@@ -216,7 +216,7 @@ export const EngineSettings: React.FC = () => {
     }
   };
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (preserveDraft = false) => {
     try {
       const response = await fetch('/engine/options');
       if (!response.ok) throw new Error(`Engine options are unavailable (${response.status})`);
@@ -231,7 +231,7 @@ export const EngineSettings: React.FC = () => {
       setSavedMaxSeq(typeof body.saved_max_seq === 'number' ? body.saved_max_seq : null);
       // A settings file written before a flag existed arrives without it;
       // the default keeps the comparison below honest.
-      setOptions({ ...DEFAULTS, ...body.options });
+      if (!preserveDraft) setOptions({ ...DEFAULTS, ...body.options });
       setSaved({ ...DEFAULTS, ...body.options });
       if (!engineFileInitialized.current) {
         setEngineFileOpen(Boolean(body.options.engine_bin));
@@ -286,7 +286,8 @@ export const EngineSettings: React.FC = () => {
     && hip?.platform_supported && hip.supported && !hip.installed && !hip.installing;
   // A different card's package is unknown until saved. Keep launch edits in the draft
   // so this first PUT cannot unexpectedly restart the engine.
-  const saveHipCardFirst = options.backend === 'hip' && options.gpu !== saved.gpu && !gpuOnly;
+  const saveHipCardFirst = options.backend === 'hip' && gpuChanged && !gpuOnly
+    && (options.gpu != null || saved.gpu != null);
   const hipStatusUnknown = options.backend === 'hip' && (!hip || !!hipFailure);
   const hipUnavailable = hipStatusUnknown || (options.backend === 'hip' && !hip?.installed);
   const hipNotReady = hipUnavailable || (options.backend === 'hip' && gpuChanged);
@@ -346,7 +347,15 @@ export const EngineSettings: React.FC = () => {
       setNotice(gpuChanged ? gpuText[language].next : body.engine_restarted
         ? t('engineOptionsSavedRestarted')
         : t('engineOptionsSavedLater'));
-      if (saveHipCardFirst) return;
+      if (saveHipCardFirst) {
+        setGpuReselect(false);
+        setInEffect(null);
+        setSavedMaxSeq(null);
+        setKvCacheNow(null);
+        setServerKvQ8Off(null);
+        await load(true);
+        return;
+      }
       if (restartAfterSaving && gpuOnly) {
         await restart();
         return;
