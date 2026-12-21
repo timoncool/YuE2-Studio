@@ -36,15 +36,17 @@
 
 Already using ACE-Step Studio or MiniMax Music3 Studio? [Copy your songs and playlists](guides/en/getting-started.md#bring-your-ace-step-or-minimax-library-into-ums) without changing the originals. For WebView2, custom storage and manual downloads, see [installation help](guides/en/getting-started.md).
 
-### 6.0 · ACE Music V1 Flash
+### ACE Music V1 Flash
 
 In **Create**, choose **ACE Music V1 Flash**. It’s one model with three alternative engines. Install just one profile:
 
 - **acemusic.cpp** (default) — supply your own ABC score or re-render from a saved plan and its music codes. Start with **Low VRAM** on **Auto**.
-- **HOT-Step-CPP** — use a native Flash LoRA with compatible CUDA hardware and the Flash tools.
+- **HOT-Step-CPP** — [train a Flash LoRA on your own recordings](guides/en/creating-music.md#hot-step-flash-lora) or use an existing adapter. Training requires a compatible NVIDIA GPU and the Flash tools.
 - **audio.cpp** — set the vocal language or keep streaming with **Low VRAM** on.
 
-Try 30 seconds. In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
+In **Duration**, leave **Auto** on to let the model finish the song. Choose an approximate length to give it a target, or set a hard limit for a fixed time slot. A hard limit can cut off the music.
+
+In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
 
 Enable ABC to compose a score first, or turn it off to go straight to audio. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
 

@@ -16,13 +16,17 @@ A **Létrehozás** lapon választhatsz modellt és motort. A **YuE2** stílusbó
 
 Windows x64-re telepítő és hordozható ZIP, Linux x86-64-re kísérleti DEB és AppImage, Apple silicon rendszerű Macre pedig kísérleti DMG csomag érhető el. Az első indításkor a stúdió előre kiválaszt egy, a videokártyádon futtatható modellcsomagot. A letöltés csak a hiányzó fájlokat tölti le, és megszakítás után folytatható.
 
-### 6.0 · ACE Music V1 Flash
+### ACE Music V1 Flash
 
-A létrehozásnál válaszd az ACE Music V1 Flash modellt. Kezdd a Serveurperso motorral, a Low VRAM maradjon automatikus. A tíz profilból elég egyet telepíteni. A HOT-Step és az audio.cpp is választható.
+A létrehozásnál válaszd az ACE Music V1 Flash modellt. Kezdd a acemusic.cpp motorral, a Low VRAM maradjon automatikus. A tíz profilból elég egyet telepíteni. A HOT-Step-CPP és az audio.cpp is választható.
+
+Az időtartam alapértelmezésben automatikus. Megadhatsz hozzávetőleges hosszt vagy szigorú felső határt is.
+
+A HOT-Step-CPP és egy kompatibilis NVIDIA CUDA kártya segítségével saját felvételeiden is [taníthatsz Flash LoRA-t](guides/en/creating-music.md#hot-step-flash-lora).
 
 Először próbálj ki 30 másodpercet. A stílushoz írd be: „szintipop, 108 BPM, meleg basszus, csilingelő billentyűk”. A dalszöveg a [Verse] és a [Chorus] alá kerül. Hangszeres zenéhez hagyd üresen.
 
-Az ABC bekapcsolásával először kotta készül, nélküle rögtön a zene. Saját ABC-hez a Serveurperso motort válaszd. Régi dalhoz használd fel újra a promptot, válts Flashre, majd készíts új változatot. Az újrarenderelés az eredeti motort használja.
+Az ABC bekapcsolásával először kotta készül, nélküle rögtön a zene. Ha a profil fogad ABC-kottát, illeszd be a kotta mezőjébe. Régi dalhoz használd fel újra a promptot, válts Flashre, majd készíts új változatot. Az újrarenderelés az eredeti motort használja.
 
 A 6.0 újdonsága még a YuE2-höz készült Ruach FTW 4.6B v1 és v2, a teljes képernyős szövegszerkesztő, valamint a dinamika, a frekvenciaegyensúly és a sztereó szélesség helyi elemzése. [Flash útmutató (angol)](guides/en/creating-music.md#ace-music-v1-flash)
 

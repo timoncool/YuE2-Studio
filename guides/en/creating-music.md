@@ -16,18 +16,24 @@ Pick a prompt example or try this one from the catalogue:
 
 Put that description in **Style**, not in **Lyrics**. Add words on separate lines beneath
 tags such as `[Verse]` and `[Chorus]`. For an instrumental, leave the lyrics empty and
-describe the instruments instead of a voice. Try 30 seconds for a first take; the default
-is 120 seconds. **Listen while generating** enables a preview when the selected mode supports it.
+describe the instruments instead of a voice.
+
+In **Duration**, leave **Auto** on to let Flash choose the ending. For a song around two
+minutes, choose the approximate option and enter 120 seconds. That gives the music room
+to finish a phrase. Use the hard limit only when the track must fit a fixed slot: it can
+stop mid-phrase. If these choices are missing, update the selected engine and its catalogue.
+
+**Listen while generating** starts a preview as soon as audio is available in a supported
+mode. A new take will not interrupt a track you are already playing.
 On audio.cpp, **Vocal language code** can override automatic language selection.
 
 ### Scores, covers and repeat renders
 
-To supply or edit an ABC score, use **acemusic.cpp**. Paste ABC in the score card or choose
-a score from the library. A cover made this way follows the supplied score; it does not
-send the original recording to Flash as an audio reference. With no input score, **Compose
-an ABC score first** lets the engine write one. HOT-Step-CPP and audio.cpp can compose as part
-of generation, but they do not take an ABC score as input in UMS. audio.cpp uses its score
-internally rather than returning an editable score to the library.
+When your profile offers ABC input, paste the notation in the score card or choose a score
+from the library. Include the key (for example, `K:C`) and at least one complete bar.
+Do not wrap the notation in `<abc>` tags. A cover made this way follows the notes, not the
+original recording. Leave the input empty and enable **Compose an ABC score first** to
+let Flash write the score instead. For a supplied score on HOT-Step-CPP, clear the LoRA first.
 
 Leave **Music codes (CSV) · reuse with original plan** empty for a new composition. If providing
 codes manually, include their original plan. On acemusic.cpp the default step count follows the sampler
@@ -43,11 +49,23 @@ engine, start a new take.
 
 ### HOT-Step Flash LoRA
 
-Use a compatible NVIDIA CUDA device and install the Flash tools under **Training**. Installing
-the tools does not start training. Choose an installed HOT-Step-CPP Flash model set and select
-**LM** (music tokens) or **DiT** (audio latents, when the profile offers it). Confirm the
-option to generate new songs from styles and lyrics before starting. Flash training uses
-that synthetic corpus, not the source recordings, and does not clone their performances.
+1. In **Training**, choose **ACE Music V1 Flash** and an installed **HOT-Step-CPP** profile.
+   Use a supported NVIDIA GPU and install the training tools for recordings when prompted.
+   Installing the tools does not start a run.
+2. Keep the default source, **your own recordings**. Add distinct tracks of up to 600 seconds
+   each. Review the suggested style and lyrics, correct any mistakes and mark tracks without
+   vocals as instrumental. If you set a trigger word, keep it for generation.
+3. Choose **LM** to learn musical sequences or **DiT** to learn how the audio sounds.
+   For LM, a 512-token window needs at least 20.48 seconds of usable music. Use a smaller
+   supported window for shorter clips. Keep at least one track in the training split.
+4. Start training. To resume later, keep the run folder, prepared data and **both** files
+   from the same checkpoint: the adapter and the optimizer state. The adapter alone is
+   enough to generate music, but not to resume training.
+5. In **Create**, choose a compatible HOT-Step-CPP Flash profile. Select the saved LM or DiT
+   adapter, set its strength and add your trigger word to **Style** if you used one.
+
+Generating examples from prompts is a separate option. It trains on **generated music**,
+not the sound of your recordings. Neither method guarantees a copy of a singer’s voice.
 
 For an existing native Flash LoRA, use the **ACE Music V1 Flash** family in the LoRA search,
 or put a compatible `.safetensors` in the adapter folder shown in Create and refresh. The

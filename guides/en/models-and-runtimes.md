@@ -15,8 +15,8 @@ separate YuE2 model or engine.
 | Flash runtime | Scores and playback | Memory and adapters |
 | --- | --- | --- |
 | **acemusic.cpp** | Accepts your ABC or can compose a score. Supports preview while rendering. | **Low VRAM: Auto / On / Off**. Auto uses the available GPU budget; On stages generation so audio starts after composition. Decoder tile size can also be set manually. No LoRA in this profile. |
-| **HOT-Step-CPP** | Can compose an ABC score during generation, but does not accept ABC input. Preview is available without LoRA when streaming is on. | **Low VRAM** uses a full-song render with streaming off. Native LM LoRA, and native DiT LoRA on profiles that advertise it, also render offline. Both need compatible CUDA and the Flash tools. |
-| **audio.cpp** | Can compose an internal ABC score but does not accept ABC input or expose an editable Flash score. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. No LoRA in this profile. |
+| **HOT-Step-CPP** | Can compose a score or accept ABC on updated profiles without a LoRA. Preview is available without LoRA when streaming is on. | **Low VRAM** and native LM or DiT adapters render a complete song before playback. [Train an adapter on your recordings](creating-music.md#hot-step-flash-lora) with a supported NVIDIA GPU and the Flash tools. |
+| **audio.cpp** | Can compose a score or accept ABC when the updated profile offers it. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. No LoRA in this profile. |
 
 On **Apple silicon**, apply the catalogue update in **Models and engines** to
 see the Metal packages. acemusic.cpp requires macOS 13.0 or later. HOT-Step-CPP and

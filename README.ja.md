@@ -14,13 +14,17 @@ YuE2、ACE Music V1 Flash、ACE-Step、MiniMax をひとつの音楽スタジオ
 
 Windows x64 にはインストーラーとポータブル ZIP、Linux x86-64 には DEB と AppImage、Apple Silicon 搭載 Mac には DMG を用意しています。初回起動時に、選択したモデルに必要なコンポーネントと重みをインストールします。
 
-### 6.0 · ACE Music V1 Flash
+### ACE Music V1 Flash
 
-作成画面で ACE Music V1 Flash を選びます。まずは Serveurperso で低 VRAM 設定を自動にします。10 種類のプリセットのうち、必要なのは 1 つだけです。HOT-Step や audio.cpp も使えます。
+作成画面で ACE Music V1 Flash を選びます。まずは acemusic.cpp で低 VRAM 設定を自動にします。10 種類のプリセットのうち、必要なのは 1 つだけです。HOT-Step-CPP や audio.cpp も使えます。
+
+曲の長さは既定で自動です。おおよその長さや上限も指定できます。
+
+HOT-Step-CPP と対応する NVIDIA CUDA GPU があれば、[自分の録音で Flash LoRA を学習](guides/en/creating-music.md#hot-step-flash-lora)できます。
 
 まずは 30 秒で試します。スタイルに「シンセポップ、108 BPM、温かいベース、澄んだ鍵盤」と入力し、[Verse] と [Chorus] の下に歌詞を書きます。インストなら歌詞は空欄にします。
 
-ABC をオンにすると先に楽譜を作り、オフなら直接音楽を生成します。自作の ABC は Serveurperso で入力できます。以前の曲を Flash で試すには、プロンプトを再利用し、モデルを切り替えて新しい曲を作成します。再レンダリングでは元のエンジンが使われます。
+ABC をオンにすると先に楽譜を作り、オフなら直接音楽を生成します。ABC 入力に対応したプロファイルでは、楽譜欄に自作の ABC を貼り付けられます。以前の曲を Flash で試すには、プロンプトを再利用し、モデルを切り替えて新しい曲を作成します。再レンダリングでは元のエンジンが使われます。
 
 6.0 では YuE2 用 Ruach FTW 4.6B v1 と v2、歌詞の全画面編集、ダイナミクス・周波数バランス・ステレオ幅のローカル分析も追加しました。 [Flash ガイド（英語）](guides/en/creating-music.md#ace-music-v1-flash)
 
