@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::{ApiError, AppState, api_error};
 use crate::downloads::{Asset, AssetKind, DownloadProgress, Downloader};
 use anyhow::{Context, ensure};
+use music_engine::yue_server::HipDevice;
 
 const SCOPE: &str = "yue2-engine-hip";
 
@@ -40,45 +41,100 @@ struct Adapter {
 }
 
 #[derive(Clone, Debug)]
-struct Host {
+pub(super) struct Host {
     gfx: Gfx,
     driver: Option<String>,
+    /// More than one AMD adapter: HIP may then start only on a card matched by its PCI address.
+    pub(super) several: bool,
 }
 
-fn select_host(adapters: &[Adapter]) -> Result<Host, String> {
-    let mut amd = adapters.iter().filter_map(|adapter| {
-        let id = adapter.pnp_device_id.as_ref()?.to_ascii_uppercase();
-        id.starts_with(r"PCI\VEN_1002&").then_some((id, adapter))
-    });
-    let Some((id, adapter)) = amd.next() else {
-        return Err(
-            "No AMD PCI display adapter was detected for HIP. Choose Vulkan or Auto.".into(),
-        );
-    };
-    if amd.next().is_some() {
-        return Err("Multiple AMD adapters were detected. Their ROCm order cannot be verified. Choose Vulkan or Auto.".into());
+/// A card's place on the PCI bus: bus, device and function, in PCI domain 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PciAddress {
+    pub(super) bus: u8,
+    pub(super) device: u8,
+    pub(super) function: u8,
+}
+
+impl PciAddress {
+    /// `hipDeviceGetPCIBusId`'s `domain:bus:device.function`. None outside domain 0, which the address Windows gives a
+    /// Vulkan card does not carry, so a device there is never taken for one in domain 0.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn from_hip(text: &str) -> Option<Self> {
+        let mut parts = text.trim().split(':');
+        let (domain, bus, slot, None) = (parts.next()?, parts.next()?, parts.next()?, parts.next()) else { return None };
+        let (device, function) = slot.split_once('.')?;
+        (u32::from_str_radix(domain, 16).ok()? == 0).then_some(())?;
+        let address = Self {
+            bus: u8::from_str_radix(bus, 16).ok()?,
+            device: u8::from_str_radix(device, 16).ok()?,
+            function: u8::from_str_radix(function, 16).ok()?,
+        };
+        (address.device < 32 && address.function < 8).then_some(address)
     }
-    let device = id
-        .split('&')
-        .nth(1)
-        .and_then(|field| field.strip_prefix("DEV_"));
-    let gfx = match device {
-        Some("13C0") => Gfx::Gfx1036,
+}
+
+impl std::fmt::Display for PciAddress {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:02x}:{:02x}.{:x}", self.bus, self.device, self.function)
+    }
+}
+
+/// The card chosen for HIP, as Vulkan lists it: its PCI device id, and its PCI address when Windows gives one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HipCard {
+    pub(super) name: String,
+    pub(super) device_id: u32,
+    pub(super) address: Option<PciAddress>,
+}
+
+fn gfx_of(device_id: &str) -> Option<Gfx> {
+    match device_id {
+        "13C0" => Some(Gfx::Gfx1036),
         // ROCm's PCI map identifies these devices as gfx1100.
-        Some("7448" | "7449" | "744A" | "744C" | "745E") => Gfx::Gfx1100,
+        "7448" | "7449" | "744A" | "744C" | "745E" => Some(Gfx::Gfx1100),
+        _ => None,
+    }
+}
+
+/// Whether a HIP package is published for this AMD PCI device id.
+pub(super) fn has_package(device_id: u32) -> bool {
+    gfx_of(&format!("{device_id:04X}")).is_some()
+}
+
+fn select_host(adapters: &[Adapter], card: Option<&HipCard>) -> Result<Host, String> {
+    let amd: Vec<_> = adapters.iter().filter_map(|adapter| {
+        let id = adapter.pnp_device_id.as_ref()?.to_ascii_uppercase();
+        let fields = id.strip_prefix(r"PCI\VEN_1002&")?;
+        // every AMD adapter counts, even one whose device id cannot be read
+        let device = fields.split('&').next().and_then(|field| field.strip_prefix("DEV_")).unwrap_or_default();
+        Some((device.to_owned(), adapter))
+    }).collect();
+    let (device, adapter) = match amd.as_slice() {
+        [] => return Err("No AMD PCI display adapter was detected for HIP. Choose Vulkan or Auto.".into()),
+        [(device, adapter)] => {
+            if card.is_some_and(|card| format!("{:04X}", card.device_id) != *device) {
+                return Err("The chosen AMD adapter is no longer present.".into());
+            }
+            (device.clone(), *adapter)
+        }
         _ => {
-            return Err(
-                "No HIP package matches this AMD PCI device. Choose Vulkan or Auto.".into(),
-            );
+            // Vulkan and ROCm number the adapters each their own way: only the chosen card's PCI address tells
+            // which ROCm device it is (`match_card`), and its device id which package it takes.
+            let Some(card) = card.filter(|card| card.address.is_some()) else {
+                return Err("Multiple AMD adapters were detected. Their ROCm order cannot be verified. Choose Vulkan or Auto.".into());
+            };
+            let device = format!("{:04X}", card.device_id);
+            let (_, adapter) = amd.iter().find(|(id, _)| *id == device)
+                .ok_or("The chosen AMD adapter is no longer present.")?;
+            (device, *adapter)
         }
     };
-    Ok(Host {
-        gfx,
-        driver: adapter.driver_version.clone(),
-    })
+    let gfx = gfx_of(&device).ok_or("No HIP package matches this AMD PCI device. Choose Vulkan or Auto.")?;
+    Ok(Host { gfx, driver: adapter.driver_version.clone(), several: amd.len() > 1 })
 }
 
-fn query_host() -> Result<Host, String> {
+fn query_adapters() -> Result<Vec<Adapter>, String> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
         return Err("Native YuE2 HIP components are available on Windows x64.".into());
     }
@@ -94,7 +150,7 @@ fn query_host() -> Result<Host, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let adapters = command
+    command
         .output()
         .ok()
         .filter(|output| output.status.success())
@@ -102,26 +158,197 @@ fn query_host() -> Result<Host, String> {
         .ok_or_else(|| {
             "Unable to identify AMD PCI devices on this Windows host. Choose Vulkan or Auto."
                 .to_string()
-        })?;
-    select_host(&adapters)
+        })
 }
 
-fn detect_host(refresh: bool) -> Result<Host, String> {
+fn detect_host(refresh: bool, card: Option<&HipCard>) -> Result<Host, String> {
     use std::time::{Duration, Instant};
-    type Report = (Instant, Result<Host, String>);
-    static HOST: std::sync::Mutex<Option<Report>> = std::sync::Mutex::new(None);
-    let mut cached = HOST
+    type Report = (Instant, Result<Vec<Adapter>, String>);
+    static ADAPTERS: std::sync::Mutex<Option<Report>> = std::sync::Mutex::new(None);
+    let mut cached = ADAPTERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !refresh
-        && let Some((checked, result)) = cached.as_ref()
-        && checked.elapsed() < Duration::from_secs(3)
-    {
-        return result.clone();
+    if refresh || cached.as_ref().is_none_or(|(checked, _)| checked.elapsed() >= Duration::from_secs(3)) {
+        *cached = Some((Instant::now(), query_adapters()));
     }
-    let result = query_host();
-    *cached = Some((Instant::now(), result.clone()));
-    result
+    let (_, adapters) = cached.as_ref().expect("adapters were just queried");
+    select_host(adapters.as_ref()?, card)
+}
+
+pub(crate) const DEVICES_FLAG: &str = "--hip-devices-worker";
+
+/// The HIP ordinal of the card at `address`: the one device HIP lists there. Every address HIP lists must read in
+/// PCI domain 0, or a device elsewhere could share the card's bus, device and function.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn device_at(address: PciAddress, devices: &[HipDevice]) -> Result<&HipDevice, String> {
+    let mut found = None;
+    for device in devices {
+        let at = PciAddress::from_hip(&device.pci)
+            .ok_or_else(|| format!("HIP device {} has the PCI address {:?}, which cannot be compared", device.ordinal, device.pci))?;
+        if at == address && found.replace(device).is_some() {
+            return Err(format!("HIP lists more than one device at PCI {address}"));
+        }
+    }
+    found.ok_or_else(|| {
+        let listed: Vec<_> = devices.iter().map(|device| format!("{} at {}", device.name, device.pci)).collect();
+        format!("HIP lists no device at PCI {address} ({})", if listed.is_empty() { "no devices".into() } else { listed.join(", ") })
+    })
+}
+
+/// The second probe, run as the engine will be with only `device` shown: it must list that one device, at the same
+/// address.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn shown_alone(device: &HipDevice, shown: &[HipDevice]) -> Result<(), String> {
+    match shown {
+        [alone] if alone.pci.eq_ignore_ascii_case(&device.pci) && alone.ordinal == 0 => Ok(()),
+        _ => Err(format!("with HIP_VISIBLE_DEVICES={} HIP lists {} device(s), not the one at {}", device.ordinal, shown.len(), device.pci)),
+    }
+}
+
+/// The ROCm device of the card at `address`, read by the HIP runtime of the engine at `engine` in a process of its
+/// own, then confirmed by a second probe that sees only that device, as the engine will.
+#[cfg(windows)]
+pub(super) fn match_card(engine: &Path, address: PciAddress) -> Result<HipDevice, String> {
+    let root = crate::studio_data_root().ok_or("Unknown studio data directory")?;
+    let package = Runtime::new(&root).engine_package(engine).map_err(|error| error.to_string())?;
+    match_listed(address, |visible| {
+        let devices = probe_devices(package, visible)?;
+        if visible.is_none() {
+            device_at(address, &devices)?.require_unique_startup_identity(&devices)?;
+        }
+        Ok(devices)
+    })
+}
+
+/// The device at `address` in `probe(None)`, every device HIP lists, confirmed by `probe(Some(ordinal))`, the list
+/// with only that device shown. Each probe is a process of its own, so the machine may change between them: the
+/// match holds only while the second one still shows that device alone.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn match_listed(
+    address: PciAddress,
+    mut probe: impl FnMut(Option<u32>) -> Result<Vec<HipDevice>, String>,
+) -> Result<HipDevice, String> {
+    let device = device_at(address, &probe(None)?)?.clone();
+    shown_alone(&device, &probe(Some(device.ordinal))?)?;
+    Ok(device)
+}
+
+#[cfg(not(windows))]
+pub(super) fn match_card(_engine: &Path, _address: PciAddress) -> Result<HipDevice, String> {
+    Err("HIP cards are matched on Windows only".into())
+}
+
+/// The devices the package's HIP runtime lists, read by the studio's own executable as a worker process with
+/// the engine's device environment, so the studio never loads HIP itself.
+#[cfg(windows)]
+fn probe_devices(package: &Package, visible: Option<u32>) -> Result<Vec<HipDevice>, String> {
+    use std::io::{Read, Seek};
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, Instant};
+    let executable = std::env::current_exe().map_err(|error| format!("The studio executable is unknown: {error}"))?;
+    let mut command = std::process::Command::new(executable);
+    command.arg(DEVICES_FLAG).arg(package.asset.id);
+    music_engine::yue_server::apply_hip_devices(&mut command, visible);
+    // Don't let a full pipe stall the child while the parent watches its deadline.
+    let capture = || -> std::io::Result<_> {
+        let file = tempfile::tempfile()?;
+        Ok((file.try_clone()?, file))
+    };
+    let (mut output, stdout) = capture().map_err(|error| error.to_string())?;
+    let (mut errors, stderr) = capture().map_err(|error| error.to_string())?;
+    command.stdin(std::process::Stdio::null()).stdout(stdout).stderr(stderr);
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut child = music_core::process::spawn_dying_with_parent(command)
+        .map_err(|error| format!("The HIP device probe did not start: {error}"))?;
+    music_core::process::adopt(&child);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
+            result => {
+                let reason = match result {
+                    Ok(_) => "The HIP device probe did not answer within 15 seconds".to_string(),
+                    Err(error) => format!("The HIP device probe could not be watched: {error}"),
+                };
+                child.kill().map_err(|error| format!("{reason}; could not stop probe: {error}"))?;
+                child.wait().map_err(|error| format!("{reason}; could not reap probe: {error}"))?;
+                return Err(reason);
+            }
+        }
+    };
+    let stream = if status.success() { &mut output } else { &mut errors };
+    let mut message = String::new();
+    stream.rewind().and_then(|_| stream.read_to_string(&mut message))
+        .map_err(|error| format!("Cannot read HIP probe output ({status}): {error}"))?;
+    if !status.success() {
+        return Err(format!("The HIP device probe failed ({status}): {}", message.trim()));
+    }
+    serde_json::from_str(message.trim()).map_err(|error| format!("The HIP device probe answered unreadably: {error}"))
+}
+
+/// The HIP runtime library every published package carries beside its engine.
+const HIP_RUNTIME: &str = "amdhip64_7.dll";
+
+#[cfg(any(windows, test))]
+fn probe_package(mut args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<&'static Package> {
+    let id = args.next().context("Missing HIP package ID")?;
+    ensure!(args.next().is_none(), "Unexpected HIP device probe argument");
+    PACKAGES.iter().find(|package| id == package.asset.id).context("Unknown HIP package ID")
+}
+
+#[cfg(windows)]
+pub(crate) fn print_devices(args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()> {
+    use std::ffi::{CStr, c_char};
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
+    };
+    let package = probe_package(args)?;
+    let root = crate::studio_data_root().context("Unknown studio data directory")?;
+    let (runtime, _verified_file) = Runtime::new(&root).probe_library(package)?;
+    let path: Vec<u16> = runtime.as_os_str().encode_wide().chain([0]).collect();
+    // The runtime and the libraries it needs come from the package folder, as the engine loads them. Each entry point
+    // is the HIP C function of that name; the process ends after printing, which unloads the runtime.
+    let devices = unsafe {
+        let module = LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if module.is_null() {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("Load {}", runtime.display()));
+        }
+        let entry = |name: &[u8]| GetProcAddress(module, name.as_ptr())
+            .with_context(|| format!("{} has no {}", runtime.display(), String::from_utf8_lossy(&name[..name.len() - 1])));
+        let count: unsafe extern "C" fn(*mut i32) -> i32 = std::mem::transmute(entry(b"hipGetDeviceCount\0")?);
+        let bus_id: unsafe extern "C" fn(*mut c_char, i32, i32) -> i32 = std::mem::transmute(entry(b"hipDeviceGetPCIBusId\0")?);
+        let name: unsafe extern "C" fn(*mut c_char, i32, i32) -> i32 = std::mem::transmute(entry(b"hipDeviceGetName\0")?);
+        let total: unsafe extern "C" fn(*mut usize, i32) -> i32 = std::mem::transmute(entry(b"hipDeviceTotalMem\0")?);
+        let mut devices = 0;
+        let status = count(&mut devices);
+        ensure!(status == 0, "hipGetDeviceCount returned {status}");
+        let text = |read: &dyn Fn(*mut c_char, i32) -> i32, what: &str| -> anyhow::Result<String> {
+            let mut buffer = [0 as c_char; 256];
+            let status = read(buffer.as_mut_ptr(), buffer.len() as i32 - 1);
+            ensure!(status == 0, "{what} returned {status}");
+            Ok(CStr::from_ptr(buffer.as_ptr()).to_string_lossy().trim().to_owned())
+        };
+        (0..devices).map(|ordinal| {
+            let mut memory = 0;
+            let status = total(&mut memory, ordinal);
+            ensure!(status == 0, "hipDeviceTotalMem returned {status}");
+            Ok(HipDevice {
+                ordinal: ordinal as u32,
+                pci: text(&|buffer, length| bus_id(buffer, length, ordinal), "hipDeviceGetPCIBusId")?.to_ascii_lowercase(),
+                name: text(&|buffer, length| name(buffer, length, ordinal), "hipDeviceGetName")?,
+                memory_bytes: memory as u64,
+            })
+        }).collect::<anyhow::Result<Vec<_>>>()?
+    };
+    println!("{}", serde_json::to_string(&devices)?);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn print_devices(_args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()> {
+    anyhow::bail!("HIP devices are probed on Windows only")
 }
 struct Package {
     gfx: Gfx,
@@ -208,7 +435,7 @@ fn executable(root: &Path, package: &Package) -> anyhow::Result<PathBuf> {
     for file in [
         "yue-server.exe",
         "ggml-hip.dll",
-        "amdhip64_7.dll",
+        HIP_RUNTIME,
         "hipblas.dll",
         "rocblas.dll",
         "rocm_kpack.dll",
@@ -226,8 +453,75 @@ fn executable(root: &Path, package: &Package) -> anyhow::Result<PathBuf> {
     Ok(root.join("bin/yue-server.exe"))
 }
 
+fn checked_component(path: &Path) -> anyhow::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(!metadata.is_symlink(), "Linked HIP component: {}", path.display());
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+        };
+        ensure!(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Redirected HIP component: {}", path.display());
+        if metadata.is_file() {
+            let file = fs::File::open(path)?;
+            let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+            // The handle stays open until the file information has been copied.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            ensure!(unsafe { info.assume_init() }.nNumberOfLinks == 1, "Hard-linked HIP component: {}", path.display());
+        }
+    }
+    #[cfg(unix)]
+    if metadata.is_file() {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(metadata.nlink() == 1, "Hard-linked HIP component: {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn verified_runtime_file(archive: &Path, archive_sha: &str, library: &Path) -> anyhow::Result<fs::File> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek};
+
+    // Keep the verified DLL open without write/delete sharing through LoadLibraryExW.
+    let mut read_only = fs::OpenOptions::new();
+    read_only.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        read_only.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    let digest = |input: &mut dyn Read| -> anyhow::Result<String> {
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0u8; 1 << 20];
+        loop {
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&buffer[..count]);
+        }
+        Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    };
+    checked_component(archive)?;
+    let mut file = read_only.open(archive).context("Open the pinned HIP archive")?;
+    ensure!(digest(&mut file)? == archive_sha, "The HIP archive checksum changed.");
+    file.rewind()?;
+    let mut zip = zip::ZipArchive::new(file)?;
+    let mut original = zip.by_name("bin/amdhip64_7.dll").context("Missing HIP runtime in the pinned archive")?;
+    let mut installed = read_only.open(library)?;
+    ensure!(installed.metadata()?.len() == original.size() && digest(&mut installed)? == digest(&mut original)?,
+        "The installed HIP runtime DLL differs from the pinned archive. Reinstall the HIP component.");
+    Ok(installed)
+}
+
 #[derive(Clone)]
 pub(super) struct Runtime {
+    data_root: PathBuf,
     downloads: Downloader,
     installing: Arc<tokio::sync::Mutex<()>>,
 }
@@ -235,6 +529,7 @@ pub(super) struct Runtime {
 impl Runtime {
     pub(super) fn new(root: &Path) -> Self {
         Self {
+            data_root: root.to_owned(),
             downloads: Downloader::new(root.join("engine-runtime/hip")),
             installing: Default::default(),
         }
@@ -247,8 +542,41 @@ impl Runtime {
             .join(&package.sha256[..12])
     }
 
+    #[cfg(any(windows, test))]
+    fn engine_package(&self, engine: &Path) -> anyhow::Result<&'static Package> {
+        ensure!(self.data_root.is_absolute(), "Unknown studio data directory");
+        let mut matches = PACKAGES.iter().filter(|package| self.root(package).join("bin/yue-server.exe") == engine);
+        let package = matches.next().context("The engine is not a managed HIP package")?;
+        ensure!(matches.next().is_none(), "Ambiguous HIP engine package");
+        Ok(package)
+    }
+
+    #[cfg(any(windows, test))]
+    fn probe_library(&self, package: &Package) -> anyhow::Result<(PathBuf, fs::File)> {
+        let engine = self.installed(package)?;
+        ensure!(crate::pin_sha::holds(&engine, ENGINE_SHA), "The HIP executable checksum changed.");
+        let library = engine.with_file_name(HIP_RUNTIME);
+        let verified = verified_runtime_file(&self.downloads.path_of(&package.asset), package.sha256, &library)?;
+        Ok((library, verified))
+    }
+
     fn installed(&self, package: &Package) -> anyhow::Result<PathBuf> {
         let root = self.root(package);
+        ensure!(self.data_root.is_absolute(), "Unknown studio data directory");
+        let mut directory = self.data_root.clone();
+        checked_component(&directory)?;
+        for component in root.join("bin").strip_prefix(&self.data_root)?.components() {
+            directory.push(component);
+            checked_component(&directory)?;
+        }
+        for file in [root.join("install.json"), root.join("BUILD.json"), directory.join("yue-server.exe"), directory.join(HIP_RUNTIME)] {
+            checked_component(&file)?;
+        }
+        let record = crate::install_record::read(&root.join("install.json")).context("Missing HIP install record")?;
+        ensure!(record.sha256 == package.sha256
+            && ["bin/yue-server.exe", "bin/amdhip64_7.dll"].iter()
+                .all(|path| record.files.iter().any(|file| file.path == *path)),
+            "The HIP installation does not belong to this package.");
         ensure!(
             crate::install_record::matches(&root.join("install.json"), package.asset.url, &root)
                 == Some(true),
@@ -257,29 +585,41 @@ impl Runtime {
         executable(&root, package)
     }
 
-    pub(super) async fn verified_executable(&self) -> Result<PathBuf, String> {
-        self.selected_path(true).await
+    /// The installed engine for `card`, the card chosen for HIP, and the host it was chosen on.
+    pub(super) async fn verified_executable(&self, card: Option<HipCard>) -> Result<(PathBuf, Host), String> {
+        let (binary, host) = self.selected_path(true, card).await?;
+        let binary = binary.ok_or_else(|| format!(
+            "Install the YuE2 HIP component for {} in Engine Settings, or choose Vulkan.", host.gfx.name()
+        ))?;
+        Ok((binary, host))
     }
 
-    pub(super) async fn selected_path(&self, verify: bool) -> Result<PathBuf, String> {
+    pub(super) async fn selected_path(&self, verify: bool, card: Option<HipCard>) -> Result<(Option<PathBuf>, Host), String> {
         let runtime = self.clone();
         tokio::task::spawn_blocking(move || {
-            let host = detect_host(verify)?;
-            let package = package(host.gfx).ok_or_else(|| "No published HIP component is available for this device.".to_string())?;
-            let dir = runtime.root(package);
-            if !dir.is_dir() {
-                return Err(format!("Install the YuE2 HIP component for {} in Engine Settings, or choose Vulkan.", host.gfx.name()));
-            }
-            let binary = runtime.installed(package).map_err(|error| error.to_string())?;
-            #[cfg(windows)]
-            if verify {
-                music_engine::yue_server::hip_tensile_directory(&binary).map_err(|error| error.to_string())?;
-            }
-            if verify && !crate::pin_sha::holds(&binary, ENGINE_SHA) {
-                return Err("The HIP executable checksum changed. Reinstall the component or choose Vulkan.".into());
-            }
-            Ok(binary)
+            let host = detect_host(verify, card.as_ref())?;
+            let binary = runtime.path_for_host(&host, verify).map_err(|error| error.to_string())?;
+            Ok((binary, host))
         }).await.map_err(|error| error.to_string())?
+    }
+
+    // Settings must be able to save the install target before its package exists.
+    // An existing but invalid installation is still an error.
+    fn path_for_host(&self, host: &Host, verify: bool) -> anyhow::Result<Option<PathBuf>> {
+        let package = package(host.gfx).context("No published HIP component is available for this device.")?;
+        match fs::symlink_metadata(self.root(package)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        let binary = self.installed(package)?;
+        if verify {
+            #[cfg(windows)]
+            music_engine::yue_server::hip_tensile_directory(&binary)?;
+            ensure!(crate::pin_sha::holds(&binary, ENGINE_SHA),
+                "The HIP executable checksum changed. Reinstall the component or choose Vulkan.");
+        }
+        Ok(Some(binary))
     }
 
     fn unpack(&self, package: &Package) -> anyhow::Result<()> {
@@ -360,8 +700,8 @@ pub(super) struct Status {
 }
 
 impl Runtime {
-    pub(super) async fn status(&self) -> Status {
-        let host = tokio::task::spawn_blocking(|| detect_host(false))
+    pub(super) async fn status(&self, card: Result<Option<HipCard>, String>) -> Status {
+        let host = tokio::task::spawn_blocking(move || detect_host(false, card?.as_ref()))
             .await
             .unwrap_or_else(|error| Err(error.to_string()));
         let mut output = Status {
@@ -407,7 +747,7 @@ impl Runtime {
 }
 
 pub(super) async fn get(State(state): State<AppState>) -> Json<Status> {
-    let mut status = state.engine_hip.status().await;
+    let mut status = state.engine_hip.status(super::planned_hip_card(&state).await).await;
     let using_hip =
         *state.active_device.read().await == Some(music_engine::yue_server::ComputeBackend::Hip);
     status.active = using_hip && state.music_server.health().await;
@@ -418,7 +758,8 @@ pub(super) async fn install(
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
     let runtime = state.engine_hip.clone();
-    let host = tokio::task::spawn_blocking(|| detect_host(true))
+    let card = super::planned_hip_card(&state).await.map_err(|error| api_error(StatusCode::CONFLICT, error))?;
+    let host = tokio::task::spawn_blocking(move || detect_host(true, card.as_ref()))
         .await
         .unwrap_or_else(|error| Err(error.to_string()))
         .map_err(|error| api_error(StatusCode::CONFLICT, error))?;
@@ -469,6 +810,90 @@ mod tests {
         Adapter {
             pnp_device_id: Some(pnp.into()),
             driver_version: None,
+        }
+    }
+
+    #[test]
+    fn hip_probe_accepts_only_one_managed_package_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(temp.path());
+        let foreign = temp.path().join(HIP_RUNTIME);
+        fs::write(&foreign, b"foreign").unwrap();
+        assert!(probe_package(std::iter::empty()).is_err());
+        assert!(probe_package(["unknown".into()].into_iter()).is_err());
+        assert!(probe_package([foreign.into_os_string()].into_iter()).is_err());
+        assert!(runtime.engine_package(&temp.path().join("yue-server.exe")).is_err());
+        for package in PACKAGES {
+            let engine = runtime.root(package).join("bin/yue-server.exe");
+            let id = runtime.engine_package(&engine).unwrap().asset.id;
+            let selected = probe_package([id.into()].into_iter()).unwrap();
+            assert_eq!(selected.gfx, package.gfx);
+            assert!(probe_package([id.into(), "extra".into()].into_iter()).is_err());
+            assert!(runtime.probe_library(selected).is_err());
+        }
+    }
+
+    #[test]
+    fn hip_probe_rejects_same_size_dll_substitution_and_replaced_archive() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("runtime.zip");
+        let library = temp.path().join(HIP_RUNTIME);
+        let write_archive = |contents: &[u8]| {
+            let mut writer = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            writer.start_file("bin/amdhip64_7.dll", zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(contents).unwrap();
+            writer.finish().unwrap();
+        };
+        write_archive(b"original");
+        let pin = crate::install_record::sha256_of(&archive).unwrap();
+        fs::write(&library, b"original").unwrap();
+        drop(verified_runtime_file(&archive, &pin, &library).unwrap());
+        fs::write(&library, b"replaced").unwrap();
+        let error = verified_runtime_file(&archive, &pin, &library).unwrap_err();
+        assert!(error.to_string().contains("DLL differs"));
+        write_archive(b"replaced");
+        let error = verified_runtime_file(&archive, &pin, &library).unwrap_err();
+        assert!(error.to_string().contains("archive checksum"));
+    }
+
+    #[test]
+    fn hip_probe_rejects_foreign_installation_bad_engine_and_linked_library_before_loading() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(temp.path());
+        let package = &PACKAGES[0];
+        let root = runtime.root(package);
+        let bin = root.join("bin");
+        fs::create_dir_all(bin.join("rocblas/library")).unwrap();
+        let mut files = vec![root.join("BUILD.json")];
+        fs::write(&files[0], serde_json::to_vec(&serde_json::json!({
+            "gpu_target": package.gfx.name(), "rocm": "10.1.0",
+            "engine_revision": package.revision, "engine_sha256": ENGINE_SHA,
+        })).unwrap()).unwrap();
+        for name in ["yue-server.exe", HIP_RUNTIME, "hipblas.dll", "rocblas.dll", "ggml-hip.dll",
+            "rocm_kpack.dll", "libomp140.x86_64.dll"] {
+            fs::write(bin.join(name), b"fixture").unwrap();
+            files.push(bin.join(name));
+        }
+        let record = |source: &Package| {
+            crate::install_record::write(&root.join("install.json"), source.asset.url, source.sha256, &files, &root).unwrap();
+        };
+        record(&PACKAGES[1]);
+        assert!(runtime.probe_library(package).unwrap_err().to_string().contains("does not belong"));
+        record(package);
+        assert_eq!(runtime.installed(package).unwrap(), bin.join("yue-server.exe"));
+        assert!(runtime.probe_library(package).unwrap_err().to_string().contains("checksum"));
+
+        let outside = temp.path().join("outside.dll");
+        fs::rename(bin.join(HIP_RUNTIME), &outside).unwrap();
+        fs::hard_link(&outside, bin.join(HIP_RUNTIME)).unwrap();
+        assert!(runtime.probe_library(package).unwrap_err().to_string().contains("Hard-linked"));
+        #[cfg(unix)]
+        {
+            let redirected = temp.path().join("foreign-bin");
+            fs::rename(&bin, &redirected).unwrap();
+            std::os::unix::fs::symlink(redirected, &bin).unwrap();
+            assert!(runtime.probe_library(package).unwrap_err().to_string().contains("Linked HIP"));
         }
     }
 
@@ -533,22 +958,181 @@ mod tests {
     fn selects_known_amd_pci_and_refuses_ambiguous_ordinals() {
         let amd = r"PCI\VEN_1002&DEV_13C0&SUBSYS_00000000";
         assert_eq!(
-            select_host(&[adapter(amd), adapter(r"PCI\VEN_10DE&DEV_2684")])
+            select_host(&[adapter(amd), adapter(r"PCI\VEN_10DE&DEV_2684")], None)
                 .unwrap()
                 .gfx,
             Gfx::Gfx1036
         );
         assert_eq!(
-            select_host(&[adapter(r"PCI\VEN_1002&DEV_744C")])
+            select_host(&[adapter(r"PCI\VEN_1002&DEV_744C")], None)
                 .unwrap()
                 .gfx,
             Gfx::Gfx1100
         );
         assert!(
-            select_host(&[adapter(amd), adapter(r"PCI\VEN_1002&DEV_0000")])
+            select_host(&[adapter(amd), adapter(r"PCI\VEN_1002&DEV_0000")], None)
                 .unwrap_err()
                 .contains("Multiple AMD")
         );
-        assert!(select_host(&[adapter(r"PCI\VEN_1002&DEV_0000")]).is_err());
+        assert!(select_host(&[adapter(r"PCI\VEN_1002&DEV_0000")], None).is_err());
+    }
+
+    fn xtx_address() -> PciAddress {
+        PciAddress { bus: 3, device: 0, function: 0 }
+    }
+
+    fn card(device_id: u32, address: Option<PciAddress>) -> HipCard {
+        HipCard { name: "AMD Radeon RX 7900 XTX".into(), device_id, address }
+    }
+
+    fn device(ordinal: u32, pci: &str, name: &str) -> HipDevice {
+        HipDevice { ordinal, pci: pci.into(), name: name.into(), memory_bytes: 24 << 30 }
+    }
+
+    /// The devices HIP listed on the computer this was built on: the integrated Radeon first, the RX 7900 XTX second,
+    /// while Vulkan lists them the other way round.
+    fn listed_here() -> Vec<HipDevice> {
+        vec![device(0, "0000:0f:00.0", "AMD Radeon(TM) Graphics"), device(1, "0000:03:00.0", "AMD Radeon RX 7900 XTX")]
+    }
+
+    #[test]
+    fn hip_settings_can_target_an_uninstalled_second_architecture() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(temp.path());
+        let adapters = [
+            adapter(r"PCI\VEN_1002&DEV_744C"),
+            adapter(r"PCI\VEN_1002&DEV_13C0"),
+        ];
+        let auto = select_host(&adapters, Some(&card(0x744C, Some(xtx_address())))).unwrap();
+        let target = card(0x13C0, Some(PciAddress { bus: 15, device: 0, function: 0 }));
+        let chosen = select_host(&adapters, Some(&target)).unwrap();
+        assert_eq!((auto.gfx, chosen.gfx), (Gfx::Gfx1100, Gfx::Gfx1036));
+        fs::create_dir_all(runtime.root(package(auto.gfx).unwrap())).unwrap();
+        assert_eq!(runtime.path_for_host(&chosen, true).unwrap(), None);
+        let install_target = package(chosen.gfx).unwrap();
+        assert_eq!(install_target.asset.id, "yue2-hip-gfx1036");
+        fs::create_dir_all(runtime.root(install_target)).unwrap();
+        assert!(runtime.path_for_host(&chosen, true).is_err());
+    }
+
+    #[test]
+    fn hip_startup_refuses_indistinguishable_cards_even_after_a_successful_pci_match() {
+        let mut devices = [
+            device(0, "0000:08:00.0", "RX 7900 XTX"),
+            device(1, "0000:03:00.0", "RX 7900 XTX"),
+        ];
+        let chosen = device_at(xtx_address(), &devices).unwrap().clone();
+        shown_alone(&chosen, &[HipDevice { ordinal: 0, ..chosen.clone() }]).unwrap();
+        let error = chosen.require_unique_startup_identity(&devices).unwrap_err();
+        assert!(error.contains("0000:03:00.0") && error.contains("0000:08:00.0"));
+        devices[0].memory_bytes -= 128 << 20;
+        assert!(chosen.require_unique_startup_identity(&devices).is_err());
+        devices[0].memory_bytes = 16 << 30;
+        chosen.require_unique_startup_identity(&devices).unwrap();
+    }
+
+    #[test]
+    fn several_amd_adapters_take_the_package_of_the_card_with_a_pci_address() {
+        let here = [adapter(r"PCI\VEN_1002&DEV_164E&SUBSYS_00000000"), adapter(r"PCI\VEN_1002&DEV_744C&SUBSYS_00000000")];
+        let host = select_host(&here, Some(&card(0x744C, Some(xtx_address())))).unwrap();
+        assert_eq!((host.gfx, host.several), (Gfx::Gfx1100, true));
+        // Without the chosen card's address the old refusal stands.
+        for unmatched in [None, Some(card(0x744C, None))] {
+            assert!(select_host(&here, unmatched.as_ref()).unwrap_err().contains("Multiple AMD adapters"));
+        }
+        // A chosen card without a package is refused, whatever else is present.
+        assert!(select_host(&here, Some(&card(0x164E, Some(PciAddress { bus: 15, device: 0, function: 0 })))).unwrap_err()
+            .contains("No HIP package"));
+        // One AMD adapter: as before, and not several.
+        assert!(!select_host(&here[1..], None).unwrap().several);
+        assert!(has_package(0x744C) && has_package(0x13C0) && !has_package(0x164E));
+    }
+
+    #[test]
+    fn the_chosen_card_takes_its_own_package_and_driver_whatever_else_is_present() {
+        // Every card with a package, the gfx1036 one and each gfx1100 one, in one computer with an AMD card
+        // without a package; each adapter has its own driver.
+        let packaged = [
+            (0x13C0, Gfx::Gfx1036),
+            (0x7448, Gfx::Gfx1100), (0x7449, Gfx::Gfx1100), (0x744A, Gfx::Gfx1100), (0x744C, Gfx::Gfx1100), (0x745E, Gfx::Gfx1100),
+        ];
+        let present: Vec<Adapter> = packaged.iter().map(|(id, _)| *id).chain([0x164E]).map(|id: u32| Adapter {
+            pnp_device_id: Some(format!(r"PCI\VEN_1002&DEV_{id:04X}&SUBSYS_00000000")),
+            driver_version: Some(format!("driver of {id:04X}")),
+        }).collect();
+        let at = |bus| Some(PciAddress { bus, device: 0, function: 0 });
+        for (bus, (device_id, gfx)) in (1u8..).zip(packaged) {
+            let host = select_host(&present, Some(&card(device_id, at(bus))))
+                .unwrap_or_else(|error| panic!("{device_id:04X}: {error}"));
+            assert_eq!((host.gfx, host.several), (gfx, true), "{device_id:04X}");
+            assert_eq!(host.driver, Some(format!("driver of {device_id:04X}")));
+        }
+        assert!(select_host(&present, Some(&card(0x164E, at(0x0f)))).unwrap_err().contains("No HIP package"));
+    }
+
+    #[test]
+    fn matching_adds_no_device_id_to_the_packages() {
+        // The match tells which ROCm device a card is; a device id alone does not make another architecture
+        // HIP's. Of every PCI device id, exactly the ones 6.0 published take a package.
+        let packaged: Vec<_> = (0..=u32::from(u16::MAX))
+            .filter(|id| has_package(*id))
+            .map(|id| (id, gfx_of(&format!("{id:04X}")).expect("a packaged id names its gfx")))
+            .collect();
+        assert_eq!(packaged, [
+            (0x13C0, Gfx::Gfx1036),
+            (0x7448, Gfx::Gfx1100), (0x7449, Gfx::Gfx1100), (0x744A, Gfx::Gfx1100), (0x744C, Gfx::Gfx1100), (0x745E, Gfx::Gfx1100),
+        ]);
+    }
+
+    #[test]
+    fn hip_pci_addresses_read_only_in_domain_zero() {
+        assert_eq!(PciAddress::from_hip("0000:03:00.0"), Some(xtx_address()));
+        assert_eq!(PciAddress::from_hip("0000:0F:00.0"), Some(PciAddress { bus: 15, device: 0, function: 0 }));
+        assert_eq!(PciAddress::from_hip("0000:c1:1f.7"), Some(PciAddress { bus: 0xc1, device: 31, function: 7 }));
+        for unreadable in ["0001:03:00.0", "03:00.0", "0000:03:00", "0000:03:20.0", "0000:03:00.8", "0000:03:00.0:1", "", "-v1"] {
+            assert_eq!(PciAddress::from_hip(unreadable), None, "{unreadable}");
+        }
+        assert_eq!(xtx_address().to_string(), "03:00.0");
+    }
+
+    #[test]
+    fn the_card_is_the_hip_device_at_its_pci_address_whatever_the_order() {
+        // Vulkan0 is the RX 7900 XTX at 03:00.0; HIP lists it second.
+        assert_eq!(device_at(xtx_address(), &listed_here()).unwrap().ordinal, 1);
+        let mut reversed = listed_here();
+        reversed.reverse();
+        assert_eq!(device_at(xtx_address(), &reversed).unwrap().ordinal, 1);
+        // Two equal cards are told apart by their slots.
+        let twins = [device(0, "0000:03:00.0", "AMD Radeon RX 7900 XTX"), device(1, "0000:08:00.0", "AMD Radeon RX 7900 XTX")];
+        assert_eq!(device_at(xtx_address(), &twins).unwrap().ordinal, 0);
+        assert_eq!(device_at(PciAddress { bus: 8, device: 0, function: 0 }, &twins).unwrap().ordinal, 1);
+        // An NVIDIA or Intel card is not listed by HIP at all and changes nothing.
+        assert_eq!(device_at(xtx_address(), &listed_here()[1..]).unwrap().ordinal, 1);
+    }
+
+    #[test]
+    fn no_hip_device_is_guessed() {
+        // Nothing at the address.
+        assert!(device_at(PciAddress { bus: 9, device: 0, function: 0 }, &listed_here()).unwrap_err().contains("no device at PCI 09:00.0"));
+        assert!(device_at(xtx_address(), &[]).unwrap_err().contains("no devices"));
+        // Two devices at one address.
+        let doubled = [device(0, "0000:03:00.0", "A"), device(1, "0000:03:00.0", "B")];
+        assert!(device_at(xtx_address(), &doubled).unwrap_err().contains("more than one"));
+        // Another PCI domain has its own bus 03: the address Windows gives cannot tell it apart.
+        let other_domain = [device(0, "0001:03:00.0", "A"), device(1, "0000:03:00.0", "B")];
+        assert!(device_at(xtx_address(), &other_domain).unwrap_err().contains("cannot be compared"));
+        // A virtual device's address, as ggml would write it.
+        assert!(device_at(xtx_address(), &[device(0, "0000:03:00.0-v1", "A")]).is_err());
+    }
+
+    #[test]
+    fn the_second_probe_must_show_the_matched_device_alone() {
+        let xtx = device(1, "0000:03:00.0", "AMD Radeon RX 7900 XTX");
+        assert_eq!(shown_alone(&xtx, &[device(0, "0000:03:00.0", "AMD Radeon RX 7900 XTX")]), Ok(()));
+        // HIP_VISIBLE_DEVICES was not honoured: both cards.
+        assert!(shown_alone(&xtx, &listed_here()).is_err());
+        // The one device shown is another card.
+        assert!(shown_alone(&xtx, &[device(0, "0000:0f:00.0", "AMD Radeon(TM) Graphics")]).is_err());
+        assert!(shown_alone(&xtx, &[]).is_err());
     }
 }

@@ -20,6 +20,7 @@ pub fn run_worker() -> Option<Result<()>> {
                 .map_err(|error| anyhow::anyhow!("Mel-Band RoFormer: {error}"))?;
             Ok(())
         })()),
+        crate::engine_hip::DEVICES_FLAG => Some(crate::engine_hip::print_devices(args)),
         _ => None,
     }
 }

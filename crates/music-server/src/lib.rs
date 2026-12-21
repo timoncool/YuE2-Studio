@@ -1149,6 +1149,12 @@ struct EngineOptions {
     #[serde(skip)]
     resolved_vulkan_gpu: Option<VulkanGpu>,
     #[serde(skip)]
+    resolved_hip_card: Option<engine_hip::HipCard>,
+    /// The HIP device of `resolved_vulkan_gpu`, matched by its PCI address as a HIP start begins; none keeps the
+    /// runtime's own device order.
+    #[serde(skip)]
+    resolved_hip_device: Option<music_engine::yue_server::HipDevice>,
+    #[serde(skip)]
     resolved_vulkan_uma: bool,
     /// Every other launch flag, as the line it was typed on. It reaches the
     /// engine last, so it can also override one of the flags above - and it
@@ -1291,7 +1297,7 @@ impl EngineOptions {
         let valid = match self.backend {
             ComputeBackend::Cuda | ComputeBackend::Auto => hardware::valid_gpu_uuid(identity),
             ComputeBackend::Vulkan | ComputeBackend::Cpu => VulkanIdentity::parse(identity).is_some(),
-            ComputeBackend::Hip => false,
+            ComputeBackend::Hip => valid_hip_uuid(identity),
         };
         if valid {
             Ok(())
@@ -1360,7 +1366,7 @@ impl EngineOptions {
     /// slower than without it, and a step that long and a whole song's cache are where its driver gives the device up.
     /// Its flash attention stays off under Auto, and `nar_chunk` sizes the acoustic chunks to its memory.
     fn small_radeon(&self) -> bool {
-        if let Some(card) = &self.resolved_vulkan_gpu {
+        if let Some(card) = self.resolved_vulkan_gpu.as_ref().filter(|_| self.backend != music_engine::yue_server::ComputeBackend::Hip) {
             return card.vendor == 0x1002 && (3.5..=8.5).contains(&card.memory_gib());
         }
         let hardware = hardware::hardware();
@@ -1435,18 +1441,37 @@ impl EngineOptions {
             return card.free_mib.map(|mib| mib as f64 / 1024.0);
         }
         // Vulkan and ROCm device indices are not interchangeable, even on
-        // one machine. A Vulkan tools selection is not a HIP memory probe.
-        if !self.uses_vulkan() {
+        // one machine. A Vulkan tools selection is not a HIP memory probe;
+        // a card matched to its HIP device by its PCI address is that card.
+        if !self.uses_vulkan() && !self.hip_on_matched_card() {
             return None;
         }
         self.resolved_vulkan_gpu.as_ref()?.free_memory_bytes.map(|bytes| bytes as f64 / (1u64 << 30) as f64)
+    }
+
+    /// Whether HIP computes on `resolved_vulkan_gpu` itself: the Vulkan card and the HIP device share a PCI address.
+    fn hip_on_matched_card(&self) -> bool {
+        self.backend == music_engine::yue_server::ComputeBackend::Hip
+            && self.resolved_hip_device.is_some()
+            && self.resolved_vulkan_gpu.is_some()
+    }
+
+    /// The card the engine computes on as Vulkan lists it, and whether it computes there with Vulkan. HIP computes
+    /// on the AMD card chosen for it (`hip_choice`): that names the machine's card and its memory, but not Vulkan.
+    fn listed_card(&self) -> Option<(&VulkanGpu, bool)> {
+        let card = self.resolved_vulkan_gpu.as_ref()?;
+        if self.uses_vulkan() {
+            Some((card, true))
+        } else {
+            (self.backend == music_engine::yue_server::ComputeBackend::Hip).then_some((card, false))
+        }
     }
 
     fn card_total_gib(&self) -> f64 {
         if let Some(card) = self.resolved_cuda_gpu.as_ref().filter(|_| self.cuda_build().is_some()) {
             return card.memory_mib as f64 / 1024.0;
         }
-        if self.uses_vulkan() {
+        if self.uses_vulkan() || self.hip_on_matched_card() {
             return self.resolved_vulkan_gpu.as_ref().map_or(0.0, VulkanGpu::memory_gib);
         }
         if cfg!(target_os = "macos") { hardware::hardware().total_vram_gb } else { 0.0 }
@@ -1479,7 +1504,8 @@ impl EngineOptions {
         if let Some(card) = self.resolved_vulkan_gpu.as_ref().filter(|_| self.gpu.is_some()) {
             return Some(format!("{}|{file}", card.identity));
         }
-        if self.backend == music_engine::yue_server::ComputeBackend::Vulkan && self.gpu.is_some() {
+        use music_engine::yue_server::ComputeBackend::{Hip, Vulkan};
+        if matches!(self.backend, Vulkan | Hip) && self.gpu.is_some() {
             let hardware::GpuChoice::Uuid(identity) = self.gpu.as_ref()? else { return None };
             let identity = VulkanIdentity::parse(identity)?;
             return Some(format!("{}|{file}", identity.canonical()));
@@ -1616,6 +1642,7 @@ impl EngineOptions {
                 && cuda_gpu.map_or_else(hardware::accumulates_in_fp16, |card| card.compute < (8, 0))),
             kv_q8,
             cuda_folder: cuda.map(hardware::CudaBuild::folder),
+            hip_device: self.resolved_hip_device.clone().filter(|_| self.backend == music_engine::yue_server::ComputeBackend::Hip),
             extra_args: self.extra_args,
         }
     }
@@ -8130,7 +8157,10 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
         .map(|path| path.to_string_lossy().into_owned())
         .or_else(|| options.engine_bin.clone().filter(|path| !path.trim().is_empty()));
     let executable_source = if options.backend == music_engine::yue_server::ComputeBackend::Hip {
-        executable = state.engine_hip.selected_path(false).await.ok().map(|path| path.display().to_string());
+        executable = match hip_card_for(options.gpu.as_ref()) {
+            Ok(card) => state.engine_hip.selected_path(false, card).await.ok().and_then(|(path, _)| path).map(|path| path.display().to_string()),
+            Err(_) => None,
+        };
         "managed_hip"
     } else if from_environment.is_some() {
         "environment"
@@ -8224,10 +8254,14 @@ async fn update_engine_options(
     use music_engine::yue_server::ComputeBackend;
     let mut request = serde_json::from_value::<EngineOptions>(body)
         .map_err(|error| api_error(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))?.migrated();
-    if request.backend == ComputeBackend::Hip {
-        state.engine_hip.verified_executable().await.map_err(|error| api_error(StatusCode::CONFLICT, error))?;
-    }
     request.validate_gpu().map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
+    let mut awaiting_hip_install = false;
+    if request.backend == ComputeBackend::Hip {
+        let card = hip_card_for(request.gpu.as_ref()).map_err(|error| api_error(StatusCode::CONFLICT, error))?;
+        let (binary, _) = state.engine_hip.selected_path(true, card).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, error))?;
+        awaiting_hip_install = binary.is_none();
+    }
     if request.max_batch.is_some_and(|value| value == 0 || value > 8) {
         return Err(api_error(StatusCode::BAD_REQUEST, "max_batch must be between 1 and 8".into()));
     }
@@ -8264,7 +8298,8 @@ async fn update_engine_options(
         Ok((settings.engine_options.clone(), true))
     }).await?;
 
-    let restarted = changed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
+    let restarted = changed && !awaiting_hip_install && restart_idle_engine(&state).await
+        .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
     Ok(Json(serde_json::json!({
         "options": request,
         "effective_max_batch": request.effective_max_batch(),
@@ -8673,6 +8708,7 @@ async fn engine_device_plan(state: &AppState) -> Result<EngineDevicePlan, String
     let plan = cached_engine_gpu()?;
     options.resolved_cuda_gpu = plan.resolved_cuda_gpu;
     options.resolved_vulkan_gpu = plan.resolved_vulkan_gpu;
+    options.resolved_hip_card = plan.resolved_hip_card;
     options.resolved_vulkan_uma = plan.resolved_vulkan_uma;
     drop(saved);
     let chain = options.device_chain(&state.failed_devices.read().await);
@@ -8756,7 +8792,37 @@ async fn start_engine_again_with_runtime(
     };
     let EngineDevicePlan { mut options, chain } = plan;
     let hip_executable = if options.backend == ComputeBackend::Hip {
-        Some(state.engine_hip.verified_executable().await?)
+        let card = options.resolved_hip_card.clone();
+        let (binary, host) = state.engine_hip.verified_executable(card.clone()).await?;
+        options.resolved_hip_device = match card.as_ref().and_then(|card| Some((card, card.address?))) {
+            Some((card, address)) => {
+                let engine = binary.clone();
+                let matched = tokio::task::spawn_blocking(move || engine_hip::match_card(&engine, address)).await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+                match matched {
+                    Ok(device) => {
+                        music_engine::yue_server::note_in_log(&format!(
+                            "HIP card: {} at PCI {address} is HIP device {} ({}); the engine sees only it, as ROCm0",
+                            card.name, device.ordinal, device.name));
+                        if device.name.trim() != card.name.trim() {
+                            music_engine::yue_server::note_in_log(&format!(
+                                "HIP names the card at PCI {address} {:?}, Vulkan {:?}; the PCI address decides", device.name, card.name));
+                        }
+                        Some(device)
+                    }
+                    Err(reason) => {
+                        let prefix = if host.several { "Multiple AMD adapters were detected. " } else { "" };
+                        return Err(format!("{prefix}The card chosen for HIP ({}) could not be matched to its ROCm device: {reason}. Choose Vulkan or Auto.", card.name));
+                    }
+                }
+            }
+            None => None,
+        };
+        // Without a match the card's memory is not HIP's: Auto keeps nothing loaded on an unknown device.
+        if options.resolved_hip_device.is_none() {
+            options.resolved_vulkan_gpu = None;
+        }
+        Some(binary)
     } else {
         None
     };
@@ -8809,7 +8875,7 @@ async fn start_engine_again_with_runtime(
         // The engine needs the device during initialization. Free it before
         // starting, then generation loads any remaining weights on demand.
         free_the_card_for_the_engine(state).await;
-        if !attempt.uses_vulkan() {
+        if !attempt.uses_vulkan() && !attempt.hip_on_matched_card() {
             attempt.resolved_vulkan_gpu = None;
         }
         let mut models = selected_engine_models(state).await?;
@@ -8861,7 +8927,8 @@ async fn start_engine_again_with_runtime(
                     max_seq: engine.config().options.max_seq.unwrap_or(MODEL_CONTEXT),
                     key: attempt.fitted_key(&backbone),
                 };
-                *state.running_vulkan_gpu.write().await = attempt.resolved_vulkan_gpu;
+                // what is learned of a Vulkan card's songs is the Vulkan backend's, not HIP's on the same card
+                *state.running_vulkan_gpu.write().await = attempt.resolved_vulkan_gpu.clone().filter(|_| attempt.uses_vulkan());
                 state.vulkan_song_needs_restart.store(false, std::sync::atomic::Ordering::Release);
                 *state.kv_cache_running.write().await = Some(kv);
                 *state.keep_decision.write().await = Some(keep.clone());
@@ -8950,6 +9017,8 @@ fn missing_engine_bundle_library(executable: &std::path::Path, device: Option<&s
 struct EngineGpuCache {
     cuda_inventory: Result<hardware::Cards, String>,
     vulkan_inventory: Result<Vec<VulkanGpu>, String>,
+    /// What the PCI bus says of each Vulkan card, by its identity.
+    vulkan_pci: HashMap<String, VulkanPci>,
     resolved: Result<EngineOptions, String>,
     tools: Result<EngineOptions, String>,
     tool_vulkan_physical_index: Option<usize>,
@@ -8970,9 +9039,14 @@ impl EngineGpuCache {
             (Cpu | Hip, _) => Auto,
             _ => backend,
         };
-        let (vulkan_inventory, uma_indices, physical_indices) = match vulkan_inventory.map(Into::into) {
-            Ok(inventory) => (Ok(inventory.cards), inventory.uma_indices, inventory.physical_indices),
-            Err(error) => (Err(error), std::collections::BTreeSet::new(), HashMap::new()),
+        let (vulkan_inventory, uma_indices, physical_indices, vulkan_pci) = match vulkan_inventory.map(Into::into) {
+            Ok(inventory) => {
+                let pci = inventory.cards.iter()
+                    .filter_map(|card| Some((card.identity.clone(), *inventory.pci.get(&card.index)?)))
+                    .collect();
+                (Ok(inventory.cards), inventory.uma_indices, inventory.physical_indices, pci)
+            }
+            Err(error) => (Err(error), std::collections::BTreeSet::new(), HashMap::new(), HashMap::new()),
         };
         let tool_gpu = if backend == Hip { None } else { gpu.clone() };
         let mut tools = resolve_engine_device(tool_backend, tool_gpu, &cuda_inventory, &vulkan_inventory, query);
@@ -8985,15 +9059,86 @@ impl EngineGpuCache {
         }
         let resolved = if matches!(backend, Cpu | Hip) {
             let music = EngineOptions { backend, gpu, ..Default::default() };
-            music.validate_gpu().map(|()| music)
+            music.validate_gpu().and_then(|()| {
+                if backend != Hip {
+                    return Ok(music);
+                }
+                // HIP computes on the card chosen as Vulkan lists it, matched to its ROCm device as the engine starts.
+                let cards = match vulkan_inventory.as_deref() {
+                    Ok(cards) => cards,
+                    Err(_) if music.gpu.is_none() => return Ok(music),
+                    Err(error) => return Err(error.clone()),
+                };
+                let card = hip_choice(cards, &vulkan_pci, music.gpu.as_ref())?.cloned();
+                let resolved_hip_card = card.as_ref().map(|card| checked_hip_card(card, &vulkan_pci)).transpose()?;
+                Ok(EngineOptions { resolved_vulkan_gpu: card, resolved_hip_card, ..music })
+            })
         } else {
             tools.clone()
         };
-        Self { cuda_inventory, vulkan_inventory, resolved, tools, tool_vulkan_physical_index }
+        Self { cuda_inventory, vulkan_inventory, vulkan_pci, resolved, tools, tool_vulkan_physical_index }
     }
 }
 
 static ENGINE_GPU_CACHE: std::sync::RwLock<Option<EngineGpuCache>> = std::sync::RwLock::new(None);
+
+fn valid_hip_uuid(identity: &str) -> bool {
+    let Some(VulkanIdentity::Uuid(uuid)) = VulkanIdentity::parse(identity) else { return false };
+    !uuid.is_nil() && identity.eq_ignore_ascii_case(&format!("vulkan:{uuid}"))
+}
+
+/// The card HIP computes on: the one chosen in Settings, or on Auto the AMD card with a published HIP package and the
+/// most memory whose PCI address is known (the first of equals in Vulkan's order). None leaves the choice to the HIP
+/// runtime, as when only one AMD card is present.
+fn hip_choice<'a>(cards: &'a [VulkanGpu], pci: &HashMap<String, VulkanPci>, gpu: Option<&hardware::GpuChoice>) -> Result<Option<&'a VulkanGpu>, String> {
+    match gpu {
+        Some(hardware::GpuChoice::Uuid(identity)) if valid_hip_uuid(identity) => find_vulkan_gpu(cards, identity).map(Some),
+        Some(_) => Err("Choose a HIP graphics card by its stable Vulkan UUID.".into()),
+        None => Ok(cards.iter().rev()
+            .filter(|card| checked_hip_card(card, pci).is_ok() && find_vulkan_gpu(cards, &card.identity).is_ok())
+            .max_by_key(|card| card.memory_bytes)),
+    }
+}
+
+/// The HIP view of a Vulkan card: an AMD card, with what the PCI bus says of it.
+fn hip_card(card: &VulkanGpu, pci: &HashMap<String, VulkanPci>) -> Option<engine_hip::HipCard> {
+    let bus = pci.get(&card.identity).filter(|_| card.vendor == 0x1002)?;
+    Some(engine_hip::HipCard { name: card.name.clone(), device_id: bus.device_id, address: bus.address })
+}
+
+fn checked_hip_card(card: &VulkanGpu, pci: &HashMap<String, VulkanPci>) -> Result<engine_hip::HipCard, String> {
+    if !valid_hip_uuid(&card.identity) {
+        return Err("The chosen HIP card has no stable Vulkan UUID.".into());
+    }
+    let hip = hip_card(card, pci)
+        .filter(|card| card.address.is_some() && engine_hip::has_package(card.device_id))
+        .ok_or("The chosen card has no supported HIP package or PCI address.")?;
+    if pci.values().filter(|bus| bus.address == hip.address).count() != 1 {
+        return Err("The chosen HIP card has an ambiguous PCI address.".into());
+    }
+    Ok(hip)
+}
+
+/// The HIP card of a card choice, from the GPU plan: the chosen one, or Auto's.
+fn hip_card_for(gpu: Option<&hardware::GpuChoice>) -> Result<Option<engine_hip::HipCard>, String> {
+    let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
+    let cache = cache.as_ref().ok_or("GPU plan has not been initialized")?;
+    let cards = match cache.vulkan_inventory.as_deref() {
+        Ok(cards) => cards,
+        Err(_) if gpu.is_none() => return Ok(None),
+        Err(error) => return Err(error.clone()),
+    };
+    let Some(card) = hip_choice(cards, &cache.vulkan_pci, gpu)? else { return Ok(None) };
+    checked_hip_card(card, &cache.vulkan_pci).map(Some)
+}
+
+/// The HIP card the saved settings plan: the chosen card when HIP is chosen, else Auto's.
+async fn planned_hip_card(state: &AppState) -> Result<Option<engine_hip::HipCard>, String> {
+    let saved = state.engine_options.read().await;
+    let gpu = saved.gpu.clone().filter(|_| saved.backend == music_engine::yue_server::ComputeBackend::Hip);
+    drop(saved);
+    hip_card_for(gpu.as_ref())
+}
 
 /// Plans and readers of a spawned command's device choice, for the tests of every spawn site.
 #[cfg(test)]
@@ -10239,6 +10384,15 @@ struct VulkanInventory {
     uma_indices: std::collections::BTreeSet<u32>,
     // The physical indices are those from vkEnumeratePhysicalDevices, before masking or filtering.
     physical_indices: HashMap<u32, usize>,
+    /// What the PCI bus says of each card, by its index.
+    pci: HashMap<u32, VulkanPci>,
+}
+
+/// A Vulkan card on the PCI bus: its device id, and its address where Windows gives one for the card's LUID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VulkanPci {
+    device_id: u32,
+    address: Option<engine_hip::PciAddress>,
 }
 
 #[cfg(test)]
@@ -10323,7 +10477,7 @@ fn vulkan_gpu_inventory() -> Result<VulkanInventory, String> {
 
 #[cfg(any(windows, target_os = "linux"))]
 mod vulkan_devices {
-    use super::{VulkanGpu, VulkanInventory};
+    use super::{VulkanGpu, VulkanInventory, VulkanPci};
     use anyhow::{Context, Result, ensure};
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::null;
@@ -10484,6 +10638,68 @@ mod vulkan_devices {
         }
     }
 
+    /// The PCI address Windows gives the display adapter of a Vulkan card's LUID (`VkPhysicalDeviceIDProperties`):
+    /// `D3DKMTOpenAdapterFromLuid`, then `D3DKMTQueryAdapterInfo` for `KMTQAITYPE_ADAPTERADDRESS`. None for an adapter
+    /// that is not on the PCI bus, such as a software or remote one.
+    #[cfg(windows)]
+    fn luid_address(luid: [u8; 8]) -> Option<super::engine_hip::PciAddress> {
+        #[repr(C)]
+        struct OpenAdapterFromLuid {
+            luid_low: u32,
+            luid_high: i32,
+            adapter: u32,
+        }
+        #[repr(C)]
+        struct QueryAdapterInfo {
+            adapter: u32,
+            kind: u32,
+            data: *mut c_void,
+            size: u32,
+        }
+        #[repr(C)]
+        struct AdapterAddress {
+            bus: u32,
+            device: u32,
+            function: u32,
+        }
+        #[link(name = "gdi32")]
+        unsafe extern "system" {
+            fn D3DKMTOpenAdapterFromLuid(open: *mut OpenAdapterFromLuid) -> i32;
+            fn D3DKMTQueryAdapterInfo(query: *const QueryAdapterInfo) -> i32;
+            fn D3DKMTCloseAdapter(close: *const u32) -> i32;
+        }
+        const KMTQAITYPE_ADAPTERADDRESS: u32 = 6;
+        let [l0, l1, l2, l3, h0, h1, h2, h3] = luid;
+        let mut open = OpenAdapterFromLuid {
+            luid_low: u32::from_le_bytes([l0, l1, l2, l3]),
+            luid_high: i32::from_le_bytes([h0, h1, h2, h3]),
+            adapter: 0,
+        };
+        // Each call is given structures of the layout the Windows display kernel documents, and the adapter it
+        // opened is closed again.
+        unsafe {
+            if D3DKMTOpenAdapterFromLuid(&mut open) != 0 {
+                return None;
+            }
+            let mut address = AdapterAddress { bus: u32::MAX, device: u32::MAX, function: u32::MAX };
+            let query = QueryAdapterInfo {
+                adapter: open.adapter,
+                kind: KMTQAITYPE_ADAPTERADDRESS,
+                data: (&raw mut address).cast(),
+                size: size_of::<AdapterAddress>() as u32,
+            };
+            let status = D3DKMTQueryAdapterInfo(&query);
+            D3DKMTCloseAdapter(&open.adapter);
+            (status == 0).then_some(())?;
+            let address = super::engine_hip::PciAddress {
+                bus: u8::try_from(address.bus).ok()?,
+                device: u8::try_from(address.device).ok().filter(|device| *device < 32)?,
+                function: u8::try_from(address.function).ok().filter(|function| *function < 8)?,
+            };
+            Some(address)
+        }
+    }
+
     pub(super) fn inventory() -> Result<VulkanInventory> {
         // The loader writes Vulkan's C layouts; the instance is destroyed before unloading the entry points.
         unsafe {
@@ -10575,6 +10791,11 @@ mod vulkan_devices {
                     inventory.uma_indices.insert(index);
                 }
                 inventory.physical_indices.insert(index, raw_index);
+                #[cfg(windows)]
+                let address = (id.luid_valid != 0).then(|| luid_address(id.luid)).flatten();
+                #[cfg(not(windows))]
+                let address = None;
+                inventory.pci.insert(index, VulkanPci { device_id: data.device, address });
                 inventory.cards.push(VulkanGpu { index, identity, vendor, name, memory_bytes, free_memory_bytes });
             }
             Ok(inventory)
@@ -10606,6 +10827,12 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
         let options = state.engine_options.read().await;
         (options.backend, options.gpu.clone())
     };
+    if query.backend.unwrap_or(saved_backend) == ComputeBackend::Hip {
+        let chosen = chosen.as_ref().filter(|_| saved_backend == ComputeBackend::Hip);
+        let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
+        let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
+        return Json(system_hip_gpu_status(cache, chosen));
+    }
     let vulkan_choice = matches!(&chosen, Some(hardware::GpuChoice::Uuid(identity)) if identity.starts_with("vulkan:"));
     let backend = {
         let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
@@ -10641,6 +10868,38 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
     let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
     let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
     Json(system_gpu_status(cache, chosen, running.as_ref()))
+}
+
+/// The cards HIP can compute on: AMD cards with a published package whose PCI address Windows gives, so the engine
+/// can be matched to them. Vulkan's index is not HIP's, so each card carries its PCI address instead.
+fn system_hip_gpu_status(cache: &EngineGpuCache, chosen: Option<&hardware::GpuChoice>) -> Value {
+    let (cards, discovery_error) = match cache.vulkan_inventory.as_deref().map_err(String::as_str) {
+        Ok(cards) => (cards, None),
+        Err(error) => (&[][..], Some(error)),
+    };
+    let choices: Vec<_> = cards.iter().filter_map(|card| {
+        find_vulkan_gpu(cards, &card.identity).ok()?;
+        let hip = checked_hip_card(card, &cache.vulkan_pci).ok()?;
+        Some(serde_json::json!({
+            "index": card.index,
+            "uuid": card.identity,
+            "name": card.name,
+            "memory_gb": card.memory_gib(),
+            "pci": hip.address?.to_string(),
+        }))
+    }).collect();
+    let chosen_uuid = match chosen {
+        Some(hardware::GpuChoice::Uuid(identity)) if valid_hip_uuid(identity) => find_vulkan_gpu(cards, identity).ok()
+            .filter(|card| checked_hip_card(card, &cache.vulkan_pci).is_ok())
+            .map(|card| card.identity.as_str()),
+        _ => None,
+    };
+    serde_json::json!({
+        "cards": choices,
+        "chosen_uuid": chosen_uuid,
+        "chosen_missing": chosen.and_then(|_| cache.resolved.as_ref().err()),
+        "discovery_error": discovery_error,
+    })
 }
 
 fn system_vulkan_gpu_status(
@@ -23801,6 +24060,322 @@ mod tests {
         assert!(!options.small_radeon());
         assert_eq!(options.tracks_for_request(backbone, free.unwrap(), MODEL_CONTEXT, 600.0, true, false, 2), None);
         assert_eq!(options.effective_max_seq(Some(backbone)), None);
+    }
+
+    /// The cards of the computer HIP card matching was built on: Vulkan lists the RX 7900 XTX first and the integrated
+    /// Radeon second, HIP the other way round; Windows gives each card's LUID its PCI address.
+    fn hip_test_cards() -> (Vec<VulkanGpu>, HashMap<String, VulkanPci>) {
+        let xtx = VulkanGpu { free_memory_bytes: Some(23 << 30), ..test_vulkan_gpu(0, "vulkan:00000000-0300-0000-0000-000000000000", 0x1002, "AMD Radeon RX 7900 XTX", 24) };
+        let igpu = test_vulkan_gpu(1, "vulkan:00000000-0f00-0000-0000-000000000000", 0x1002, "AMD Radeon(TM) Graphics", 2);
+        let address = |bus| Some(engine_hip::PciAddress { bus, device: 0, function: 0 });
+        let pci = HashMap::from([
+            (xtx.identity.clone(), VulkanPci { device_id: 0x744C, address: address(3) }),
+            (igpu.identity.clone(), VulkanPci { device_id: 0x164E, address: address(15) }),
+        ]);
+        (vec![xtx, igpu], pci)
+    }
+
+    #[test]
+    fn hip_requires_device_uuids_for_saved_choices_auto_and_inventory() {
+        use music_engine::yue_server::ComputeBackend::{Hip, Vulkan};
+        let (mut cards, mut pci) = hip_test_cards();
+        let fallback = "vulkan:1002:AMD Radeon RX 7900 XTX";
+        let bus = pci.remove(&cards[0].identity).unwrap();
+        cards[0].identity = fallback.into();
+        pci.insert(fallback.into(), bus);
+        pci.get_mut(&cards[1].identity).unwrap().device_id = 0x13C0;
+        let chosen = hardware::GpuChoice::Uuid(fallback.into());
+        let mut options = EngineOptions { backend: Hip, gpu: Some(chosen.clone()), ..Default::default() };
+        assert!(options.validate_gpu().is_err());
+        options.backend = Vulkan;
+        assert!(options.validate_gpu().is_ok());
+        assert!(hip_choice(&cards, &pci, Some(&chosen)).is_err());
+        assert_eq!(hip_choice(&cards, &pci, None).unwrap(), Some(&cards[1]));
+        let inventory = VulkanInventory {
+            pci: cards.iter().map(|card| (card.index, pci[&card.identity])).collect(),
+            ..VulkanInventory::from(cards.clone())
+        };
+        let cache = EngineGpuCache::resolve(Hip, Some(chosen.clone()), Ok(Vec::new()), Ok(inventory), |_, _| Err("no query".into()));
+        assert!(cache.resolved.is_err());
+        let listed = system_hip_gpu_status(&cache, Some(&chosen));
+        assert!(listed["chosen_uuid"].is_null());
+        assert_eq!(listed["cards"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["cards"][0]["uuid"], cards[1].identity);
+        assert!(!valid_hip_uuid("GPU-00000000-0300-0000-0000-000000000000"));
+        assert!(!valid_hip_uuid("vulkan:00000000-0000-0000-0000-000000000000"));
+    }
+
+    #[test]
+    fn hip_fitted_context_reset_uses_the_same_key_after_settings_reload() {
+        let (cards, _) = hip_test_cards();
+        let backbone = std::path::Path::new("backbone.gguf");
+        let mut running = EngineOptions {
+            backend: music_engine::yue_server::ComputeBackend::Hip,
+            gpu: Some(hardware::GpuChoice::Uuid(cards[0].identity.clone())),
+            resolved_vulkan_gpu: Some(cards[0].clone()),
+            ..Default::default()
+        };
+        let key = running.fitted_key(backbone).unwrap();
+        running.fitted_max_seq.insert(key.clone(), 12288);
+        let mut saved: EngineOptions = serde_json::from_value(serde_json::to_value(&running).unwrap()).unwrap();
+        assert!(saved.resolved_vulkan_gpu.is_none());
+        let reset_key = saved.fitted_key(backbone).unwrap();
+        assert_eq!(reset_key, key);
+        assert_eq!(saved.fitted_max_seq.remove(&reset_key), Some(12288));
+        assert_eq!(saved.effective_max_seq(Some(backbone)), None);
+    }
+
+    #[test]
+    fn hip_auto_and_settings_skip_ambiguous_pci_addresses() {
+        use music_engine::yue_server::ComputeBackend::Hip;
+        let (mut cards, mut pci) = hip_test_cards();
+        let duplicate = VulkanGpu {
+            index: 2,
+            identity: "vulkan:00000000-0800-0000-0000-000000000000".into(),
+            ..cards[0].clone()
+        };
+        pci.insert(duplicate.identity.clone(), pci[&cards[0].identity]);
+        cards.push(duplicate);
+        pci.get_mut(&cards[1].identity).unwrap().device_id = 0x13C0;
+        let chosen = hardware::GpuChoice::Uuid(cards[0].identity.clone());
+        let inventory = VulkanInventory {
+            pci: cards.iter().map(|card| (card.index, pci[&card.identity])).collect(),
+            ..VulkanInventory::from(cards.clone())
+        };
+        let cache = EngineGpuCache::resolve(Hip, Some(chosen.clone()), Ok(Vec::new()), Ok(inventory), |_, _| Err("no query".into()));
+        assert!(cache.resolved.is_err());
+        let listed = system_hip_gpu_status(&cache, Some(&chosen));
+        assert!(listed["chosen_uuid"].is_null());
+        assert!(listed["chosen_missing"].as_str().unwrap().contains("ambiguous PCI"));
+        assert_eq!(listed["cards"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["cards"][0]["uuid"], cards[1].identity);
+        assert_eq!(hip_choice(&cards, &pci, None).unwrap(), Some(&cards[1]));
+    }
+
+    #[test]
+    fn hip_takes_the_chosen_card_or_on_auto_the_largest_amd_card_with_a_package_and_an_address() {
+        use hardware::GpuChoice;
+        let (cards, pci) = hip_test_cards();
+        let auto = hip_choice(&cards, &pci, None).unwrap().unwrap();
+        assert_eq!(auto.name, "AMD Radeon RX 7900 XTX");
+        assert_eq!(hip_card(auto, &pci), Some(engine_hip::HipCard {
+            name: "AMD Radeon RX 7900 XTX".into(), device_id: 0x744C, address: Some(engine_hip::PciAddress { bus: 3, device: 0, function: 0 }),
+        }));
+        let chosen = GpuChoice::Uuid(cards[1].identity.clone());
+        assert_eq!(hip_choice(&cards, &pci, Some(&chosen)).unwrap().unwrap().name, "AMD Radeon(TM) Graphics");
+        assert!(hip_choice(&cards, &pci, Some(&GpuChoice::Uuid("vulkan:1002:Missing".into()))).is_err());
+        // No address from Windows (a remote or virtual adapter): Auto names no card, and HIP keeps its own order.
+        let unaddressed: HashMap<_, _> = pci.iter().map(|(identity, bus)| (identity.clone(), VulkanPci { address: None, ..*bus })).collect();
+        assert_eq!(hip_choice(&cards, &unaddressed, None).unwrap(), None);
+        // Twins: the first of equals in Vulkan's order.
+        let twin = VulkanGpu { index: 2, identity: "vulkan:00000000-0800-0000-0000-000000000000".into(), ..cards[0].clone() };
+        let mut twins = pci.clone();
+        twins.insert(twin.identity.clone(), VulkanPci { device_id: 0x744C, address: Some(engine_hip::PciAddress { bus: 8, device: 0, function: 0 }) });
+        let with_twin = [cards.clone(), vec![twin]].concat();
+        assert_eq!(hip_choice(&with_twin, &twins, None).unwrap().unwrap().index, 0);
+        // An NVIDIA card is never HIP's.
+        let nvidia = test_vulkan_gpu(0, "vulkan:10de:GeForce", 0x10de, "GeForce", 32);
+        assert_eq!(hip_card(&nvidia, &HashMap::from([(nvidia.identity.clone(), VulkanPci { device_id: 0x2684, address: None })])), None);
+        assert_eq!(hip_choice(&[nvidia], &HashMap::new(), None).unwrap(), None);
+    }
+
+    #[test]
+    fn hip_weighs_the_card_s_free_memory_only_when_matched_to_it() {
+        use music_engine::yue_server::{ComputeBackend::Hip, HipDevice};
+        let (cards, _) = hip_test_cards();
+        let backbone = std::path::Path::new("models/YuE2-3B-Q8_0.gguf");
+        let mut options = EngineOptions { backend: Hip, resolved_vulkan_gpu: Some(cards[0].clone()), ..Default::default() };
+        // Unmatched, as in 6.0: the Vulkan card's memory is not HIP's, so Auto keeps nothing loaded.
+        assert_eq!(options.card_free_gib(), None);
+        assert_eq!(options.card_total_gib(), 0.0);
+        assert!(!options.keep_choice(Some(backbone), false, None).keep);
+        assert_eq!(options.clone().to_engine(Some(backbone)).hip_device, None);
+        // Matched by the PCI address: the same card.
+        let xtx = HipDevice { ordinal: 1, pci: "0000:03:00.0".into(), name: "AMD Radeon RX 7900 XTX".into(), memory_bytes: 24 << 30 };
+        options.resolved_hip_device = Some(xtx.clone());
+        let free = options.card_free_gib();
+        assert_eq!(free, Some(23.0));
+        assert_eq!(options.card_total_gib(), 24.0);
+        assert!(options.keep_choice(Some(backbone), false, free).keep);
+        // HIP's flash attention is not the Vulkan rule's on a small Radeon.
+        options.resolved_vulkan_gpu = Some(cards[1].clone());
+        assert!(!options.small_radeon());
+        let engine = options.clone().to_engine(Some(backbone));
+        assert_eq!((engine.hip_device, engine.device), (Some(xtx.clone()), None));
+        // Another backend never carries the HIP device.
+        options.backend = music_engine::yue_server::ComputeBackend::Vulkan;
+        assert_eq!(options.to_engine(Some(backbone)).hip_device, None);
+    }
+
+    #[test]
+    fn hip_names_its_card_in_the_hardware_summary_but_not_as_vulkan() {
+        use music_engine::yue_server::ComputeBackend::{Cpu, Hip, Vulkan};
+        let (cards, _) = hip_test_cards();
+        let listed = |backend, card: Option<&VulkanGpu>| {
+            let options = EngineOptions { backend, resolved_vulkan_gpu: card.cloned(), ..Default::default() };
+            options.listed_card().map(|(card, vulkan)| (card.name.clone(), vulkan))
+        };
+        // 6.0 found no card under HIP and said songs would be computed on the processor.
+        assert_eq!(listed(Hip, Some(&cards[0])), Some(("AMD Radeon RX 7900 XTX".into(), false)));
+        assert_eq!(listed(Vulkan, Some(&cards[0])), Some(("AMD Radeon RX 7900 XTX".into(), true)));
+        // No card chosen for HIP (none with a package and an address), and the processor, name none.
+        assert_eq!(listed(Hip, None), None);
+        assert_eq!(listed(Cpu, Some(&cards[0])), None);
+    }
+
+    /// Every order Vulkan and HIP may list a machine's cards in, and a machine HIP numbers anew between the two
+    /// probes: the card matched for HIP is the chosen card itself, or there is no match. Never another card.
+    #[test]
+    fn hip_matches_the_chosen_card_in_every_order_or_not_at_all() {
+        use music_engine::yue_server::HipDevice;
+        fn orders(items: &[usize]) -> Vec<Vec<usize>> {
+            if items.len() <= 1 {
+                return vec![items.to_vec()];
+            }
+            (0..items.len()).flat_map(|first| {
+                let mut rest = items.to_vec();
+                let first = rest.remove(first);
+                orders(&rest).into_iter().map(move |mut order| { order.insert(0, first); order })
+            }).collect()
+        }
+        // The physical cards machines are made of: name, vendor, PCI device id, memory in GiB and PCI bus.
+        let pool: [(&str, u32, u32, u64, u8); 6] = [
+            ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x03),
+            ("AMD Radeon(TM) Graphics", 0x1002, 0x164E, 2, 0x0f),
+            ("AMD Radeon RX 7900 XT", 0x1002, 0x7448, 20, 0x08), // with each id of `gfx1100_ids` in turn
+            ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x0c), // the first one's twin, in another slot
+            ("NVIDIA GeForce RTX 4090", 0x10de, 0x2684, 24, 0x01),
+            // A gfx1036 card with a package of its own. It has the same name as the unpackaged one, so only
+            // the address tells the two apart.
+            ("AMD Radeon(TM) Graphics", 0x1002, 0x13C0, 2, 0x13),
+        ];
+        let at = |bus: u8| format!("0000:{bus:02x}:00.0");
+        // HIP's list in `order`, and what a probe shows of it: all of it, or with HIP_VISIBLE_DEVICES the one device.
+        let hip_list = |order: &[usize]| -> Vec<HipDevice> {
+            order.iter().enumerate().map(|(ordinal, card)| {
+                let (name, _, _, gib, bus) = pool[*card];
+                HipDevice { ordinal: ordinal as u32, pci: at(bus), name: name.into(), memory_bytes: gib << 30 }
+            }).collect()
+        };
+        let shown = |list: &[HipDevice], visible: Option<u32>| -> Vec<HipDevice> {
+            match visible {
+                None => list.to_vec(),
+                Some(ordinal) => list.get(ordinal as usize).map(|device| vec![HipDevice { ordinal: 0, ..device.clone() }]).unwrap_or_default(),
+            }
+        };
+        let packaged = |card: &VulkanGpu, pci: &HashMap<String, VulkanPci>| {
+            card.vendor == 0x1002 && engine_hip::has_package(pci[&card.identity].device_id)
+        };
+        // Every machine is made once for each gfx1100 device id with a package other than the XTX's, which the
+        // RX 7900 XT's slot takes: so each packaged id is chosen and matched among the other cards.
+        let gfx1100_ids = [0x7448, 0x7449, 0x744A, 0x745E];
+        let device_id_of = |card: usize, xt_id: u32| if card == 2 { xt_id } else { pool[card].2 };
+        let (mut matched, mut refused) = (0, 0);
+        let (mut matched_cards, mut matched_ids) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let machines = gfx1100_ids.into_iter().flat_map(|xt_id| {
+            (1u32..1 << pool.len()).filter(|machine| machine.count_ones() <= 4).map(move |machine| (xt_id, machine))
+        });
+        for (xt_id, machine) in machines {
+            let present: Vec<usize> = (0..pool.len()).filter(|card| machine & 1 << card != 0).collect();
+            // HIP lists every AMD card, with a package or without; it never lists the NVIDIA card.
+            let amd: Vec<usize> = present.iter().copied().filter(|card| pool[*card].1 == 0x1002).collect();
+            let hip_orders = orders(&amd);
+            for vulkan_order in orders(&present) {
+                let cards: Vec<VulkanGpu> = vulkan_order.iter().enumerate().map(|(index, card)| {
+                    let (name, vendor, _, gib, bus) = pool[*card];
+                    test_vulkan_gpu(index as u32, &format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), vendor, name, gib)
+                }).collect();
+                let pci: HashMap<String, VulkanPci> = vulkan_order.iter().map(|card| {
+                    let (_, _, _, _, bus) = pool[*card];
+                    (format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), VulkanPci { device_id: device_id_of(*card, xt_id), address: Some(engine_hip::PciAddress { bus, device: 0, function: 0 }) })
+                }).collect();
+                let choices = std::iter::once(None).chain(cards.iter().map(|card| Some(hardware::GpuChoice::Uuid(card.identity.clone()))));
+                for choice in choices {
+                    let Some(card) = hip_choice(&cards, &pci, choice.as_ref()).unwrap() else {
+                        assert!(choice.is_none() && !cards.iter().any(|card| packaged(card, &pci)), "Auto takes a card whenever one has a package");
+                        continue;
+                    };
+                    let Some(hip) = hip_card(card, &pci) else {
+                        assert_eq!(card.vendor, 0x10de, "only a card that is not AMD's has no HIP view");
+                        continue;
+                    };
+                    // The package is chosen from this card's own device id (`select_host`), whatever else is present.
+                    let chosen = vulkan_order[card.index as usize];
+                    assert_eq!(hip.device_id, device_id_of(chosen, xt_id));
+                    if choice.is_none() {
+                        // Auto: the largest AMD card with a package, the first of equals in Vulkan's order.
+                        let largest = cards.iter().filter(|other| packaged(other, &pci)).map(|other| other.memory_bytes).max().unwrap();
+                        let first = cards.iter().find(|other| packaged(other, &pci) && other.memory_bytes == largest).unwrap();
+                        assert_eq!(card.index, first.index);
+                    }
+                    // A chosen card without a package is matched here too; the package check refuses it later.
+                    let address = hip.address.unwrap();
+                    let card_at = at(address.bus);
+                    for hip_order in &hip_orders {
+                        let listed = hip_list(hip_order);
+                        // A machine that stays as it is: always the chosen card itself.
+                        let device = engine_hip::match_listed(address, |visible| Ok(shown(&listed, visible))).unwrap();
+                        assert_eq!((device.pci.as_str(), device.name.as_str()), (card_at.as_str(), card.name.as_str()));
+                        assert_eq!(listed[device.ordinal as usize].pci, card_at);
+                        matched_cards.insert(chosen);
+                        matched_ids.insert(hip.device_id);
+                        // HIP numbers the cards anew between the two probes: a match only while that ordinal still
+                        // shows the chosen card, which the engine started with it will then see.
+                        for later in &hip_orders {
+                            let renumbered = hip_list(later);
+                            let outcome = engine_hip::match_listed(address, |visible| {
+                                Ok(if visible.is_none() { shown(&listed, None) } else { shown(&renumbered, visible) })
+                            });
+                            assert_eq!(outcome.is_ok(), renumbered[device.ordinal as usize].pci == card_at);
+                            if let Ok(device) = outcome {
+                                assert_eq!(renumbered[device.ordinal as usize].pci, card_at);
+                                matched += 1;
+                            } else {
+                                refused += 1;
+                            }
+                        }
+                        // The card gone before the first probe: no match, and so no other card.
+                        let without: Vec<HipDevice> = listed.iter().filter(|device| device.pci != card_at).cloned().collect();
+                        assert!(engine_hip::match_listed(address, |visible| Ok(shown(&without, visible))).is_err());
+                    }
+                }
+            }
+        }
+        assert!(matched > 0 && refused > 0, "{matched} renumbered machines matched, {refused} refused");
+        // Every AMD card of the pool was chosen and matched, the gfx1036 one included, and with it every packaged
+        // device id and the one without a package.
+        let amd_cards: std::collections::BTreeSet<usize> = (0..pool.len()).filter(|card| pool[*card].1 == 0x1002).collect();
+        assert_eq!(matched_cards, amd_cards);
+        assert_eq!(matched_ids, std::collections::BTreeSet::from([0x13C0, 0x164E, 0x7448, 0x7449, 0x744A, 0x744C, 0x745E]));
+    }
+
+    #[test]
+    fn hip_keeps_a_chosen_vulkan_identity_and_resolves_its_card() {
+        use hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::Hip;
+        let (cards, pci) = hip_test_cards();
+        let chosen = Some(GpuChoice::Uuid(cards[0].identity.clone()));
+        assert_eq!(EngineOptions { backend: Hip, gpu: chosen.clone(), ..Default::default() }.validate_gpu(), Ok(()));
+        let inventory = VulkanInventory { pci: cards.iter().map(|card| (card.index, pci[&card.identity])).collect(), ..VulkanInventory::from(cards.clone()) };
+        let no_cuda = || Err::<hardware::Cards, _>("no NVIDIA".to_owned());
+        let cache = EngineGpuCache::resolve(Hip, chosen.clone(), no_cuda(), Ok::<_, String>(inventory.clone()), |_, _| Err("no query".into()));
+        // Settings list only the card with a package and an address, by its PCI address rather than Vulkan's index.
+        let listed = system_hip_gpu_status(&cache, chosen.as_ref());
+        assert_eq!(listed["cards"], serde_json::json!([{
+            "index": 0, "uuid": cards[0].identity, "name": "AMD Radeon RX 7900 XTX", "memory_gb": 24.0, "pci": "03:00.0",
+        }]));
+        assert_eq!(listed["chosen_uuid"], serde_json::json!(cards[0].identity));
+        assert!(listed["chosen_missing"].is_null());
+        let plan = cache.resolved.unwrap();
+        assert_eq!((plan.backend, plan.resolved_vulkan_gpu.map(|card| card.index)), (Hip, Some(0)));
+        assert_eq!(cache.vulkan_pci, pci);
+        // Auto picks the XTX too; a vanished choice is an error, as on Vulkan.
+        let auto = EngineGpuCache::resolve(Hip, None, no_cuda(), Ok::<_, String>(inventory.clone()), |_, _| Err("no query".into()));
+        assert_eq!(auto.resolved.unwrap().resolved_vulkan_gpu.map(|card| card.index), Some(0));
+        let gone = GpuChoice::Uuid("vulkan:00000000-0900-0000-0000-000000000000".into());
+        let missing = EngineGpuCache::resolve(Hip, Some(gone.clone()), no_cuda(), Ok::<_, String>(inventory), |_, _| Err("no query".into()));
+        assert!(system_hip_gpu_status(&missing, Some(&gone))["chosen_missing"].as_str().unwrap().contains("missing or ambiguous"));
+        assert!(missing.resolved.is_err());
     }
 
     #[tokio::test]
