@@ -3,6 +3,7 @@ import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { FieldLabel } from './kit/FieldLabel';
 import { Disclosure } from './kit/Disclosure';
 import news from '../data/news.json';
+import { NewsBody } from './NewsBody';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { apiUrl } from '../services/apiBase';
@@ -260,7 +261,7 @@ export const UpdatePlanView: React.FC<{
       className={Frame === 'section' ? '@container space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-white/10' : 'space-y-3'}>
       {Frame === 'section' && <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{windowTitle}</h3>}
       {release && <Disclosure open title={`Ultimate Music Studio ${plan.version} · ${release.title[language] || release.title.en}`}>
-        <p className="whitespace-pre-line text-sm leading-6 text-zinc-600 dark:text-zinc-300">{release.body[language] || release.body.en}</p>
+        <NewsBody text={release.body[language] || release.body.en} />
       </Disclosure>}
       {actionError && <FailureNote compact={windowConnection} failure={actionError} onClose={() => setActionError(null)} />}
       {planError && (

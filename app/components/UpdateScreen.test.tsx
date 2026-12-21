@@ -33,6 +33,25 @@ afterEach(() => {
 });
 
 describe('UpdatePlanView', () => {
+  it('renders bold highlights and a named support link in the bundled 6.1.0 release notes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      plan: { version: '6.1.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: true }, job: null,
+    })));
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView />));
+
+    const details = host.querySelector('details')!;
+    expect(details.open).toBe(true);
+    expect(details.querySelector('strong')?.textContent).toMatch(/\S/);
+    const support = details.querySelector('a[href="https://timoncool.github.io/YuE2-Studio/donate.html"]');
+    expect(support?.textContent).toMatch(/support/i);
+    expect(support?.getAttribute('target')).toBe('_blank');
+    expect(support?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(details.textContent).not.toContain('**');
+    expect(details.textContent).not.toContain('](https://');
+  });
+
   it('separates release highlights from the component download list', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       plan: { version: '6.0.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: false }, job: null,
