@@ -261,9 +261,27 @@ describe('separator on the models page', () => {
     });
   }
 
+  it('describes the confirmed separator using all supported stems, not the saved subset', async () => {
+    await showSeparator();
+    const description = () => host.querySelector('details p')?.textContent;
+    expect(description()).toBe('DeFormer M is the larger of the two models. Stems: 3.');
+    await pick('DeFormer S');
+    expect(description()).toBe('DeFormer S is the smaller of the two models. Stems: 2.');
+    await pick('BS-RoFormer-SW');
+    expect(description()).toBe('BS-RoFormer-SW separates vocals and instruments. Stems: 6.');
+    await pick('HT-Demucs');
+    expect(description()).toBe('separationSectionHint');
+  });
+
+  it('keeps the original description when the supported stem list is empty', async () => {
+    await showSeparator({ engines: { deformer_m: { ready: true, stems: [] } } });
+    expect(host.querySelector('details p')?.textContent).toBe('separationSectionHint');
+  });
+
   it('offers only the two original engines without capabilities', async () => {
     const legacy = { ...settings, engine: 'roformer', stems: ['vocals'] };
     await showSeparator({ engines: undefined, settings: { engine: legacy.engine, runtime: legacy.runtime } }, legacy);
+    expect(host.querySelector('details p')?.textContent).toBe('separationSectionHint');
     expect([...host.querySelectorAll('[aria-pressed]')].map(item => item.textContent))
       .toEqual(['HT-Demucs', 'Mel-Band RoFormer']);
     expect(choice('Mel-Band RoFormer')?.getAttribute('aria-pressed')).toBe('true');

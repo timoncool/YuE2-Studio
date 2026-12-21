@@ -837,10 +837,17 @@ export const OptionalGroup: React.FC<{
     </div>
   );
   if (modelPage) {
+    let description = purpose;
+    if (separation && separatorSelected && (engine === 'deformer_s' || engine === 'deformer_m' || engine === 'bs_roformer_sw')) {
+      const stems = status?.engines?.[engine]?.stems;
+      if (Array.isArray(stems) && stems.length > 0) {
+        description = settingsTails[language].separatorHint[engine].replace('{count}', String(stems.length));
+      }
+    }
     const statusLabel = engines?.length ? (roleReady ? t('installed') : t('notInstalledSuffix')) : `${installed}/${assets.length}`;
     const heading = <>{title} <CatalogBadge tone={roleReady ? 'good' : 'muted'}>{statusLabel}</CatalogBadge></>;
     const panel = open && <>
-      <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">{purpose}</p>
+      <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">{description}</p>
       {content}
     </>;
     if (hasCloudProvider) {
