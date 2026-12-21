@@ -287,18 +287,19 @@ describe('Flash preview ownership', () => {
   async function mount() {
     const post = vi.fn(async (): Promise<Response> => Response.json(job));
     const read = vi.fn(async (): Promise<Response> => Response.json(completed));
+    const stop = vi.fn(async (): Promise<Response> => Response.json({ ...job, status: 'cancelled' }));
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       if (path === '/v1/music/jobs' && init?.method === 'POST') return post();
       if (path === '/v1/music/jobs/flash' || path === '/v1/music/jobs/late') {
-        return init?.method === 'POST' ? Response.json({ ...job, status: 'cancelled' }) : read();
+        return init?.method === 'POST' ? stop() : read();
       }
       return Response.json([]);
     });
     root = createRoot(document.createElement('div'));
     await act(async () => root!.render(createElement(QueryClientProvider, { client: queryClient },
       createElement(I18nProvider, { children: createElement(Editor) }))));
-    return { post, read, preview: controller() };
+    return { post, read, stop, preview: controller() };
   }
   function unmount() {
     act(() => root?.unmount());
@@ -381,6 +382,45 @@ describe('Flash preview ownership', () => {
     await act(async () => studio.cancel(job.id));
     await poll([job]);
     expect(preview.start).toHaveBeenCalledOnce();
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+  });
+
+  it.each(['cancel', 'cancelAll'])('honours local stop but keeps the song if completion beats %s', async action => {
+    const { stop, preview } = await mount();
+    await act(async () => studio.generate(request, preview));
+    stop.mockResolvedValueOnce(Response.json(completed));
+    await act(async () => action === 'cancel' ? studio.cancel(job.id) : studio.cancelAll());
+    await poll([]);
+    expect(studio.songs.filter(entry => entry.id === 'made')).toHaveLength(1);
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+    expect(preview.start).toHaveBeenCalledOnce();
+  });
+
+  it('does not restart stopped audio or discard a song after a rejected cancellation', async () => {
+    const { stop, preview } = await mount();
+    await act(async () => studio.generate(request, preview));
+    stop.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => studio.cancel(job.id));
+    await poll([job]);
+    await poll([]);
+    expect(studio.songs.filter(entry => entry.id === 'made')).toHaveLength(1);
+    expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
+    expect(preview.start).toHaveBeenCalledOnce();
+  });
+
+  it('does not start a queued preview during cancellation', async () => {
+    const { post, stop, preview } = await mount();
+    post.mockResolvedValueOnce(Response.json({ ...job, status: 'queued' }));
+    await act(async () => studio.generate(request, preview));
+    let release!: (response: Response) => void;
+    stop.mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }));
+    const pending = studio.cancel(job.id);
+    await poll([job]);
+    expect(preview.start).not.toHaveBeenCalled();
+    await act(async () => {
+      release(Response.json({ ...job, status: 'cancelled' }));
+      await pending;
+    });
     expect(preview.finish).toHaveBeenCalledExactlyOnceWith(job.id, true, 17);
   });
 
