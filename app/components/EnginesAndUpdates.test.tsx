@@ -592,6 +592,9 @@ it('opens the engine targeted by Settings and keeps the same RVC install control
     await render();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const model = host.querySelector('section[aria-label="Models"] [data-engine="rvc"]')!;
+    expect(model.closest('[hidden]')).toBeNull();
+    expect(model.textContent).toContain('Replaces vocals in a song. Installed separately from the voice trainer.');
+    expect(model.textContent).not.toContain('Puts another voice on a finished song.');
     expect([...model.querySelectorAll('span')].filter(node => node.textContent === 'RVC')).toHaveLength(1);
     const install = model.querySelector('button');
     expect(install?.textContent).toContain('100 MB');
