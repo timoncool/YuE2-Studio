@@ -810,7 +810,17 @@ pub fn describe(error: &AcppError) -> String {
 /// one once the runs on it have ended; a server under work is never replaced. `stop` is asked every tenth of a second,
 /// while the run waits for the server too. The run counts from the moment its server is chosen.
 pub fn run(acpp: &Acpp, build: Build, model: ModelEntry, request: Value, stop: &(dyn Fn() -> bool + Sync)) -> Result<Value> {
-    run_with(acpp, build, model, stop, |server, id, cancel| server.run_task(id, request, cancel))
+    let id = model.id.clone();
+    acpp.with_server(build, model, stop, |server| run_claimed(server, &id, request, stop))
+}
+
+pub(super) fn run_claimed(
+    server: &Server,
+    id: &str,
+    request: Value,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Value> {
+    run_with(server, id, stop, |cancel| server.run_task(id, request, cancel))
 }
 
 /// [`run`] through the server's stream: the artifacts of each event go to `on_event` as the model produces them; the
@@ -823,47 +833,45 @@ pub fn run_stream(
     stop: &(dyn Fn() -> bool + Sync),
     on_event: &mut dyn FnMut(&[acpp_server::TaskArtifact]),
 ) -> Result<Value> {
-    run_with(acpp, build, model, stop, |server, id, cancel| server.run_task_stream(id, request, cancel, on_event))
+    let id = model.id.clone();
+    acpp.with_server(build, model, stop, |server| {
+        run_with(server, &id, stop, |cancel| server.run_task_stream(&id, request, cancel, on_event))
+    })
 }
 
 fn run_with(
-    acpp: &Acpp,
-    build: Build,
-    model: ModelEntry,
+    server: &Server,
+    id: &str,
     stop: &(dyn Fn() -> bool + Sync),
-    task: impl FnOnce(&Server, &str, &AtomicBool) -> std::result::Result<Value, AcppError>,
+    task: impl FnOnce(&AtomicBool) -> std::result::Result<Value, AcppError>,
 ) -> Result<Value> {
-    let id = model.id.clone();
-    acpp.with_server(build, model, stop, |server| {
-        let id = id.as_str();
-        let cancel = AtomicBool::new(false);
-        let finished = AtomicBool::new(false);
-        let answer = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !finished.load(Ordering::SeqCst) {
-                    if stop() {
-                        cancel.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
+    let cancel = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    let answer = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !finished.load(Ordering::SeqCst) {
+                if stop() {
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
                 }
-            });
-            let answer = task(server, id, &cancel);
-            finished.store(true, Ordering::SeqCst);
-            answer
-        });
-        match answer {
-            Ok(result) => Ok(result),
-            Err(AcppError::Cancelled) => bail!("stopped"),
-            Err(error) => {
-                let message = match server.check_alive() {
-                    Ok(()) => describe(&error),
-                    Err(process) => format!("{}; request failed: {}", describe(&process), describe(&error)),
-                };
-                Err(anyhow!("audio.cpp's {id}: {message}"))
+                std::thread::sleep(Duration::from_millis(100));
             }
+        });
+        let answer = task(&cancel);
+        finished.store(true, Ordering::SeqCst);
+        answer
+    });
+    match answer {
+        Ok(result) => Ok(result),
+        Err(AcppError::Cancelled) => bail!("stopped"),
+        Err(error) => {
+            let message = match server.check_alive() {
+                Ok(()) => describe(&error),
+                Err(process) => format!("{}; request failed: {}", describe(&process), describe(&error)),
+            };
+            Err(anyhow!("audio.cpp's {id}: {message}"))
         }
-    })
+    }
 }
 
 /// The server running on a backend, as a run about to start sees it.

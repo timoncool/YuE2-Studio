@@ -471,6 +471,22 @@ fn run_if_sw_session_matches(
     run().map(Some)
 }
 
+fn wait_for_sw_session(
+    stop: &(dyn Fn() -> bool + Sync),
+    mut attempt: impl FnMut() -> Result<Option<serde_json::Value>>,
+) -> Result<serde_json::Value> {
+    loop {
+        if stop() {
+            bail!("stopped");
+        }
+        // Only a released, mismatched claim can be retried, never a submitted task.
+        if let Some(reply) = attempt()? {
+            return Ok(reply);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Separate interleaved 44.1 kHz stereo into the six BS-RoFormer-SW stems.
 pub(super) fn separate_bs_roformer_sw(
     acpp: &crate::acpp::Acpp,
@@ -490,25 +506,16 @@ pub(super) fn separate_bs_roformer_sw(
     let mix = work.path().join("mix.wav");
     let (entry, request) = sw_task(model, &mix, num_overlap)?;
     write_wav_stereo(&mix, audio)?;
-    let result = loop {
-        if stop() {
-            bail!("stopped");
-        }
-        // A busy server is claimed by id and path only. Keep the matching session
-        // claimed through run, but release a different profile before waiting.
-        let reply = acpp.with_server(build, entry.clone(), stop, |server| {
+    let result = wait_for_sw_session(stop, || {
+        acpp.with_server(build, entry.clone(), stop, |server| {
             run_if_sw_session_matches(&server.config().models, &entry, || {
                 if stop() {
                     bail!("stopped");
                 }
-                crate::acpp::run(acpp, build, entry.clone(), request.clone(), stop)
+                crate::acpp::run_claimed(server, &entry.id, request.clone(), stop)
             })
-        })?;
-        if let Some(reply) = reply {
-            break reply;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
+        })
+    })?;
     let outputs = acpp_server::task_audio(&result)
         .map_err(|error| anyhow::anyhow!("BS-RoFormer-SW: {}", crate::acpp::describe(&error)))?;
     let stems = named_stems("BS-RoFormer-SW", SW_STEMS, outputs, audio.len())?;
@@ -692,6 +699,33 @@ mod tests {
             bail!("stopped")
         }).unwrap_err();
         assert_eq!(error.to_string(), "stopped");
+    }
+
+    #[test]
+    fn sw_claim_submits_once_to_the_matching_profile_and_preserves_errors() {
+        let model = Path::new("shared.gguf");
+        let mix = Path::new("mix.wav");
+        let (busy, _) = sw_task(model, mix, 2).unwrap();
+        let (requested, _) = sw_task(model, mix, 8).unwrap();
+        for failure in [None, Some("server exited during request"), Some("stopped")] {
+            let mut profiles = [&busy, &requested].into_iter();
+            let mut submissions = Vec::new();
+            let result = wait_for_sw_session(&|| false, || {
+                let profile = profiles.next().expect("unexpected repeated claim");
+                run_if_sw_session_matches(std::slice::from_ref(profile), &requested, || {
+                    submissions.push(profile.session_options["num_overlap"].clone());
+                    if let Some(message) = failure {
+                        bail!("{message}");
+                    }
+                    Ok(serde_json::json!("done"))
+                })
+            });
+            assert_eq!(submissions, [serde_json::json!("8")]);
+            match failure {
+                Some(message) => assert_eq!(result.unwrap_err().to_string(), message),
+                None => assert_eq!(result.unwrap(), serde_json::json!("done")),
+            }
+        }
     }
 
     #[test]
