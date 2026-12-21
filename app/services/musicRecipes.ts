@@ -295,16 +295,17 @@ export function invalidFields(recipe: MusicRecipe, parameters: RecipeParameters,
     if (recipe.family === 'ace_music') {
       if (nativeFlash(recipe) && field.group === 'arrangement') {
         if (field.key === 'bpm' && typeof value === 'number' && value !== -1 && (value < 0.08 || value > 300)) return true;
+        if (typeof value === 'string' && ['plan_caption', 'keyscale', 'timesignature'].includes(field.key)
+          && (value.includes('<think>') || value.includes('</think>') || value.includes('<|'))) return true;
         if (typeof value === 'string' && ['keyscale', 'language', 'timesignature'].includes(field.key)) {
-          if (/[\r\n]/.test(value) || new TextEncoder().encode(value).length > 512) return true;
+          if (/[\r\n\u0085\u2028\u2029]/.test(value) || new TextEncoder().encode(value).length > 512) return true;
           if (field.key === 'language' && value !== '' && !/^[a-zA-Z]{2,3}$/.test(value)) return true;
         }
         if (field.key === 'plan_caption_prompt' && value === true
           && (typeof parameters.plan_caption !== 'string' || !parameters.plan_caption.trim())) return true;
         if (field.key === 'plan_caption' && typeof value === 'string') {
           const caption = value.trim();
-          if (Array.from(value).length > 2048 || /^(n\/a|none|null|~|-1)$/i.test(caption)
-            || /<\||\|>|<\/?[\w:-]+>/.test(caption)) return true;
+          if (Array.from(value).length > 2048 || /^(n\/a|none|null|~|-1)$/i.test(caption)) return true;
         }
       }
       if (parameters.auto_duration === true && (field.key === 'plan' || field.key === 'music_tokens')

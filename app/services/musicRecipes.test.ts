@@ -335,6 +335,31 @@ describe('native Flash arrangement and LoRA mix', () => {
     expect(invalidFields({ ...recipe, adapter_runtime: 'flash-corpus' }, { bpm: 0.01, language: 'auto' }, [])).toEqual([]);
   });
 
+  test('native Flash distinguishes literal notation and triggers from model markers', () => {
+    for (const value of ['Guitar harmonics at <12>', '<verse>', '2 < 3 > 1', '|>']) {
+      const parameters = recipeParameters(recipe, { plan_caption: value, keyscale: value, timesignature: value });
+      expect(invalidFields(recipe, parameters, [])).toEqual([]);
+    }
+    for (const marker of ['<think>', '</think>', '<|']) {
+      const value = 'before' + marker + 'after';
+      const parameters = recipeParameters(recipe, {
+        plan_caption: value, keyscale: value, timesignature: value, plan_trigger_1: value, plan_trigger_2: value,
+      });
+      expect(parameters).toMatchObject({ plan_trigger_1: value, plan_trigger_2: value });
+      expect(invalidFields(recipe, parameters, []).map(field => field.key))
+        .toEqual(['keyscale', 'timesignature', 'plan_caption']);
+    }
+  });
+
+  test('native Flash permits line separators in captions but not single-line arrangement fields', () => {
+    for (const separator of ['\r', '\n', '\u0085', '\u2028', '\u2029']) {
+      const value = 'a' + separator + 'b';
+      const parameters = recipeParameters(recipe, { plan_caption: value, keyscale: value, timesignature: value, language: value });
+      expect(invalidFields(recipe, parameters, []).map(field => field.key))
+        .toEqual(['keyscale', 'timesignature', 'language']);
+    }
+  });
+
   test('Flash transfers integer BPM and listed language in either direction only when both accept them', () => {
     const other = profile('other', 'Flash', { family: 'ace_music', fields: [
       { key: 'bpm', type: 'integer', default: -1, min: -1, max: 250, label: {} },
