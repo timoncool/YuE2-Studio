@@ -645,8 +645,12 @@ export function AdaptersPage(): React.ReactElement {
     if (restoreFocus.current) activeButton.current?.focus();
     restoreFocus.current = false;
   }, [library]);
-  return <LibraryPage key={library} library={library} tab={tab} hub={hub} onTab={setTab}
+  return <LibraryPage key={library} library={library} tab={tab} hub={hub}
     activeButton={activeButton}
+    onTab={next => {
+      opened.current = true;
+      setTab(next);
+    }}
     onLibrary={next => {
       if (next === library) return;
       restoreFocus.current = true;
