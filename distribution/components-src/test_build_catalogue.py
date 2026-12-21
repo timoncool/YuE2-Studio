@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import shutil
@@ -269,18 +270,22 @@ class BuildCatalogueTest(unittest.TestCase):
 
     def flash_files(self):
         files = json.loads(self.builder.with_name("training.json").read_bytes())["files"]
+        self.populate_flash_runtimes(files)
+        return files
+
+    @staticmethod
+    def populate_flash_runtimes(files):
         for platform, marker, suffix in (("windows", "music-train.exe", ".zip"),
                                          ("linux", "music-train", ".tar.gz")):
             for cuda in ("cuda12", "cuda13"):
                 key = f"flash-tools-v1-{platform}-x86_64-{cuda}"
-                digest = f"{len(files):012x}" + "a" * 52
+                digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
                 files[key] = {
                     "label": key, "kind": "runtime", "marker": marker, "bytes": 42, "sha256": digest,
                     "path": f"runtime/{key}{suffix}",
                     "url": f"https://github.com/org/repo/releases/download/v1/{key}{suffix}",
                     "unzip_into": "flash-training-" + digest[:12],
                 }
-        return files
 
     def reject_flash(self, files, name):
         (self.sources / "training.json").write_text(json.dumps({"files": files}), encoding="utf-8")
@@ -290,6 +295,21 @@ class BuildCatalogueTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertEqual(self.published.read_bytes(), b'{"sequence":17}')
         self.assertEqual(self.signature.read_bytes(), b"original signature")
+
+    def test_flash_repopulates_complete_runtime_matrix(self):
+        files = self.flash_files()
+        digests = {key: files[key]["sha256"] for key in build_catalogue.FLASH_TOOLS}
+        self.populate_flash_runtimes(files)
+
+        self.assertEqual(len({files[key]["unzip_into"] for key in digests}), 4)
+        for key, digest in digests.items():
+            with self.subTest(runtime=key):
+                self.assertEqual(files[key]["sha256"], digest)
+                self.assertEqual(files[key]["unzip_into"], "flash-training-" + digest[:12])
+
+        (self.sources / "training.json").write_text(json.dumps({"files": files}), encoding="utf-8")
+        self.assemble([])
+        self.assertEqual(json.loads(self.output.read_bytes())["files"], files)
 
     def test_flash_generations(self):
         files = self.flash_files()
