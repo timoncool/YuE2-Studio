@@ -45,7 +45,24 @@ Follow the [model authors' prompting guide](https://github.com/ACE-Music/ACE-Mus
 - For Auto, set `parameters.auto_duration=true` and omit `duration_seconds`.
 - Check `flash_extra` in `music_recipe_list` and `music_recipe_get`. Only on explicit request, call `music_recipe_install` with the same engine and model plus `extra` set to `flash_extra.id`. Wait for `flash_extra.ready`.
 - With the acemusic.cpp tokenizer ready and the engine idle, call `music_recipe_tokenize` with `{model, song_id}` for a local library recording. To reuse the CSV, pass it as `parameters.music_tokens` with `parameters.auto_duration=false` and top-level `duration_seconds`. The original `plan` (structure) is optional and separate from ABC (notes). Never invent codes or reuse them across engines or after changing lyrics or melody.
+- To **continue a recording** instead of rendering codes on a supported `acemusic-cpp` profile, check that the tokenizer extra is ready. In `song_create`, send `parameters.source_song_id` (library ID) and `parameters.stream=true`. Optional `parameters.source_start` and `parameters.source_end` select the excerpt in seconds (defaults 0 and -1 through the end). Omit `music_tokens`; never send a path or `source_tokens`.
 - The same discovery procedure applies to later models. For classic profiles outside this list, keep using their engine-specific tools below.
+
+### Flash notes or semantic codes without a WAV
+
+Use `music_recipe_compose` on an idle local engine with an installed Flash profile.
+It holds the engine while it works and returns the result directly, without a song
+job or library entry. Copy the matching `music_source` into a full `song_create`
+request and explicitly set `request.parameters.stream=false`. Examples after discovery:
+
+- New notes only: `{"engine":"audio.cpp","model":"ace_music_q8_0","stop_after":"abc","request":{"music_source":{"kind":"audio_cpp","model":"ace_music_q8_0"},"style":"Instrumental piano waltz","parameters":{"stream":false,"generate_score":true}}}`. Requires an audio.cpp profile with score generation enabled and no manual `abc`.
+- Codes: `{"engine":"hotstep","model":"hotstep-flash-q4_k_m","stop_after":"semantic","request":{"music_source":{"kind":"native","engine":"hotstep","model":"hotstep-flash-q4_k_m"},"style":"Instrumental piano waltz","parameters":{"stream":false}}}`. The `semantic` stop also works on audio.cpp.
+
+Read `abc` (notes), `semantic_codes` (full CSV, up to 15000 integers from 0 to
+32767) and `plan` when present. Report a `plan.music_end` of `length` or `context`
+as a limit, not a natural ending. These are not acemusic-cpp `music_tokens`.
+For YuE2 `semantic_tokens`, use only HOT-Step Flash output of at most 7500 codes;
+do not truncate or assume other profiles share a vocabulary.
 
 YuE2 Studio serves MCP at `http://127.0.0.1:8791/mcp` while it is open (Streamable HTTP,
 stateless JSON-RPC). Every tool runs the same code as a button of the studio, and the user
@@ -291,21 +308,28 @@ to create another take with the same parameters.
 
 ### Flash LM and DiT training (HOT-Step)
 
-For training on recordings, use **Training** in the desktop app, where recordings
-are the default. The MCP tool `hotstep_flash_training_start` supports **synthetic**
-training only. Use it only on explicit request: it generates examples from styles,
-lyrics (or instrumental flags) and durations, not from the recordings.
-HOT-Step trains an LM adapter from tokens or a DiT adapter from latent frames. Check `training_status` for
-`card_trains` and `flash_trainer_ready`. If needed, install only the tools
-and CUDA runtime with `hotstep_flash_training_install`. Select a ready profile from
-`hotstep_cover_profiles` with `recipe.trainer = "flash-lm-train"`.
-Pass `dataset_id`, `generate_from_prompts: true` and
-`flash: {profile: "<profile id>", settings: {}}` to
-`hotstep_flash_training_start` for the LM defaults. These require at
-least four matching songs (three held out) and 512 tokens per song at 25 Hz.
-For DiT, require `recipe.dit_adapter_format = "flash-dit-lora-v1"` and set `flash.settings.target` to `"dit"`. It uses at least one matching song,
-a 768-frame window (minimum 8) and `accum: 1`. Do not send `holdout` or `chunk`
-for DiT, or `accum` for LM. Monitor both stages via `training_status`.
+Choose a ready `hotstep_cover_profiles` entry with `recipe.trainer = "flash-lm-train"`.
+Check `training_status` with `response_format: detailed` for `card_trains`, the
+target's `flash_limits.recordings` readiness and missing bytes. Confirm the
+dataset, source and target with the user before starting either form.
+
+- **Own recordings:** only on request call `hotstep_flash_training_install` with
+  `{"recordings":"lm"}` or `{"recordings":"dit"}`. Follow `flash_recording_download`
+  and wait for the target to be ready. Give each track a style and lyrics or
+  mark it instrumental. Call `hotstep_flash_training_start` with `dataset_id`,
+  `generate_from_prompts:false` and `flash:{source:"recordings",profile,settings}`.
+- **Synthetic only by explicit choice:** generates examples from prompts and
+  durations instead of learning from the audio. Only on request install with
+  `hotstep_flash_training_install` and `{}`; check `flash_trainer_ready`.
+  Send `generate_from_prompts:true` and `flash.source:"prompts"` (source may
+  be omitted for this form only). Never switch sources to bypass a refusal.
+
+Set `flash.settings.target` to `lm` (default, tokens) or `dit` (latent frames).
+LM defaults need four matching songs (three held out), 512 tokens each at
+25 Hz; use `holdout:0` for one song. DiT requires
+`recipe.dit_adapter_format = "flash-dit-lora-v1"`, at least one song and
+uses a 768-frame window (minimum 8) and `accum:1`. Omit `holdout` and `chunk`
+for DiT, and `accum` for LM. Monitor both stages via `training_status`.
 
 For inference, refresh `hotstep_cover_profiles`. In `song_create`, set
 `parameters.adapter` to one compatible LM or DiT name from the profile's
@@ -505,6 +529,11 @@ Local score, sampling and LoRA controls apply to local generation.
 7. Not there yet after the run? `training_continue` with `steps` above the run's
    `resume_step` from `training_status`: it goes on from the latest checkpoint with the
    same recipe and songs, and stops at that step (`resume_refused` says why a run cannot).
+   A YuE2 run that ran out of VRAM can instead retry with cached data **only**
+   when `training_status` shows `low_vram_retry_ready:true` for that run and the
+   user explicitly chooses the retry. Call `training_continue` with
+   `{"run_id":"<run id>","retry_low_vram":true}` and no `steps`. Never retry
+   automatically; omit the flag for ordinary continuation.
 
 **The create page, where the user can see it**
 

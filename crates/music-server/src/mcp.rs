@@ -48,6 +48,9 @@ const SKILL: &str = concat!(
     "- For `audio.cpp`, the optional `hoppou_v3` package enables `parameters.hoppou_v3_scale` on supported profiles (0 off, 1 normal).\n",
     "- For `acemusic-cpp`, wait for the profile and `tokenizer` package to be ready and the local engine to be idle. Call `music_recipe_tokenize` with a library song id, not a path or URL. Example: `{\"model\":\"acemusic-flash-q8_0\",\"song_id\":\"song-1\",\"caption\":\"piano ballad\"}`. You can also supply `lyrics`. This returns codes without generating or saving a song.\n",
     "- To render later with `song_create`, copy the profile's `music_source`, put the entire CSV string from `music_tokens` in `parameters.music_tokens` and set `parameters.auto_duration` to false. A `plan` is optional.\n",
+    "\n## HOT-Step Flash recording examples (only on request)\n\n",
+    "- Install for LM: `hotstep_flash_training_install` `{\"recordings\":\"lm\"}`. Wait for readiness.\n",
+    "- Start on confirmed recordings: `hotstep_flash_training_start` `{\"dataset_id\":\"demo\",\"generate_from_prompts\":false,\"flash\":{\"source\":\"recordings\",\"profile\":\"hotstep-flash-q4_k_m\",\"settings\":{\"target\":\"lm\",\"holdout\":0}}}`. Substitute the selected dataset and ready profile. Synthetic generation requires a separate explicit choice.\n",
 );
 const SKILL_URI: &str = "studio://skill";
 const GUIDE_URI: &str = "studio://guide/";
@@ -143,6 +146,7 @@ fn compact_run(run: &Value) -> Value {
         "stop": if tuned { run["recipe"]["stop"].clone() } else { Value::Null }, "target_kl": if tuned { run["recipe"]["target_kl"].clone() } else { Value::Null },
         "last_step": last, "checkpoints": run["checkpoints"], "installed": run["installed"], "error": run["error"],
         "step_stage": run["step_stage"], "engine": run["engine"], "output_adapter": run["output_adapter"],
+        "low_vram_retry_ready": run["low_vram_retry_ready"],
         "rvc_voice_id": run["rvc_voice_id"], "rvc_best_checkpoint": run["rvc_best_checkpoint"],
         "rvc_checkpoint_ready": run["rvc_checkpoint_ready"],
     })
@@ -1242,6 +1246,39 @@ fn music_recipe_call(args: &Value, method: Method) -> Result<Call, String> {
     }
 }
 
+fn flash_compose_request_schema() -> Value {
+    let create = tools().iter().find(|tool| tool.name == "song_create").expect("song_create tool");
+    let mut fields = (create.schema)()["properties"].take();
+    let model = &music_recipe_schema()["properties"]["model"];
+    fields["music_source"] = json!({
+        "type":"object", "description":"Copy music_source from music_recipe_get for this exact engine and model.",
+        "oneOf":[
+            {"additionalProperties":false,"required":["kind","model"],
+             "properties":{"kind":{"const":"audio_cpp"},"model":model}},
+            {"additionalProperties":false,"required":["kind","engine","model"],
+             "properties":{"kind":{"const":"native"},"engine":{"const":"hotstep"},"model":model}}
+        ]
+    });
+    fields["parameters"] = json!({
+        "type":"object", "required":["stream"],
+        "description":"Use only active fields of this Flash recipe. Explicitly disable streaming.",
+        "properties":{
+            "stream":{"type":"boolean","const":false},
+            "generate_score":{"type":"boolean"},
+            "music_tokens":false, "source_tokens":false, "source_song_id":false,
+            "source_start":false, "source_end":false, "path":false, "url":false
+        }
+    });
+    fields["style"] = json!({"type":"string","pattern":r"\S"});
+    fields["semantic_tokens"] = json!(false);
+    fields["instrumental_only"] = json!({"type":"boolean"});
+    fields["client_ref"] = json!({"type":"string"});
+    json!({
+        "type":"object", "additionalProperties":false,
+        "required":["music_source","style","parameters"], "properties":fields
+    })
+}
+
 fn native_music_runtime_schema() -> Value {
     object(json!({ "engine": { "type": "string", "enum": ["acestep-cpp", "minimaxmusic-cpp"] } }), &["engine"])
 }
@@ -1326,10 +1363,14 @@ fn song_create_schema(mut properties: Value) -> Value {
     properties["midasheng"] = json!({"type":"object","description":"MiDashengLM-Gen scene and sound layers.","properties":{"caption":{"type":"string"},"music":{"type":"string"},"speech_text":{"type":"string"},"speech_style":{"type":"string"},"effects":{"type":"string"},"environment":{"type":"string"}}});
     properties["parameters"] = json!({
         "type":"object",
-        "description":"For ACE Music V1 Flash and other catalogue models, use music_recipe_list then music_recipe_get. Only send active recipe fields with their declared types and ranges, with these Flash exceptions: parameters.hoppou_v3_scale for supported audio.cpp ACE Music profiles when the hoppou_v3 package is ready (0 off, 1 normal); parameters.music_tokens for acemusic-cpp with auto_duration=false (plan optional). For classic HOT-Step YuE2 with lyrics_guidance=true and no saved semantic tokens, optional cfg_lyrics (0–20) separates lyrics from style CFG.",
+        "description":"For ACE Music V1 Flash and other catalogue models, use music_recipe_list then music_recipe_get. Only send active recipe fields with their declared types and ranges. Flash exceptions: parameters.hoppou_v3_scale for supported audio.cpp ACE Music profiles with hoppou_v3 ready (0 off, 1 normal); on acemusic-cpp render parameters.music_tokens with auto_duration=false (plan optional), or continue a recording with the tokenizer ready, parameters.source_song_id, optional source_start and source_end in seconds, stream=true and no music_tokens. For classic HOT-Step YuE2 with lyrics_guidance=true and no saved semantic tokens, optional cfg_lyrics (0–20) separates lyrics from style CFG.",
         "properties": {
             "hoppou_v3_scale": {"type":"number","description":"Only for audio.cpp ACE Music with flash_extra.id=hoppou_v3 and flash_extra.ready=true. 0 disables it; 1 is normal strength."},
-            "music_tokens": {"type":"string","description":"For acemusic-cpp, copy the CSV from music_recipe_tokenize and set parameters.auto_duration=false. A plan is optional."}
+            "music_tokens": {"type":"string","description":"For acemusic-cpp, copy the CSV from music_recipe_tokenize and set parameters.auto_duration=false. A plan is optional. Omit for recording continuation."},
+            "source_song_id": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$","description":"Continue an acemusic-cpp library recording with the tokenizer package ready and stream=true. Not a code render: omit music_tokens. Never pass a path or source_tokens."},
+            "source_start": {"type":"number","minimum":0,"exclusiveMaximum":600,"default":0,"description":"Start in seconds of the source_song_id excerpt."},
+            "source_end": {"type":"number","anyOf":[{"const":-1},{"exclusiveMinimum":0,"maximum":600}],"default":-1,"description":"End in seconds after source_start, or -1 through the end of the recording."},
+            "stream": {"type":"boolean","description":"Use only where supported. Required true for acemusic-cpp recording continuation."}
         }
     });
     properties["magenta"] = json!({
@@ -2885,6 +2926,74 @@ fn tools() -> &'static [Tool] {
                 call: |args| music_recipe_call(args, Method::DELETE),
             },
             Tool {
+                name: "music_recipe_compose",
+                description: "Compose ACE Music V1 Flash on an idle local engine without a WAV, song job or library entry. Use an installed music_recipe_get profile and its matching music_source in a song_create request with parameters.stream=false. stop_after=semantic works on audio.cpp and hotstep; abc only on audio.cpp with generate_score=true and no manual ABC. Returns {abc?, semantic_codes?: CSV (up to 15000 codes), plan?}, not acemusic-cpp music_tokens. Only HOT-Step codes up to 7500 are intended for YuE2 reuse.",
+                schema: || {
+                    let mut schema = music_recipe_schema();
+                    schema["required"] = json!(["engine","model","stop_after","request"]);
+                    schema["properties"]["engine"]["enum"] = json!(["audio.cpp","hotstep"]);
+                    schema["properties"]["stop_after"] = json!({"type":"string","enum":["semantic","abc"]});
+                    schema["properties"]["request"] = flash_compose_request_schema();
+                    schema["if"] = json!({"properties":{"engine":{"const":"hotstep"}}});
+                    schema["then"] = json!({"properties":{
+                        "stop_after":{"const":"semantic"},
+                        "request":{"properties":{"music_source":{"properties":{"kind":{"const":"native"}}}}}
+                    }});
+                    schema["else"] = json!({"properties":{
+                        "request":{"properties":{"music_source":{"properties":{"kind":{"const":"audio_cpp"}}}}}
+                    }});
+                    schema["allOf"] = json!([{
+                        "if":{"properties":{"stop_after":{"const":"abc"}}},
+                        "then":{"properties":{"request":{"properties":{
+                            "abc":{"pattern":r"^\s*$"},
+                            "parameters":{"required":["generate_score"],"properties":{"generate_score":{"const":true}}}
+                        }}}}
+                    }]);
+                    schema
+                },
+                call: |args| {
+                    let fields = args.as_object().ok_or("Expected Flash composition arguments.")?;
+                    if fields.len() != 4 || !args["model"].as_str().is_some_and(music_recipe_id) {
+                        return Err("Supply only engine, model, stop_after and request from the Flash profile.".into());
+                    }
+                    let model = &args["model"];
+                    let (engine, source) = match args["engine"].as_str() {
+                        Some("audio.cpp") => ("audio.cpp", json!({"kind":"audio_cpp","model":model})),
+                        Some("hotstep") => ("hotstep", json!({"kind":"native","engine":"hotstep","model":model})),
+                        _ => return Err("Choose audio.cpp or hotstep for Flash composition.".into()),
+                    };
+                    let request = &args["request"];
+                    if request["music_source"] != source {
+                        return Err("request.music_source must match the selected engine and model.".into());
+                    }
+                    let schema = flash_compose_request_schema();
+                    let allowed = &schema["properties"];
+                    if request.as_object().is_none_or(|fields| fields.keys().any(|key|
+                        allowed.get(key).is_none_or(|field| field == false)))
+                        || serde_json::from_value::<crate::CreateMusicJobRequest>(request.clone()).is_err()
+                        || request.get("abc").is_some_and(|abc| !abc.is_string())
+                        || text(request, "style").is_err()
+                    {
+                        return Err("Expected a Flash song_create request with a style.".into());
+                    }
+                    let parameters = &request["parameters"];
+                    if parameters["stream"] != false
+                        || parameters.get("generate_score").is_some_and(|score| !score.is_boolean())
+                        || parameters.as_object().is_none_or(|fields| fields.keys().any(|key|
+                            allowed["parameters"]["properties"][key] == false))
+                    {
+                        return Err("Use Flash recipe parameters with stream=false and no recording or code input.".into());
+                    }
+                    match args["stop_after"].as_str() {
+                        Some("semantic") => {}
+                        Some("abc") if engine == "audio.cpp" && parameters["generate_score"] == true
+                            && request.get("abc").is_none_or(|abc| abc.as_str().is_some_and(|s| s.trim().is_empty())) => {}
+                        _ => return Err("Choose semantic, or abc on audio.cpp with generate_score=true and no manual score.".into()),
+                    }
+                    post(format!("/v1/music/recipes/{engine}/compose"), body_without(args, &["engine"]))
+                },
+            },
+            Tool {
                 name: "music_recipe_tokenize",
                 description: "Extract ACE Music codes from a library recording (up to 600 seconds) using local models. Requires an installed acemusic-cpp profile, runtime and tokenizer package and an idle engine. Does not start generation or save a song. Returns {music_tokens: CSV}. For song_create, copy the selected profile's music_source and pass the CSV as parameters.music_tokens with parameters.auto_duration=false; plan is optional.",
                 schema: || {
@@ -3780,7 +3889,7 @@ fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- training
             Tool {
                 name: "training_status",
-                description: "Training at a glance: every dataset with its song count and how many songs are ready, every run with its status, stage, last step, loss, KL and checkpoints, the preparation at work, whether the trainer and the listening pack are installed, and the recipe defaults to start a run from. response_format detailed gives everything, recipe fields included.",
+                description: "Training at a glance: every dataset with its song count and how many songs are ready, every run with its status, stage, last step, loss, KL and checkpoints, the preparation at work, whether the trainer and the listening pack are installed, and the recipe defaults to start a run from. Check low_vram_retry_ready on a failed YuE2 run before offering a cached retry. response_format detailed includes recipe fields, resume_step and Flash recording pack readiness in flash_limits.recordings.",
                 schema: || object(json!({ "response_format": { "type": "string", "enum": ["concise", "detailed"] } }), &[]),
                 call: |_| get("/v1/training".into()),
             },
@@ -3959,31 +4068,93 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "hotstep_flash_training_install",
-                description: "Install HOT-Step Flash training tools and CUDA dependencies without the YuE2 base or separator. Check training_status and use training_pack_cancel to cancel.",
-                schema: nothing,
-                call: |_| post("/v1/training/hotstep-flash/install".into(), json!({})),
+                description: "Only on explicit request, install HOT-Step Flash training tools and CUDA dependencies. Choose recordings=lm or dit for the corresponding recording pack, or {} for prompt generation. Check detailed training_status for flash_limits.recordings and download progress.",
+                schema: || json!({
+                    "type":"object","additionalProperties":false,
+                    "properties":{"recordings":{"type":"string","enum":["lm","dit"]}}
+                }),
+                call: |args| {
+                    let fields = args.as_object().ok_or("Expected Flash installation options.")?;
+                    let query = match (fields.len(), fields.get("recordings")) {
+                        (0, None) => "",
+                        (1, Some(value)) if value == "lm" => "?recordings=lm",
+                        (1, Some(value)) if value == "dit" => "?recordings=dit",
+                        _ => return Err("Supply only recordings=lm or dit, or {} for prompts.".into()),
+                    };
+                    post(format!("/v1/training/hotstep-flash/install{query}"), json!({}))
+                },
             },
             Tool {
                 name: "hotstep_flash_training_start",
-                description: "Train a Flash LM or DiT LoRA on new synthetic songs, not source recordings. Only after explicit user approval. Use a ready hotstep_cover_profiles entry with recipe.trainer=flash-lm-train. Monitor with training_status.",
-                schema: || object(json!({
-                    "dataset_id":{"type":"string"}, "name":{"type":"string"},
-                    "generate_from_prompts":{"type":"boolean","const":true},
-                    "flash":{"type":"object","required":["profile","settings"],"properties":{
-                        "profile":{"type":"string"},
-                        "settings":{"type":"object","additionalProperties":false,"properties":{
+                description: "Train a Flash LM or DiT adapter after user confirmation. For the user's recordings use flash.source=recordings and generate_from_prompts=false. Only on explicit request generate synthetic songs with true and source=prompts (or omitted). Select a ready hotstep_cover_profiles entry with recipe.trainer=flash-lm-train. Monitor training_status.",
+                schema: || {
+                    let positive = json!({"type":"integer","minimum":1,"maximum":i32::MAX});
+                    let settings = json!({
+                        "type":"object","additionalProperties":false,
+                        "properties":{
                             "target":{"type":"string","enum":["lm","dit"],"default":"lm"},
-                            "accum":{"type":"integer","minimum":1,"description":"DiT only: windows per step"},
-                            "holdout":{"type":"integer","minimum":0,"description":"LM only"},"rank":{"type":"integer","minimum":1},
-                            "alpha":{"type":"number"},"lr":{"type":"number"},"wd":{"type":"number"},
-                            "steps":{"type":"integer","minimum":1},"save_every":{"type":"integer","minimum":1},
-                            "warmup":{"type":"integer","minimum":0},"window":{"type":"integer","minimum":2},
-                            "chunk":{"type":"integer","minimum":1},"depth":{"type":"integer","minimum":1,"maximum":3},
-                            "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},"caption_filter":{"type":"string"}
-                        }}
-                    }}
-                }), &["dataset_id","flash","generate_from_prompts"]),
-                call: |args| post("/v1/training/hotstep-flash".into(), args.clone()),
+                            "accum":{"type":"integer","minimum":1,"maximum":i32::MAX,"description":"DiT only: windows per step."},
+                            "holdout":{"type":"integer","minimum":0,"maximum":i32::MAX,"description":"LM only: songs held out."},
+                            "adapter_type":{"type":"string","enum":["lora","dora","lokr"],"description":"Recordings only; prompts use lora."},
+                            "lokr_dim":{"type":"integer","minimum":0,"maximum":65536,"description":"LoKr only. Zero uses rank (up to 65536)."},
+                            "lokr_factor":{"type":"integer","maximum":65536,"anyOf":[{"const":-1},{"minimum":1}],"description":"LoKr only: -1 or 1 to 65536."},
+                            "stats_every":{"type":"integer","minimum":0,"maximum":i32::MAX,"description":"Recordings only. Zero disables statistics."},
+                            "soft":{"type":"boolean","description":"LM recordings only: use soft labels."},
+                            "abc_dropout":{"type":"number","minimum":0,"maximum":1,"description":"LM recordings only."},
+                            "score_every":{"type":"integer","minimum":0,"maximum":i32::MAX,"not":{"const":1},"description":"LM recordings only: 0 or at least 2."},
+                            "score_window":{"type":"integer","minimum":2,"maximum":i32::MAX,"description":"LM recordings only."},
+                            "rank":positive, "alpha":{"type":"number","exclusiveMinimum":0,"maximum":f32::MAX},
+                            "lr":{"type":"number","exclusiveMinimum":0,"maximum":f32::MAX},
+                            "wd":{"type":"number","minimum":0,"maximum":f32::MAX},
+                            "steps":positive, "save_every":positive,
+                            "pause_at":{"type":"integer","minimum":0,"maximum":i32::MAX - 2,"description":"Recordings only. Zero disables; otherwise pause_at < steps < 2147483647."},
+                            "warmup":{"type":"integer","minimum":0,"maximum":i32::MAX},
+                            "window":{"type":"integer","minimum":2,"maximum":i32::MAX,"description":"Minimum 2 LM tokens or 8 DiT frames."},
+                            "chunk":{"type":"integer","minimum":1,"maximum":i32::MAX,"description":"LM only."},
+                            "depth":{"type":"integer","minimum":1,"maximum":3,"description":"LM training or synthetic prompt generation."},
+                            "plan_lm":{"type":"boolean","description":"Use LM planning to prepare recordings."},
+                            "plan_depth":{"type":"integer","minimum":1,"maximum":3,"description":"Custom depth requires plan_lm=true."},
+                            "no_bass_patch":{"type":"boolean","description":"DiT recordings only: disable the MS2 bass patch."},
+                            "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                            "caption_filter":{"type":"string","pattern":r"^[^\u0000]*$"}
+                        },
+                        "if":{"required":["target"],"properties":{"target":{"const":"dit"}}},
+                        "then":{"properties":{"window":{"minimum":8},"holdout":false,"chunk":false,
+                            "soft":false,"abc_dropout":false,"score_every":false,"score_window":false}},
+                        "else":{"properties":{"accum":false,"no_bass_patch":false}}
+                    });
+                    json!({
+                        "type":"object","additionalProperties":false,"required":["dataset_id","flash","generate_from_prompts"],
+                        "properties":{
+                            "dataset_id":{"type":"string","minLength":1}, "name":{"type":"string"},
+                            "generate_from_prompts":{"type":"boolean"},
+                            "flash":{"type":"object","additionalProperties":false,"required":["profile","settings"],"properties":{
+                                "source":{"type":"string","enum":["recordings","prompts"]},
+                                "profile":{"type":"string","minLength":1}, "settings":settings
+                            }}
+                        },
+                        "if":{"properties":{"generate_from_prompts":{"const":false}}},
+                        "then":{"properties":{"flash":{"required":["source"],"properties":{"source":{"const":"recordings"}}}}},
+                        "else":{"properties":{"flash":{"properties":{"source":{"const":"prompts"}}}}}
+                    })
+                },
+                call: |args| {
+                    let flash = &args["flash"];
+                    match (args["generate_from_prompts"].as_bool(), flash.get("source")) {
+                        (Some(false), Some(source)) if source == "recordings" => {}
+                        (Some(true), Some(source)) if source == "prompts" => {}
+                        (Some(true), None) => {}
+                        _ => return Err("Confirm recordings with generate_from_prompts=false and flash.source=recordings, or explicitly select prompts with true.".into()),
+                    }
+                    text(args, "dataset_id")?;
+                    text(flash, "profile")?;
+                    if !flash["settings"].is_object()
+                        || serde_json::from_value::<crate::training::flash::Start>(args.clone()).is_err()
+                    {
+                        return Err("Invalid Flash training request or settings.".into());
+                    }
+                    post("/v1/training/hotstep-flash".into(), args.clone())
+                },
             },
             Tool {
                 name: "hotstep_heartmula_training_start",
@@ -4047,9 +4218,29 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "training_continue",
-                description: "Train a finished or stopped run further, from its latest checkpoint up to steps in all (training_status shows resume_step, or resume_refused with the reason). Same recipe and songs; the loss chart and the checkpoints go on from there. Stops by steps only.",
-                schema: || object(json!({ "run_id": { "type": "string" }, "steps": { "type": "integer", "description": "the total steps to reach, above resume_step" } }), &["run_id", "steps"]),
-                call: |args| post(format!("/v1/training/runs/{}/continue", segment(&text(args, "run_id")?)), json!({ "steps": args.get("steps").cloned().unwrap_or(Value::Null) })),
+                description: "Supply run_id and exactly one action. Use steps above resume_step to continue from the latest checkpoint with the same recipe and songs (see detailed training_status for resume_refused). Only on explicit user choice after YuE2 ran out of VRAM and training_status shows low_vram_retry_ready=true for that run, use retry_low_vram=true without steps to retry with cached data.",
+                schema: || json!({
+                    "type":"object","additionalProperties":false,"required":["run_id"],
+                    "properties":{
+                        "run_id":{"type":"string","pattern":r"\S"},
+                        "steps":{"type":"integer","minimum":1,"maximum":u32::MAX,"description":"Total steps to reach, above resume_step. Omit for cached retry."},
+                        "retry_low_vram":{"type":"boolean","const":true,"description":"Explicit YuE2 cached retry only, without steps."}
+                    },
+                    "oneOf":[{"required":["steps"]},{"required":["retry_low_vram"]}]
+                }),
+                call: |args| {
+                    let id = segment(&text(args, "run_id")?);
+                    let body = match (args.get("steps"), args.get("retry_low_vram")) {
+                        (Some(steps), None) if steps.as_u64().is_some_and(|n| (1..=u64::from(u32::MAX)).contains(&n)) =>
+                            json!({"steps":steps}),
+                        (None, Some(Value::Bool(true))) => json!({"retry_low_vram":true}),
+                        _ => return Err("Supply steps or retry_low_vram=true, never both.".into()),
+                    };
+                    if args.as_object().is_none_or(|fields| fields.len() != 2) {
+                        return Err("Only run_id and one continuation action are accepted.".into());
+                    }
+                    post(format!("/v1/training/runs/{id}/continue"), body)
+                },
             },
             Tool {
                 name: "training_cancel",
@@ -4486,8 +4677,8 @@ fn tool_json(id: Value, value: Value) -> Response {
 fn route_result(id: Value, name: &str, args: &Value, text: String) -> Response {
     match serde_json::from_str::<Value>(&text) {
         // Selection needs the whole preview, replaying an import creates duplicates,
-        // and a single reusable recording's CSV can exceed LIMIT.
-        Ok(value) if matches!(name, "song_import_zip_preview" | "song_import_zip" | "music_recipe_tokenize") => {
+        // and a single reusable Flash CSV can exceed LIMIT.
+        Ok(value) if matches!(name, "song_import_zip_preview" | "song_import_zip" | "music_recipe_tokenize" | "music_recipe_compose") => {
             tool_result(id, text, Some(value), false)
         }
         Ok(value) => tool_json(id, shape(name, args, value)),
@@ -5335,6 +5526,7 @@ mod tests {
             "ace_plan",
             "ace_understand",
             "music_recipe_tokenize",
+            "music_recipe_compose",
             "song_prompt_check",
             // A temporary download is staged without changing the library.
             "song_export_zip",
@@ -5510,8 +5702,60 @@ mod tests {
         ("composite:winamp_skin_add", &[]),
     ];
 
+    fn flash_compose_samples() -> Vec<Value> {
+        let audio = json!({
+            "engine":"audio.cpp","model":"ace_music_q8_0","stop_after":"abc",
+            "request":{"music_source":{"kind":"audio_cpp","model":"ace_music_q8_0"},
+                "style":"Instrumental piano waltz","parameters":{"stream":false,"generate_score":true}}
+        });
+        let mut semantic = audio.clone();
+        semantic["stop_after"] = json!("semantic");
+        semantic["request"]["parameters"]["generate_score"] = json!(false);
+        semantic["request"]["abc"] = json!("K:C\nCDEF|");
+        let hotstep = json!({
+            "engine":"hotstep","model":"hotstep-flash-q4_k_m","stop_after":"semantic",
+            "request":{"music_source":{"kind":"native","engine":"hotstep","model":"hotstep-flash-q4_k_m"},
+                "style":"Instrumental piano waltz","parameters":{"stream":false}}
+        });
+        vec![audio, semantic, hotstep]
+    }
+
+    fn flash_training_samples() -> Vec<Value> {
+        let lm = json!({
+            "dataset_id":"demo","generate_from_prompts":false,
+            "flash":{"source":"recordings","profile":"hotstep-flash-q4_k_m","settings":{
+                "target":"lm","holdout":0,"chunk":1024,"depth":2,"window":512,
+                "adapter_type":"lokr","lokr_dim":65536,"lokr_factor":-1,"stats_every":2,
+                "soft":true,"abc_dropout":0.4,"score_every":2,"score_window":256,
+                "rank":16,"alpha":16.0,"lr":0.0001,"wd":0.0,"warmup":50,"seed":42,
+                "steps":100,"pause_at":60,"save_every":20,"caption_filter":"rock",
+                "plan_lm":true,"plan_depth":3
+            }}
+        });
+        let dit = json!({
+            "dataset_id":"demo","name":"DiT","generate_from_prompts":false,
+            "flash":{"source":"recordings","profile":"hotstep-flash-q4_k_m","settings":{
+                "target":"dit","window":8,"accum":1,"adapter_type":"dora","no_bass_patch":true
+            }}
+        });
+        let legacy = json!({"dataset_id":"demo","generate_from_prompts":true,
+            "flash":{"profile":"hotstep-flash-q4_k_m","settings":{}}});
+        let mut prompts = legacy.clone();
+        prompts["flash"]["source"] = json!("prompts");
+        vec![lm, dit, legacy, prompts]
+    }
+
     /// Arguments for every property of a tool, and one set more for each other choice of an enum.
     fn samples(tool: &Tool, file: &std::path::Path, image: &std::path::Path) -> Vec<Value> {
+        match tool.name {
+            "music_recipe_compose" => return flash_compose_samples(),
+            "hotstep_flash_training_start" => return flash_training_samples(),
+            "training_continue" => return vec![
+                json!({"run_id":"x1","steps":100}),
+                json!({"run_id":"x1","retry_low_vram":true}),
+            ],
+            _ => {}
+        }
         let schema = (tool.schema)();
         let mut properties = schema["properties"].as_object().cloned().unwrap_or_default();
         let mut all = Vec::new();
@@ -5552,7 +5796,7 @@ mod tests {
         };
         let base: serde_json::Map<String, Value> = properties.iter().map(|(name, property)| (name.clone(), sample(name, property))).collect();
         all.push(Value::Object(base.clone()));
-        if matches!(tool.name, "training_pack_install" | "training_pack_cancel") {
+        if matches!(tool.name, "training_pack_install" | "training_pack_cancel" | "hotstep_flash_training_install") {
             // Their optional arguments select the separate training-base routes.
             all.push(json!({}));
         }
@@ -5601,7 +5845,7 @@ mod tests {
         let mut refused = Vec::new();
         let routes = router_routes();
         assert!(routes.len() > 100, "the router read: {routes:?}");
-        for path in ["/v1/score/check", "/v1/score/fix", "/v1/music/recipes/acemusic-cpp/tokenize"] {
+        for path in ["/v1/score/check", "/v1/score/fix", "/v1/music/recipes/acemusic-cpp/tokenize", "/v1/music/recipes/{engine}/compose"] {
             assert!(routes.iter().any(|(method, route)| method == "POST" && route == path), "missing route POST {path}");
         }
         let mut covered = vec![false; routes.len()];
@@ -5771,6 +6015,15 @@ mod tests {
         let parameters = &(create.schema)()["properties"]["parameters"]["properties"];
         assert_eq!(parameters["hoppou_v3_scale"]["type"], "number");
         assert_eq!(parameters["music_tokens"]["type"], "string");
+        assert_eq!(parameters["source_song_id"]["type"], "string");
+        assert_eq!(parameters["source_start"]["default"], 0);
+        assert_eq!(parameters["source_end"]["default"], -1);
+        assert_eq!(parameters["stream"]["type"], "boolean");
+        let continuation = json!({
+            "music_source":{"kind":"native","engine":"acemusic-cpp","model":"acemusic-flash-q8_0"},
+            "style":"piano","parameters":{"source_song_id":"song-1","stream":true}
+        });
+        assert_json_post(create, &continuation, "/v1/music/jobs", &continuation);
         let base = json!({"model":"acemusic-flash-q8_0","song_id":"S".repeat(128)});
         let mut full = base.clone();
         for (key, limit) in [("caption", 4096usize), ("lyrics", 16384)] {
@@ -5807,14 +6060,212 @@ mod tests {
         }
     }
 
+    fn assert_json_post(tool: &Tool, args: &Value, path: &str, expected: &Value) {
+        let call = (tool.call)(args).unwrap();
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(call.path, path);
+        let Payload::Json(body) = call.payload else { panic!("expected JSON POST") };
+        assert_eq!(&body, expected);
+    }
+
+    #[test]
+    fn flash_compose_routes_keep_the_full_request_and_only_remove_engine() {
+        let tool = tools().iter().find(|tool| tool.name == "music_recipe_compose").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["required"], json!(["engine","model","stop_after","request"]));
+        assert_eq!(schema["additionalProperties"], false);
+        let fields = &schema["properties"];
+        assert_eq!(fields["engine"]["enum"], json!(["audio.cpp","hotstep"]));
+        assert_eq!(fields["stop_after"]["enum"], json!(["semantic","abc"]));
+        assert_eq!(fields["model"]["pattern"], "^[A-Za-z0-9_-]{1,128}$");
+        let request = &fields["request"];
+        assert_eq!(request["additionalProperties"], false);
+        assert_eq!(request["required"], json!(["music_source","style","parameters"]));
+        let parameters = &request["properties"]["parameters"];
+        assert_eq!(parameters["required"], json!(["stream"]));
+        assert_eq!(parameters["properties"]["stream"]["const"], false);
+        for hint in ["readOnlyHint","destructiveHint","idempotentHint","openWorldHint"] {
+            assert_eq!(annotations(tool.name)[hint], false);
+        }
+        for mut args in flash_compose_samples() {
+            let path = match args["engine"].as_str().unwrap() {
+                "hotstep" => "/v1/music/recipes/hotstep/compose",
+                "audio.cpp" => "/v1/music/recipes/audio.cpp/compose",
+                _ => panic!("unexpected engine"),
+            };
+            args["request"]["seed"] = json!(42);
+            args["request"]["duration_seconds"] = json!(120);
+            args["request"]["lyrics"] = json!("[Verse]\nRain");
+            let expected = json!({"model":args["model"],"stop_after":args["stop_after"],"request":args["request"]});
+            assert_json_post(tool, &args, path, &expected);
+            assert_eq!(journal_facts(tool.name, &args), None);
+        }
+    }
+
+    #[test]
+    fn flash_compose_refuses_mismatched_sources_streams_and_invalid_stops() {
+        let tool = tools().iter().find(|tool| tool.name == "music_recipe_compose").unwrap();
+        for base in flash_compose_samples() {
+            for field in ["engine","model","stop_after","request"] {
+                let mut args = base.clone();
+                args.as_object_mut().unwrap().remove(field);
+                assert!((tool.call)(&args).is_err(), "{field}");
+            }
+            for (path, bad) in [
+                ("/engine", json!("acemusic-cpp")), ("/engine", json!("recipe-v1")),
+                ("/stop_after", json!("wav")), ("/request", json!([])),
+                ("/request/music_source", json!({"kind":"local"})),
+                ("/request/music_source/model", json!("other")),
+                ("/request/parameters/stream", json!(true)),
+                ("/request/parameters/stream", json!("false")),
+                ("/request/parameters/stream", Value::Null),
+            ] {
+                let mut args = base.clone();
+                *args.pointer_mut(path).unwrap() = bad;
+                assert!((tool.call)(&args).is_err(), "{args}");
+            }
+            for model in ["", " flash", "../flash", &"x".repeat(129)] {
+                let mut args = base.clone();
+                args["model"] = json!(model);
+                args["request"]["music_source"]["model"] = json!(model);
+                assert!((tool.call)(&args).is_err());
+            }
+            for path in ["", "/request", "/request/music_source", "/request/parameters"] {
+                let mut args = base.clone();
+                args.pointer_mut(path).unwrap()["path"] = json!("demo.wav");
+                assert!((tool.call)(&args).is_err());
+            }
+            let mut args = base.clone();
+            args["request"]["parameters"].as_object_mut().unwrap().remove("stream");
+            assert!((tool.call)(&args).is_err());
+            let mut args = base.clone();
+            args["request"]["music_source"]["engine"] = json!("other");
+            assert!((tool.call)(&args).is_err());
+            let mut args = base;
+            args["stop_after"] = json!("abc");
+            for invalid in [json!(false), json!("true"), Value::Null] {
+                args["request"]["parameters"]["generate_score"] = invalid;
+                assert!((tool.call)(&args).is_err());
+            }
+            args["request"]["parameters"]["generate_score"] = json!(true);
+            if args["engine"] == "hotstep" {
+                assert!((tool.call)(&args).is_err());
+            }
+            args["request"]["abc"] = json!("K:C\nCDEF|");
+            assert!((tool.call)(&args).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn flash_codes_reach_the_agent_without_truncation() {
-        let expected = json!({"music_tokens":vec!["32767"; 15000].join(",")});
-        let response = route_result(json!(1), "music_recipe_tokenize", &json!({}), expected.to_string());
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let reply: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(reply["result"]["structuredContent"], expected);
-        assert_eq!(reply["result"]["content"][0]["text"], expected.to_string());
+        let codes = vec!["32767"; 15000].join(",");
+        for (name, expected) in [
+            ("music_recipe_tokenize", json!({"music_tokens":codes})),
+            ("music_recipe_compose", json!({"abc":"K:C\nCDEF|","semantic_codes":codes,"plan":{"music_end":"context"}})),
+        ] {
+            let response = route_result(json!(1), name, &json!({}), expected.to_string());
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["result"]["structuredContent"], expected);
+            assert_eq!(reply["result"]["content"][0]["text"], expected.to_string());
+        }
+    }
+
+    #[test]
+    fn flash_recordings_mcp_installs_only_the_requested_pack_or_legacy_tools() {
+        let tool = tools().iter().find(|tool| tool.name == "hotstep_flash_training_install").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["properties"]["recordings"]["enum"], json!(["lm","dit"]));
+        for (args, query) in [
+            (json!({}), ""), (json!({"recordings":"lm"}), "?recordings=lm"),
+            (json!({"recordings":"dit"}), "?recordings=dit"),
+        ] {
+            assert_json_post(tool, &args, &format!("/v1/training/hotstep-flash/install{query}"), &json!({}));
+        }
+        for args in [
+            Value::Null, json!([]), json!({"target":"lm"}), json!({"recordings":"lm","unknown":true}),
+            json!({"recordings":null}), json!({"recordings":false}), json!({"recordings":1}),
+            json!({"recordings":"LM"}), json!({"recordings":"dit "}), json!({"recordings":"lm&extra=x"}),
+        ] {
+            assert!((tool.call)(&args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn flash_recordings_mcp_preserves_lm_dit_and_prompt_settings() {
+        let tool = tools().iter().find(|tool| tool.name == "hotstep_flash_training_start").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["required"], json!(["dataset_id","flash","generate_from_prompts"]));
+        assert_eq!(schema["properties"]["generate_from_prompts"], json!({"type":"boolean"}));
+        let flash = &schema["properties"]["flash"];
+        assert_eq!(flash["required"], json!(["profile","settings"]));
+        assert_eq!(flash["properties"]["source"]["enum"], json!(["recordings","prompts"]));
+        let settings = &flash["properties"]["settings"];
+        assert_eq!(settings["additionalProperties"], false);
+        let fields = &settings["properties"];
+        let defaults = crate::training::flash::Settings { pause_at: 1, ..Default::default() };
+        let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys(fields), keys(&serde_json::to_value(defaults).unwrap()));
+        assert_eq!(fields["adapter_type"]["enum"], json!(["lora","dora","lokr"]));
+        assert_eq!(fields["lokr_dim"]["maximum"], 65536);
+        assert_eq!(fields["stats_every"]["maximum"], i32::MAX);
+        assert_eq!(settings["then"]["properties"]["window"]["minimum"], 8);
+        assert_eq!(settings["else"]["properties"]["accum"], false);
+        let mut exercised = std::collections::BTreeSet::new();
+        for args in flash_training_samples() {
+            exercised.extend(keys(&args["flash"]["settings"]));
+            assert_json_post(tool, &args, "/v1/training/hotstep-flash", &args);
+        }
+        assert_eq!(exercised, keys(fields));
+    }
+
+    #[test]
+    fn flash_recordings_mcp_rejects_missing_or_conflicting_confirmation() {
+        let tool = tools().iter().find(|tool| tool.name == "hotstep_flash_training_start").unwrap();
+        for mut args in flash_training_samples() {
+            let prompts = args["generate_from_prompts"].as_bool().unwrap();
+            args.as_object_mut().unwrap().remove("generate_from_prompts");
+            assert!((tool.call)(&args).is_err());
+            for invalid in [Value::Null, json!("false"), json!(0), json!(!prompts)] {
+                args["generate_from_prompts"] = invalid;
+                assert!((tool.call)(&args).is_err());
+            }
+            args["generate_from_prompts"] = json!(prompts);
+            for invalid in [Value::Null, json!(""), json!("other"), json!(true)] {
+                args["flash"]["source"] = invalid;
+                assert!((tool.call)(&args).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn training_continue_separates_steps_from_explicit_cached_retry() {
+        let tool = tools().iter().find(|tool| tool.name == "training_continue").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["required"], json!(["run_id"]));
+        assert_eq!(schema["properties"]["retry_low_vram"]["const"], true);
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(compact_run(&json!({"low_vram_retry_ready":true}))["low_vram_retry_ready"], true);
+        for body in [json!({"steps":250}), json!({"retry_low_vram":true})] {
+            let mut args = body.clone();
+            args["run_id"] = json!("run 1");
+            assert_json_post(tool, &args, "/v1/training/runs/run%201/continue", &body);
+            assert_eq!(journal_facts(tool.name, &args), Some(("started", "training")));
+        }
+        for args in [
+            json!({"steps":1}), json!({"run_id":" ","retry_low_vram":true}), json!({"run_id":"r"}),
+            json!({"run_id":"r","steps":1,"retry_low_vram":true}),
+            json!({"run_id":"r","steps":1,"retry_low_vram":false}),
+            json!({"run_id":"r","steps":null,"retry_low_vram":true}),
+            json!({"run_id":"r","retry_low_vram":false}), json!({"run_id":"r","retry_low_vram":"true"}),
+            json!({"run_id":"r","retry_low_vram":null}), json!({"run_id":"r","retry_low_vram":1}),
+            json!({"run_id":"r","steps":"1"}), json!({"run_id":"r","steps":0}),
+            json!({"run_id":"r","steps":1.5}), json!({"run_id":"r","steps":4294967296_u64}),
+            json!({"run_id":"r","steps":1,"extra":1}),
+        ] {
+            assert!((tool.call)(&args).is_err(), "{args}");
+        }
     }
 
     #[test]
