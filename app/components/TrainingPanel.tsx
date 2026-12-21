@@ -52,6 +52,7 @@ import {
   cancelPrepare,
   cancelRun,
   continueRun,
+  retryLowVram,
   cancelListenPack,
   cancelTrainingPack,
   clock,
@@ -1153,9 +1154,26 @@ function preparationHint(run: TrainingRun, language: keyof typeof trainingPrepar
   return hints.details;
 }
 
-const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, continueBusy, onChanged, onError, onDelete }) => {
+const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: () => void; onError: (message: string | null) => void; onDelete: () => void }> = ({ run, continueBusy, onChanged, onError, onDelete }) => {
   const { t, tt } = useStrings();
   const [preparingTakes, setPreparingTakes] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryPending = useRef(false);
+  const retry = async () => {
+    if (continueBusy || retryPending.current) return;
+    retryPending.current = true;
+    onError(null);
+    setRetrying(true);
+    try {
+      await retryLowVram(run.id);
+      await onChanged();
+    } catch (problem) {
+      onError(errorText(problem));
+    } finally {
+      retryPending.current = false;
+      setRetrying(false);
+    }
+  };
   const compareCheckpoints = async () => {
     setPreparingTakes(true);
     try {
@@ -1328,6 +1346,16 @@ const RunCard: React.FC<{ run: TrainingRun; continueBusy: boolean; onChanged: ()
       {!running && <ContinueRun run={run} busy={continueBusy} onChanged={onChanged} onError={onError} />}
 
       {!paused && run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} hint={preparationHint(run, language)} /></div>}
+      {run.status === 'failed' && run.low_vram_retry_ready === true && (
+        <div className="mt-3 rounded-lg border border-zinc-200 p-2.5 dark:border-white/10">
+          <button type="button" onClick={retry} disabled={continueBusy || retrying} className={OUTLINE}>
+            {retrying ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+            {activeTrainingStrings[language].retryLowVram}
+          </button>
+          {continueBusy && <p className={HINT}>{activeTrainingStrings[language].busy}</p>}
+          <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{activeTrainingStrings[language].retryLowVramHint}</p>
+        </div>
+      )}
       {run.log && run.log.length > 0 && (
         <Disclosure className="mt-2" title={t('trainingLog')}>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-600 dark:bg-black/30 dark:text-zinc-400">{run.log.join('\n')}</pre>

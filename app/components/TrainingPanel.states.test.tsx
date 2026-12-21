@@ -197,6 +197,75 @@ const interrupted = {
   status: 'interrupted', stage: 'train', stages: ['train'], recipe: { steps: 80 }, steps: [], checkpoints: [], installed: [],
 };
 const resumable = { ...interrupted, resume_step: 20, checkpoints: [20] };
+const failed = { ...interrupted, status: 'failed', error: 'CUDA out of memory' };
+const retryReady = { ...failed, low_vram_retry_ready: true };
+
+it.each([failed, { ...failed, low_vram_retry_ready: false }, { ...interrupted, low_vram_retry_ready: true }])(
+  'hides the VRAM retry without a server-approved failure: %j', async run => {
+    const { host, press, unmount } = await mountTraining({ ...baseState, runs: [run] });
+    try {
+      await press('Test songs');
+      await press('3 · trainingStepResult');
+      const result = host.querySelector('#training-run-paused');
+      expect(result).not.toBeNull();
+      expect(result?.textContent).not.toContain(activeTrainingStrings.en.retryLowVram);
+    } finally {
+      await unmount();
+    }
+  },
+);
+
+it('blocks VRAM retry while busy and posts only the explicit choice once when free', async () => {
+  let active: string | null = 'other';
+  let run = retryReady;
+  const { host, press, calls, unmount } = await mountTraining(() => Response.json({ ...baseState, active, runs: [run] }));
+  const posts = () => calls.filter(call => call.init?.method === 'POST');
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    const button = [...host.querySelectorAll('button')].find(entry => entry.textContent === activeTrainingStrings.en.retryLowVram)!;
+    expect(host.textContent).toContain(activeTrainingStrings.en.retryLowVramHint);
+    expect(button.disabled).toBe(true);
+    await act(async () => button.click());
+    active = null;
+    await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+    expect(button.disabled).toBe(false);
+    expect(posts()).toHaveLength(0);
+    run = { ...retryReady, status: 'running', error: '', low_vram_retry_ready: false };
+    await act(async () => { button.click(); button.click(); });
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].url).toBe('/v1/training/runs/paused/continue');
+    expect(JSON.parse(String(posts()[0].init?.body))).toEqual({ retry_low_vram: true });
+    expect(host.textContent).toContain('trainingStatus_running');
+    expect(host.textContent).not.toContain(activeTrainingStrings.en.retryLowVram);
+  } finally {
+    await unmount();
+  }
+});
+
+it('clears the rejected VRAM retry error when the next explicit retry succeeds', async () => {
+  let run = retryReady;
+  const { host, press, calls, unmount } = await mountTraining(
+    () => Response.json({ ...baseState, runs: [run] }),
+    url => url.endsWith('/continue') && run === retryReady
+      ? Response.json({ error: 'Training is busy' }, { status: 409 }) : undefined,
+  );
+  try {
+    await press('Test songs');
+    await press('3 · trainingStepResult');
+    await press(activeTrainingStrings.en.retryLowVram);
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(1);
+    expect(host.textContent).toContain('Training is busy');
+    run = { ...retryReady, status: 'running', error: '', low_vram_retry_ready: false };
+    await press(activeTrainingStrings.en.retryLowVram);
+    expect(calls.filter(call => call.init?.method === 'POST')).toHaveLength(2);
+    expect(host.textContent).toContain('trainingStatus_running');
+    expect(host.textContent).not.toContain('Training is busy');
+  } finally {
+    await unmount();
+  }
+});
+
 const flashRecording = {
   ...interrupted, id: 'flash', engine: 'hotstep', recipe: { preset: 'hotstep-flash', steps: 80 },
   stage: 'flash-lm-train', stages: ['flash-corpus', 'flash-lm-train'], flash_settings: { source: 'recordings' },

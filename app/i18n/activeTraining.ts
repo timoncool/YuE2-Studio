@@ -1,5 +1,7 @@
 export const activeTrainingStrings = {
   en: {
+    retryLowVram: 'Retry with less VRAM',
+    retryLowVramHint: 'Uses the prepared recordings. Training resumes from a checkpoint if available. Otherwise, it starts from scratch.',
     active: 'Training in progress',
     interrupted: 'Training interrupted',
     resume: 'After a restart, open the result and select “{action}” to resume from the saved checkpoint.',
@@ -7,6 +9,8 @@ export const activeTrainingStrings = {
     busy: 'Wait for the current training run or preparation to finish before continuing.',
   },
   ru: {
+    retryLowVram: 'Повторить с экономией видеопамяти',
+    retryLowVramHint: 'Используются подготовленные записи. Если есть контрольная точка, обучение продолжится с неё, иначе начнётся с нуля.',
     active: 'Идёт обучение',
     interrupted: 'Обучение прервано',
     resume: 'После перезагрузки откройте результат и нажмите «{action}», чтобы возобновить обучение с сохранённого шага.',
@@ -14,6 +18,8 @@ export const activeTrainingStrings = {
     busy: 'Чтобы продолжить, дождитесь окончания текущего обучения или подготовки.',
   },
   zh: {
+    retryLowVram: '以省显存模式重试',
+    retryLowVramHint: '使用已准备好的录音。如果有检查点，训练将从该检查点继续，否则将从头开始。',
     active: '正在训练',
     interrupted: '训练已中断',
     resume: '重启后，打开结果并选择“{action}”，即可从保存的检查点恢复训练。',
@@ -21,6 +27,8 @@ export const activeTrainingStrings = {
     busy: '请等待当前训练或准备工作结束后再继续。',
   },
   ja: {
+    retryLowVram: 'VRAM の使用量を抑えて再試行',
+    retryLowVramHint: '準備済みの録音を使います。チェックポイントがあればそこから学習を再開し、なければ最初から始めます。',
     active: '学習中',
     interrupted: '学習が中断されました',
     resume: '再起動後に結果を開き、「{action}」を選ぶと、保存したチェックポイントから学習を再開できます。',
@@ -28,6 +36,8 @@ export const activeTrainingStrings = {
     busy: '現在の学習または準備が終わるまでお待ちください。',
   },
   ko: {
+    retryLowVram: 'VRAM 사용량을 줄여 다시 시도',
+    retryLowVramHint: '준비된 녹음을 사용합니다. 체크포인트가 있으면 거기서 학습을 재개하고, 없으면 처음부터 시작합니다.',
     active: '학습 중',
     interrupted: '학습이 중단되었습니다',
     resume: '재시작 후 결과를 열고 ‘{action}’ 버튼을 누르면 저장된 체크포인트에서 학습을 재개할 수 있습니다.',
@@ -35,6 +45,8 @@ export const activeTrainingStrings = {
     busy: '현재 학습 또는 준비가 끝난 후에 계속하세요.',
   },
   pt: {
+    retryLowVram: 'Tentar novamente com menos VRAM',
+    retryLowVramHint: 'Usa as gravações preparadas. Se houver um ponto de controle, o treinamento será retomado a partir dele. Caso contrário, começará do zero.',
     active: 'Treinamento em andamento',
     interrupted: 'Treinamento interrompido',
     resume: 'Após reiniciar, abra o resultado e selecione “{action}” para retomar do ponto de controle salvo.',
@@ -42,6 +54,8 @@ export const activeTrainingStrings = {
     busy: 'Aguarde o fim do treinamento ou da preparação em andamento para continuar.',
   },
   hu: {
+    retryLowVram: 'Újrapróbálás kevesebb videomemóriával',
+    retryLowVramHint: 'Az előkészített felvételeket használjuk. Ha van mentett állapot, a tanítás onnan folytatódik, különben elölről indul.',
     active: 'Tanítás folyamatban',
     interrupted: 'A tanítás megszakadt',
     resume: 'Újraindítás után nyisd meg az eredményt, majd a „{action}” gombbal folytasd a tanítást a mentett állapottól.',
@@ -49,6 +63,8 @@ export const activeTrainingStrings = {
     busy: 'A folytatáshoz várd meg a folyamatban lévő tanítás vagy előkészítés végét.',
   },
   de: {
+    retryLowVram: 'Mit weniger Grafikspeicher erneut versuchen',
+    retryLowVramHint: 'Die vorbereiteten Aufnahmen werden verwendet. Das Training wird am Prüfpunkt fortgesetzt, falls einer vorhanden ist. Andernfalls beginnt es von vorn.',
     active: 'Training läuft',
     interrupted: 'Training unterbrochen',
     resume: 'Öffne nach dem Neustart das Ergebnis und wähle „{action}“, um am gespeicherten Prüfpunkt weiterzutrainieren.',
@@ -56,6 +72,8 @@ export const activeTrainingStrings = {
     busy: 'Warte, bis das laufende Training oder die Vorbereitung abgeschlossen ist.',
   },
   sl: {
+    retryLowVram: 'Poskusi znova z manj grafičnega pomnilnika',
+    retryLowVramHint: 'Uporabljeni bodo pripravljeni posnetki. Če obstaja kontrolna točka, se bo učenje nadaljevalo od nje, sicer se bo začelo od začetka.',
     active: 'Učenje poteka',
     interrupted: 'Učenje je prekinjeno',
     resume: 'Po ponovnem zagonu odprite rezultat in izberite »{action}« za nadaljevanje od shranjene kontrolne točke.',
