@@ -96,33 +96,57 @@ it.each(extraTargets)('shows $extra progress and completion in Models without a 
   const root = createRoot(host);
   const onChanged = vi.fn();
   const setPendingInstalls = vi.fn();
-  const fetcher = vi.fn();
+  let finishDelete!: (response: Response) => void;
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ cancelled: true }))
+    .mockReturnValueOnce(new Promise<Response>(resolve => { finishDelete = resolve; }));
   vi.stubGlobal('fetch', fetcher);
-  const renderRow = (ready: boolean, installing: boolean) => act(() => root.render(
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  const installPath = target.extra === 'hoppou_v3' ? '/v1/music/audio-cpp/models/install' : target.installPath;
+  const renderRow = (ready: boolean, installing: boolean, id: typeof extraTargets[number]['extra'] = target.extra, done = false) => act(() => root.render(
     <CatalogueModelRow offline={false} onChanged={onChanged} variant={{
       engine: target.extra === 'tokenizer' ? 'acemusic-cpp' : 'audio.cpp',
       engineName: 'Flash', title: 'Flash', quant: 'BF16', unsupported: false, inUse: false,
-      catalogue: target.catalogue, installPath: target.installPath, setPendingInstalls,
+      catalogue: target.catalogue, installPath, setPendingInstalls,
       model: {
         id: 'ace-flash', ready, installing,
-        flash_extra: { id: target.extra, ready: !installing, installing, missing_bytes: installing ? 60 : 0 },
-        download: installing ? { done: false, downloaded_bytes: 40, total_bytes: 100 } : null,
+        flash_extra: { id, ready: !installing, installing, missing_bytes: installing ? 60 : 0 },
+        download: installing ? { done, downloaded_bytes: 40, total_bytes: 100 } : null,
       },
     }} />,
   ));
   try {
+    renderRow(false, true, target.extra === 'tokenizer' ? 'hoppou_v3' : 'tokenizer');
+    expect(host.querySelector('button')).toBeNull();
+    renderRow(false, true, target.extra, true);
+    expect(host.querySelector('button')).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
     for (const ready of [false, true]) {
       renderRow(ready, true);
       expect(host.textContent).toContain('40%');
-      expect(host.querySelector('button')).toBeNull();
+      const button = host.querySelector('button')!;
+      expect(button.textContent).toBe('cancelDownload');
+      await act(async () => button.click());
+      expect(fetcher).toHaveBeenCalledTimes(ready ? 2 : 1);
+      const [url, init] = fetcher.mock.calls[ready ? 1 : 0];
+      const { pathname, search } = new URL(url);
+      expect(pathname + search).toBe(target.installPath + '?extra=' + target.extra);
+      expect(init.method).toBe('DELETE');
+      expect(JSON.parse(init.body)).toEqual({ model: 'ace-flash' });
       expect(onChanged).not.toHaveBeenCalled();
     }
+    expect(host.querySelector('button')!.disabled).toBe(true);
+    act(() => host.querySelector('button')!.click());
+    expect(invalidate).toHaveBeenCalledOnce();
     renderRow(true, false);
+    await act(async () => finishDelete(Response.json({ cancelled: false })));
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ['catalogue', target.catalogue], exact: true });
     expect(host.textContent).toContain(engineCardText.en.downloaded);
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(onChanged).toHaveBeenCalledOnce();
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
   } finally {
+    invalidate.mockRestore();
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }

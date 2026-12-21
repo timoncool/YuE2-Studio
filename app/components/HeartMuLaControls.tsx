@@ -174,14 +174,19 @@ type ModelInstallProps = ModelInstallTarget & {
   );
 };
 
+const flashInstallPaths = {
+  hoppou_v3: '/v1/music/recipes/audio.cpp/install',
+  tokenizer: '/v1/music/recipes/acemusic-cpp/install',
+} as const;
+
 export function AudioCppModelInstall(props: ModelInstallProps) {
   const { target, model } = props;
   const extra = target?.extra;
   if (target && extra !== undefined) {
     const validRoute = extra === 'hoppou_v3'
-      ? target.catalogue === '/v1/music/audio-cpp/models' && target.installPath === '/v1/music/recipes/audio.cpp/install'
+      ? target.catalogue === '/v1/music/audio-cpp/models' && target.installPath === flashInstallPaths.hoppou_v3
       : extra === 'tokenizer' && target.catalogue === '/v1/music/recipes/acemusic-cpp/profiles' &&
-        target.installPath === '/v1/music/recipes/acemusic-cpp/install';
+        target.installPath === flashInstallPaths.tokenizer;
     if (!validRoute || target.hissyfilter || typeof model !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(model)) return null;
   }
   return <ModelInstall key={extra === undefined ? undefined : `${extra}:${model}`} {...props} />;
@@ -289,7 +294,10 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
   const busy = available && (waiting || row?.installing);
   const download = row?.download;
   const showingWindowExtra = managedByWindow && !extra && flashRow?.installing === true;
-  const canCancel = !showingWindowExtra && ((pending && !pending.cancelled && !scopedFlash) || (row?.installing && !download?.done));
+  const windowExtra = showingWindowExtra && row && row.id === model && typeof model === 'string' &&
+    /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(model) && !filterOnly ? flashId : undefined;
+  const canCancel = showingWindowExtra ? !!windowExtra && !download?.done
+    : (pending && !pending.cancelled && !scopedFlash) || (row?.installing && !download?.done);
   const progress = row?.installing && download && download.total_bytes > 0 && !download.done ? download : null;
   const percent = progress ? Math.min(100, Math.floor(100 * progress.downloaded_bytes / progress.total_bytes)) : null;
   const downloadError = !busy && download?.error && download.error !== 'cancelled' && download !== dismissedDownload
@@ -350,7 +358,9 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
     try {
       const needsHotstep = target ? target.catalogue === '/v1/music/native/hotstep/profiles' : hotstep;
       const route = needsHotstep ? '/v1/music/native/hotstep/install' : target?.installPath ?? '/v1/music/audio-cpp/models/install';
-      const response = await fetch(apiUrl(extra ? `${route}?extra=${extra}` : route), {
+      const cancelExtra = windowExtra ?? extra;
+      const cancelPath = cancelExtra ? `${flashInstallPaths[cancelExtra]}?extra=${cancelExtra}` : route;
+      const response = await fetch(apiUrl(cancelPath), {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
@@ -363,13 +373,16 @@ function ModelInstall({ model, bytes: modelBytes, language, onInstalled, target,
       extraRequest?.abort();
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
-      const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-      setAttempt(current => {
-        if (!current) return current;
-        const sameRequest = extraRequest && current.extraRequest === extraRequest;
-        if (current !== pending && !sameRequest) return current;
-        return { ...current, phase: 'pending', updates, cancelled: true };
-      });
+      // A scoped DELETE can miss a finished extra. Never mark the window's base attempt cancelled.
+      if (!windowExtra) {
+        const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+        setAttempt(current => {
+          if (!current) return current;
+          const sameRequest = extraRequest && current.extraRequest === extraRequest;
+          if (current !== pending && !sameRequest) return current;
+          return { ...current, phase: 'pending', updates, cancelled: true };
+        });
+      }
       if (shared) await shared.refreshCatalogue();
       else await queryClient.invalidateQueries(filter);
     } catch (cause) {
