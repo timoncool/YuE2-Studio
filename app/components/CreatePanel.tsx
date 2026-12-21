@@ -119,7 +119,7 @@ import { audioCppMiniMax, audioCppYueProfile, isMusicEngine, isProfileMusicEngin
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
 import { durationLabels, FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
-import { FlashExtras, flashExtraFor } from './FlashExtras';
+import { FlashExtras, useFlashExtra } from './FlashExtras';
 import { flashExtras } from '../i18n/flashExtras';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
@@ -630,13 +630,14 @@ type CreateAction = { label: string; run: () => void };
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
 /** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
-const FIELD_CARD: Record<string, string> = { parameters: 'native-settings', style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
+const FIELD_CARD: Record<string, string> = { parameters: 'native-settings', 'hoppou-strength': 'native-settings', style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
 
 /** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
  * the field is not on the form. */
 function goToField(field?: string): boolean {
   const find = () => (field ? document.querySelector<HTMLElement>(`[data-create-field="${field}"]`) : null);
-  if (!find() && field && FIELD_CARD[field]) flushSync(() => window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: FIELD_CARD[field] })));
+  const mounted = find();
+  if ((!mounted || mounted.closest('[hidden]')) && field && FIELD_CARD[field]) flushSync(() => window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: FIELD_CARD[field] })));
   const box = find();
   if (!box) return false;
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -720,8 +721,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const recipeRoute = recipeFamily?.routes.find(route => route.engine === nativeEngine && route.profiles.some(profile => profile.id === native.selectedId));
   const flashDuration = recipe && supportsFlashDuration(recipe);
   const savedDraft = native.settings.parameters ?? {};
-  const flashExtra = flashExtraFor(nativeEngine, native.profile, savedDraft.hoppou_v3_scale);
-  const hoppou = flashExtra?.id === 'hoppou_v3' ? flashExtra : undefined;
+  const flash = useFlashExtra(nativeEngine, native);
+  const extraInstalling = flash && !flash.baseReady;
+  const hoppou = flash?.extra.id === 'hoppou_v3' ? flash.extra : undefined;
   const recipeDraft = flashDuration ? flashDurationDraft(savedDraft, native.settings.duration_seconds) : savedDraft;
   const parameters = recipe && recipeParameters(recipe, recipeDraft);
   const recipeAutoDuration = parameters?.auto_duration === true;
@@ -3413,7 +3415,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         if (!style.trim()) field.push({ kind: 'field', text: recipeText[language].prompt, field: 'style' });
         const invalid = [...invalidControls.map(key => key === 'seed' ? nativeStrings.seed : nativeStrings.duration),
           ...invalidRecipeFields.map(item => fieldLabel(item, language))];
-        if (hoppou?.issue) invalid.push(flashExtras[language].strength);
+        if (hoppou?.issue) field.push({ kind: 'field', text: flashExtras[language][hoppou.issue], field: 'hoppou-strength' });
         if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')),
           field: flashDuration && invalidControls.includes('duration_seconds') ? 'flash-duration' : 'parameters' });
       } else if (audioCppYue) {
@@ -4343,7 +4345,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                     {native.profile?.status === 'experimental' && <p className="text-xs">{nativeStrings.experimental}</p>}
                     {native.profile && !native.ready && !nativeSets && !native.profile.installable &&
                       <p role="status" className="text-xs">{nativeStrings.unavailable}</p>}
-                    {recipeInstall && native.profile?.installable && !native.ready && !filterInstalling &&
+                    {recipeInstall && native.profile?.installable && !native.ready && !filterInstalling && !extraInstalling &&
                       <AudioCppModelInstall key={native.profile.id} model={native.profile.id} bytes={native.profile.missing_bytes ?? native.profile.total_bytes}
                         target={{ catalogue: managedRecipe(nativeEngine) ? recipeCatalogue(nativeEngine) : '/v1/music/native/hotstep/profiles', installPath: recipeInstall, label: `${recipe.title} · ${recipe.variant}` }}
                         language={language} onInstalled={refreshNativeChoice} />}
@@ -4362,7 +4364,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                     {hotstepYue && native.profile?.installable && !native.ready &&
                       <AudioCppModelInstall key={hotStepYueProfile} model={hotStepYueProfile} bytes={native.profile.missing_bytes ?? 0}
                         licenseUrl={native.profile.license_url} language={language} onInstalled={refreshNativeChoice} />}
-                    {audioFamily && native.profile?.installable && !native.ready &&
+                    {audioFamily && native.profile?.installable && !native.ready && !extraInstalling &&
                       <AudioCppModelInstall key={audioFamily} model={audioFamily} bytes={native.profile.missing_bytes ?? native.profile.total_bytes}
                         target={{ catalogue: '/v1/music/audio-cpp/models', installPath: '/v1/music/audio-cpp/models/install', label: native.profile.label.split(' · ')[0] }}
                         licenseUrl={mulaCover || recipe ? undefined : native.profile.license_url} language={language} onInstalled={refreshNativeChoice} />}
@@ -4506,13 +4508,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
               {hotstepSa3 && <HotStepSa3Controls value={hotstepSa3Draft} onChange={setHotstepSa3Draft}
                 adapters={native.profile?.adapters ?? []} control={CONTROL} language={language} />}
               {(nativeEngine && native.profile && !packedYue && !recipe?.abc && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
-              {nativeEngine && (native.profile || native.originalModels) && (
-                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover}
+              {nativeEngine && (native.profile || native.originalModels || flash) && (
+                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe && !mulaCover && !flash}
                   foldedContent={durationControl}
-                  keepMounted={flashExtra && native.profile && recipe ?
-                    <FlashExtras key={`${flashExtra.id}:${native.profile.id}`} extra={flashExtra} model={native.profile.id}
-                      recipe={recipe} baseReady={native.ready} draft={native.settings.parameters} seconds={native.settings.duration_seconds}
-                      style={style} lyrics={lyrics} instrumental={!recipe.lyrics || skipRecipeVocals}
+                  keepMounted={flash ?
+                    <FlashExtras key={`${flash.extra.id}:${flash.model}`} {...flash} refreshing={native.loading}
+                      style={style} lyrics={lyrics} instrumental={!flash.recipe.lyrics || skipRecipeVocals}
                       control={CONTROL} onChange={native.setParameters} onInstalled={native.refresh} />
                     : recipeInstall && native.profile && filterMissing && (filterInstalling || native.ready) &&
                     <AudioCppModelInstall key={`hissyfilter:${native.profile.id}`} secondary model={native.profile.id}

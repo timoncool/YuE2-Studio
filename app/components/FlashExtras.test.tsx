@@ -52,7 +52,8 @@ const tokenizer = { engine: 'acemusic-cpp', model: 'acemusic-flash-bf16', id: 't
 type Pair = typeof hoppou | typeof tokenizer;
 let root: Root;
 let host: HTMLDivElement;
-let state: 'missing' | 'installing' | 'ready';
+let state: 'missing' | 'base' | 'installing' | 'ready';
+let catalogueDelay: Promise<void> | undefined;
 let pair: Pair;
 let extraId: string;
 const sent: YueRequest[] = [];
@@ -95,6 +96,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state = 'ready';
+  catalogueDelay = undefined;
   writes.length = sent.length = 0;
   tokenize.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -106,8 +108,11 @@ beforeEach(() => {
       return Response.json({ installing: state === 'installing', ready: state === 'ready' });
     }
     if (url !== pair.catalogue) return Response.json({});
-    const profile = { id: pair.model, ready: state !== 'installing', installing: state === 'installing',
-      recipe, missing: [], recommended: true, flash_extra: { id: extraId, ready: state === 'ready', missing_bytes: 12345678 } };
+    if (catalogueDelay) await catalogueDelay;
+    const installing = state === 'base' || state === 'installing';
+    const profile = { id: pair.model, ready: !installing, installing, installable: true, install_path: pair.install,
+      recipe, missing: state === 'base' ? ['weights'] : [], recommended: true,
+      flash_extra: { id: extraId, ready: state === 'ready', missing_bytes: 12345678 } };
     return Response.json({ engine: pair.engine, engine_installed: true,
       [pair === hoppou ? 'models' : 'profiles']: [profile, { ...profile, id: 'other', recommended: false }] });
   }));
@@ -121,6 +126,16 @@ afterEach(() => {
 });
 
 for (const target of [hoppou, tokenizer]) {
+  it(`keeps a base download out of the ${target.id} installer`, async () => {
+    state = 'base';
+    await renderFlash(target);
+    await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeTruthy();
+    expect(host.textContent).not.toContain(target.name);
+    expect(writes).toEqual([]);
+  });
+
   it(`installs only ${target.id} on demand, keeps cancellation folded and refreshes the profile`, async () => {
     state = 'missing';
     await renderFlash(target);
@@ -150,6 +165,8 @@ for (const target of [hoppou, tokenizer]) {
     state = 'installing';
     await renderFlash(target);
     await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeNull();
     click(button('cancelDownload')!);
     await waitButton(target.name);
     expect(writes).toEqual([{ url: target.install, method: 'DELETE', body: { model: target.model } }]);
@@ -161,7 +178,7 @@ it('omits the default and zero, rejects invalid float32 strengths without cleari
   click(button('create')!);
   expect(sent[0].parameters).not.toHaveProperty('hoppou_v3_scale');
   const strength = field(labels.strength)!;
-  for (const invalid of ['-1', '1e400', '4e38', '1e-400', '1e-50', '-1e-50', 'foo']) {
+  for (const invalid of ['-1', '1e400', '4e38', '3.4028235e38', '1e-400', '1e-50', '-1e-50', 'foo']) {
     type(strength, invalid);
     expect(strength.value).toBe(invalid);
     expect(strength.getAttribute('aria-invalid')).toBe('true');
@@ -174,6 +191,20 @@ it('omits the default and zero, rejects invalid float32 strengths without cleari
   type(strength, '0e-400');
   click(button('create')!);
   expect(sent[2].parameters).not.toHaveProperty('hoppou_v3_scale');
+  type(strength, '3.4028234663852886e38');
+  click(button('create')!);
+  expect(sent[3].parameters?.hoppou_v3_scale).toBe(3.4028234663852886e38);
+});
+
+it('unfolds and focuses only the invalid Hoppou strength', async () => {
+  localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));
+  await renderFlash(hoppou, { hoppou_v3_scale: -1 });
+  expect(field(labels.strength)?.closest('[hidden]')).toBeTruthy();
+  click(button('create')!);
+  expect(field(labels.strength)?.closest('[hidden]')).toBeNull();
+  expect(document.activeElement).toBe(field(labels.strength));
+  expect(host.querySelector('[data-create-field="parameters"] [aria-invalid="true"]')).toBeNull();
+  expect(sent).toHaveLength(0);
 });
 
 it('restores the strength, blocks a missing add-on and never transfers it to the tokenizer', async () => {
@@ -220,6 +251,11 @@ it('respects instrumental, preserves prior codes on errors and retries with vali
   await flush();
   expect(writes[0].body).toMatchObject({ lyrics: '', song_id: 'second' });
   expect(host.textContent).toContain(labels.failed);
+  tokenize.mockResolvedValueOnce(Response.json({ error: 'engine paused' }, { status: 409 }));
+  click(button(labels.extract)!);
+  await flush();
+  expect(host.textContent).toContain(labels.unavailable);
+  expect(host.textContent).not.toContain(labels.failed);
   for (const music_tokens of ['', '1,,2', '32768', '-1', '1,'.repeat(15000) + '0', 1]) {
     tokenize.mockResolvedValueOnce(Response.json({ music_tokens }));
     click(button(labels.extract)!);
@@ -233,6 +269,33 @@ it('respects instrumental, preserves prior codes on errors and retries with vali
   expect(field('Codes')?.value).toBe('10,20');
   expect(field('Plan')?.value).toBe('verse');
   expect(host.textContent).not.toContain(labels.badCodes);
+});
+
+it.each(['during', 'after'])('keeps the recording and accepts codes returned %s a focus refresh', async timing => {
+  await renderFlash(tokenizer);
+  pick('Morning');
+  let finish!: (response: Response) => void;
+  tokenize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click(button(labels.extract)!);
+  let release!: () => void;
+  catalogueDelay = new Promise(resolve => { release = resolve; });
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  await flush();
+  expect(field(labels.song)?.value).toBe('Morning');
+  expect(host.textContent).toContain(labels.working);
+  const response = Response.json({ music_tokens: '42,17' });
+  if (timing === 'during') {
+    finish(response);
+    await flush();
+  }
+  release();
+  await flush();
+  if (timing === 'after') finish(response);
+  await flush();
+  expect(field(labels.song)?.value).toBe('Morning');
+  expect(field('Codes')?.value).toBe('42,17');
+  expect(tokenize).toHaveBeenCalledOnce();
+  expect(sent).toHaveLength(0);
 });
 
 it.each(['song', 'profile', 'codes', 'style', 'unmount'])('ignores late tokens after a change: %s', async change => {

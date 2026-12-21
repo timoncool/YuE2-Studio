@@ -7,6 +7,7 @@ export const flashExtras = {
     extract: 'Extract music codes', working: 'Extracting music codes…',
     codes: 'The codes determine the duration. The original plan is optional.',
     failed: 'Could not extract music codes. Check the recording and try again.',
+    unavailable: 'Engine unavailable. Resume it, wait for other jobs to finish and check that the model and tokenizer are installed.',
     badCodes: 'Invalid music codes. Expected 1–15,000 integers from 0 to 32767.',
   },
   ru: {
@@ -17,6 +18,7 @@ export const flashExtras = {
     extract: 'Извлечь музыкальные коды', working: 'Извлечение музыкальных кодов…',
     codes: 'Длительность определяют коды. Исходный план необязателен.',
     failed: 'Не удалось извлечь музыкальные коды. Проверьте запись и повторите попытку.',
+    unavailable: 'Движок недоступен. Снимите его с паузы, дождитесь завершения других задач и проверьте установку модели и токенизатора.',
     badCodes: 'Некорректные коды. Ожидается от 1 до 15 000 целых чисел от 0 до 32767.',
   },
   de: {
@@ -27,6 +29,7 @@ export const flashExtras = {
     extract: 'Musikcodes extrahieren', working: 'Musikcodes werden extrahiert …',
     codes: 'Die Codes bestimmen die Dauer. Der ursprüngliche Plan ist optional.',
     failed: 'Musikcodes konnten nicht extrahiert werden. Aufnahme prüfen und erneut versuchen.',
+    unavailable: 'Engine nicht verfügbar. Pausierte Engine fortsetzen, andere Aufgaben abwarten und Installation von Modell und Tokenizer prüfen.',
     badCodes: 'Ungültige Codes. Erwartet werden 1–15.000 ganze Zahlen von 0 bis 32767.',
   },
   zh: {
@@ -35,6 +38,7 @@ export const flashExtras = {
     tokenizer: '音乐分词器', song: '媒体库中的录音', pick: '选择录音',
     extract: '提取音乐编码', working: '正在提取音乐编码…',
     codes: '时长由编码决定。原始计划可选。',
+    unavailable: '引擎不可用。请恢复引擎，等待其他任务完成，并确认已安装模型和分词器。',
     failed: '无法提取音乐编码。请检查录音并重试。', badCodes: '编码无效。需要 1 至 15000 个介于 0 和 32767 之间的整数。',
   },
   ja: {
@@ -43,6 +47,7 @@ export const flashExtras = {
     tokenizer: '音楽トークナイザー', song: 'ライブラリの録音', pick: '録音を選択',
     extract: '音楽コードを抽出', working: '音楽コードを抽出中…',
     codes: '長さはコードで決まります。元のプランは省略できます。',
+    unavailable: 'エンジンが利用できません。一時停止を解除し、他の処理の終了を待ち、モデルとトークナイザーのインストールを確認してください。',
     failed: '音楽コードを抽出できません。録音を確認して再試行してください。', badCodes: 'コードが無効です。0～32767 の整数が 1～15000 個必要です。',
   },
   ko: {
@@ -51,6 +56,7 @@ export const flashExtras = {
     tokenizer: '음악 토크나이저', song: '라이브러리 녹음', pick: '녹음 선택',
     extract: '음악 코드 추출', working: '음악 코드 추출 중…',
     codes: '코드가 길이를 결정합니다. 원래 계획은 선택 사항입니다.',
+    unavailable: '엔진을 사용할 수 없습니다. 일시 정지를 해제하고 다른 작업이 끝날 때까지 기다린 후 모델과 토크나이저 설치를 확인하세요.',
     failed: '음악 코드를 추출할 수 없습니다. 녹음을 확인하고 다시 시도하세요.', badCodes: '잘못된 코드입니다. 0~32767 사이의 정수가 1~15000개 필요합니다.',
   },
   pt: {
@@ -61,6 +67,7 @@ export const flashExtras = {
     extract: 'Extrair códigos musicais', working: 'Extraindo códigos musicais…',
     codes: 'Os códigos determinam a duração. O plano original é opcional.',
     failed: 'Não foi possível extrair os códigos musicais. Verifique a gravação e tente novamente.',
+    unavailable: 'Motor indisponível. Retome o motor, aguarde o fim das outras tarefas e verifique a instalação do modelo e do tokenizador.',
     badCodes: 'Códigos inválidos. São necessários de 1 a 15.000 inteiros entre 0 e 32767.',
   },
   hu: {
@@ -71,6 +78,7 @@ export const flashExtras = {
     extract: 'Zenei kódok kinyerése', working: 'Zenei kódok kinyerése…',
     codes: 'Az időtartamot a kódok határozzák meg. Az eredeti terv nem kötelező.',
     failed: 'Nem sikerült kinyerni a zenei kódokat. Ellenőrizze a felvételt, majd próbálja újra.',
+    unavailable: 'A motor nem érhető el. Folytassa a működését, várja meg a többi feladat végét, és ellenőrizze a modell és a tokenizáló telepítését.',
     badCodes: 'Érvénytelen kódok. 1–15 000 egész szám szükséges 0 és 32767 között.',
   },
   sl: {
@@ -81,6 +89,7 @@ export const flashExtras = {
     extract: 'Pridobi glasbene kode', working: 'Pridobivanje glasbenih kod …',
     codes: 'Kode določajo trajanje. Izvirni načrt ni obvezen.',
     failed: 'Glasbenih kod ni bilo mogoče pridobiti. Preverite posnetek in poskusite znova.',
+    unavailable: 'Pogon ni na voljo. Nadaljujte delovanje pogona, počakajte na zaključek drugih opravil in preverite namestitev modela in tokenizatorja.',
     badCodes: 'Neveljavne kode. Potrebnih je od 1 do 15.000 celih števil med 0 in 32767.',
   },
 };
