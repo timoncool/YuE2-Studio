@@ -9,6 +9,10 @@ vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key, language: 'en' }),
 }));
 
+vi.mock('./TrainingPanel', () => ({
+  TrainingPanel: () => <div>Training panel</div>,
+}));
+
 vi.mock('../services/adapters', async importOriginal => ({
   ...await importOriginal<typeof import('../services/adapters')>(),
   fetchAdapters: vi.fn(),
@@ -16,6 +20,36 @@ vi.mock('../services/adapters', async importOriginal => ({
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+it.each([
+  { choice: 'trainingNav', selected: 'trainingNav', content: 'Training panel' },
+  { choice: 'adaptersInstalledTab', selected: 'adaptersInstalledTab', content: 'adaptersEmpty' },
+  { choice: null, selected: 'adaptersCatalogTab', content: 'adaptersSelectHint' },
+])('defaults to the catalogue only without a tab choice before the first empty read (choice: $choice)', async ({ choice, selected, content }) => {
+  let finishRead!: (state: AdapterState) => void;
+  vi.mocked(fetchAdapters).mockReset().mockReturnValueOnce(new Promise(resolve => { finishRead = resolve; }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const selectedTab = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  try {
+    await act(async () => root.render(<AdaptersPage />));
+    expect(fetchAdapters).toHaveBeenCalledWith('yue2-cpp');
+    expect(selectedTab()).toContain('adaptersInstalledTab');
+    if (choice) {
+      const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.includes(choice))!;
+      act(() => tab.click());
+      expect(selectedTab()).toContain(choice);
+      if (choice === 'trainingNav') expect(host.textContent).toContain(content);
+    }
+    await act(async () => finishRead({
+      slots: [], installed: [], catalog: [], engine_checked: false, download: null, installing: [],
+    }));
+    expect(selectedTab()).toContain(selected);
+    expect(host.textContent).toContain(content);
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it('shows and finds a Kaggle card immediately after applying the catalogue, ignoring a stale poll', async () => {
   vi.useFakeTimers();

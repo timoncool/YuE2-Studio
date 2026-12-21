@@ -211,6 +211,130 @@ def expand_flash_king(files, sets):
     sets["hotstep"].extend(additions)
 
 
+def flash_native_controls():
+    def localized(*labels):
+        return dict(zip(LANGUAGES, labels, strict=True))
+
+    groups = {
+        "arrangement": localized(
+            "Arrangement", "Аранжировка", "编曲", "アレンジ", "편곡", "Arranjo",
+            "Hangszerelés", "Arrangement", "Aranžma"),
+        "adapter_mix": localized(
+            "LoRA strength by part", "Сила LoRA по частям", "分项 LoRA 强度", "部分別の LoRA 強度",
+            "부분별 LoRA 강도", "Força da LoRA por parte", "LoRA erőssége részenként",
+            "LoRA-Stärke pro Bereich", "Moč LoRA po delih"),
+    }
+    fields = [
+        {
+            "key": "bpm", "group": "arrangement", "type": "number",
+            "default": -1, "min": -1, "max": 300, "step": 0.01,
+            "label": localized(
+                "Tempo (BPM)", "Темп (BPM)", "速度 (BPM)", "テンポ (BPM)", "템포 (BPM)",
+                "Andamento (BPM)", "Tempó (BPM)", "Tempo (BPM)", "Tempo (BPM)"),
+            "hint": localized(
+                "Use -1 for automatic tempo or enter 0.08–300 BPM.",
+                "Укажите -1 для автоматического выбора темпа или введите 0,08–300 BPM.",
+                "输入 -1 自动选择速度，或输入 0.08–300 BPM。",
+                "-1 で自動設定、または 0.08～300 BPM を入力します。",
+                "-1로 자동 설정하거나 0.08~300 BPM을 입력하세요.",
+                "Use -1 para andamento automático ou indique 0,08–300 BPM.",
+                "Automatikus tempóhoz adjon meg -1-et, egyébként 0,08–300 BPM-et.",
+                "-1 für automatisches Tempo oder 0,08–300 BPM eingeben.",
+                "Za samodejni tempo vnesite -1, sicer 0,08–300 BPM."),
+        },
+        {
+            "key": "keyscale", "group": "arrangement", "type": "text", "default": "",
+            "label": localized(
+                "Musical key", "Тональность", "调性", "調性", "조성", "Tonalidade",
+                "Hangnem", "Tonart", "Tonaliteta"),
+        },
+        {
+            "key": "timesignature", "group": "arrangement", "type": "text", "default": "",
+            "label": localized(
+                "Time signature", "Музыкальный размер", "拍号", "拍子", "박자", "Fórmula de compasso",
+                "Ütemmutató", "Taktart", "Taktovski način"),
+        },
+        {
+            "key": "language", "group": "arrangement", "type": "text", "default": "",
+            "label": localized(
+                "Lyrics language", "Язык текста", "歌词语言", "歌詞の言語", "가사 언어",
+                "Idioma da letra", "Dalszöveg nyelve", "Sprache des Liedtexts", "Jezik besedila"),
+        },
+        {
+            "key": "plan_caption", "group": "arrangement", "type": "multiline", "default": "",
+            "label": localized(
+                "New description", "Новое описание", "新描述", "新しい説明", "새 설명",
+                "Nova descrição", "Új leírás", "Neue Beschreibung", "Nov opis"),
+        },
+        {
+            "key": "plan_caption_prompt", "group": "arrangement", "type": "boolean", "default": False,
+            "label": localized(
+                "For score and music", "Для партитуры и музыки", "用于乐谱和音乐", "楽譜と音楽にも使用",
+                "악보와 음악에도 사용", "Para a partitura e a música", "Kottához és zenéhez",
+                "Für Partitur und Musik", "Za partituro in glasbo"),
+            "hint": localized(
+                "Also use the new description to create the score and music. The initial plan uses the original description.",
+                "Использовать новое описание также при создании партитуры и музыки. Начальный план строится по исходному описанию.",
+                "生成乐谱和音乐时也使用新描述。初始规划仍根据原始描述生成。",
+                "楽譜と音楽の生成にも新しい説明を使います。最初のプランは元の説明をもとに作成します。",
+                "악보와 음악을 만들 때도 새 설명을 사용합니다. 처음 계획은 원래 설명을 바탕으로 만듭니다.",
+                "Usar a nova descrição também para criar a partitura e a música. O plano inicial usa a descrição original.",
+                "Az új leírást a kotta és a zene készítéséhez is használja. A kezdeti terv az eredeti leírás alapján készül.",
+                "Die neue Beschreibung auch für Partitur und Musik verwenden. Der erste Plan basiert auf der ursprünglichen Beschreibung.",
+                "Uporabi nov opis tudi za ustvarjanje partiture in glasbe. Začetni načrt temelji na prvotnem opisu."),
+        },
+    ]
+    for index in (1, 2):
+        fields.append({
+            "key": f"plan_trigger_{index}", "group": "arrangement", "type": "text", "default": "",
+            "label": localized(
+                f"Plan trigger {index}", f"Триггер плана {index}", f"规划触发词 {index}",
+                f"プランのトリガー {index}", f"계획 트리거 {index}", f"Gatilho do plano {index}",
+                f"{index}. tervindító szó", f"Plan-Auslöser {index}", f"Sprožilec načrta {index}"),
+        })
+    sliders = {
+        "adapter_plan": localized(
+            "Score and plan", "Партитура и план", "乐谱与规划", "楽譜とプラン", "악보 및 계획",
+            "Partitura e plano", "Kotta és terv", "Partitur und Plan", "Partitura in načrt"),
+        "adapter_attn": localized(
+            "Attention layers", "Слои внимания", "注意力层", "Attention 層", "어텐션 레이어",
+            "Camadas de atenção", "Figyelmi rétegek", "Attention-Schichten", "Plasti pozornosti"),
+        "adapter_delta": localized(
+            "Delta layers", "Слои Delta", "Delta 层", "Delta 層", "Delta 레이어",
+            "Camadas Delta", "Delta-rétegek", "Delta-Schichten", "Plasti Delta"),
+        "adapter_mlp": localized(
+            "MLP layers", "Слои MLP", "MLP 层", "MLP 層", "MLP 레이어",
+            "Camadas MLP", "MLP-rétegek", "MLP-Schichten", "Plasti MLP"),
+        "adapter_early": localized(
+            "Early layers", "Начальные слои", "浅层", "前半の層", "초반 레이어",
+            "Camadas iniciais", "Kezdeti rétegek", "Frühe Schichten", "Začetne plasti"),
+        "adapter_mid": localized(
+            "Middle layers", "Средние слои", "中间层", "中盤の層", "중간 레이어",
+            "Camadas intermédias", "Középső rétegek", "Mittlere Schichten", "Srednje plasti"),
+        "adapter_late": localized(
+            "Late layers", "Конечные слои", "深层", "後半の層", "후반 레이어",
+            "Camadas finais", "Utolsó rétegek", "Späte Schichten", "Končne plasti"),
+    }
+    for key, label in sliders.items():
+        field = {
+            "key": key, "group": "adapter_mix", "type": "number", "control": "slider",
+            "label": label, "default": 1, "min": 0, "max": 1 if key == "adapter_plan" else 2, "step": 0.01,
+        }
+        if key == "adapter_plan":
+            field["hint"] = localized(
+                "Controls LoRA strength when the language model generates the score and plan.",
+                "Сила LoRA при создании партитуры и плана языковой моделью.",
+                "控制语言模型生成乐谱和规划时的 LoRA 强度。",
+                "言語モデルが楽譜とプランを生成するときの LoRA 強度を調整します。",
+                "언어 모델이 악보와 계획을 생성할 때 LoRA 강도를 조절합니다.",
+                "Controla a força da LoRA quando o modelo de linguagem gera a partitura e o plano.",
+                "A LoRA erőssége, amikor a nyelvi modell elkészíti a kottát és a tervet.",
+                "Regelt die LoRA-Stärke, wenn das Sprachmodell Partitur und Plan erzeugt.",
+                "Določa moč LoRA, ko jezikovni model ustvari partituro in načrt.")
+        fields.append(field)
+    return {"groups": groups, "fields": fields}
+
+
 def main():
     published = ROOT / "docs" / "components" / "1" / "components.json"
     if len(sys.argv) != 2:
@@ -307,6 +431,12 @@ def main():
         for engine, engine_sets in json.loads(table.read_text(encoding="utf-8")).get("sets", {}).items():
             sets.setdefault(engine, []).extend(engine_sets)
     expand_flash_king(files, sets)
+    for profile in sets.get("hotstep", []):
+        if not re.fullmatch(r"hotstep-flash-(?:king-(?:balance|diverse)-)?(?:q4_k_m|q8_0|bf16)", profile["id"]):
+            continue
+        recipe = profile["recipe"]
+        if recipe.get("hot_flash_score_v1") is True and recipe["family"] == "ace_music" and recipe["route"] == "flash":
+            recipe["hot_flash_native_v1"] = flash_native_controls()
     for engine, engine_sets in sets.items():
         if engine not in ROLES:
             fail(f"sets for {engine}: the studio has no roles for this engine")
