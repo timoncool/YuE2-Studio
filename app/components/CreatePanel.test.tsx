@@ -6231,10 +6231,40 @@ it.each([
     click(choice());
     click(buttonNamed('create')!);
     expect(sent.at(-1)?.parameters).toEqual({ cfg_lyrics: 3, plan_follow_tags: true });
-    act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp: 2 } })));
+    click(host.querySelector('button[aria-label="resetCreateForm"]')!);
     await flush();
     expect(choice().checked).toBe(false);
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'piano pop');
+    type(field('textarea[aria-label="lyrics"]')!, '[Verse]\nNew words');
+    const before = sent.length;
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(before + 1);
+    expect(sent.at(-1)?.music_source).toEqual(music_source);
+    expect(sent.at(-1)?.parameters?.plan_follow_tags).toBeUndefined();
   }
+});
+
+it.each(['yue2-cpp', 'openrouter'] as const)('clears HOT-Step tag planning when reusing %s settings', async ditModel => {
+  const model = 'hotstep-yue2-q4-k-m';
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    engine: 'hotstep', engine_installed: true,
+    profiles: [{ id: model, label: 'YuE2 HOT-Step', ready: true, missing: [] }],
+  })));
+  const music_source = { kind: 'native', engine: 'hotstep', model };
+  const song = { title: 'Tagged take', ditModel: 'hotstep', style: 'pop', lyrics: '[Verse]\nShine',
+    generationParams: { music_source, cot: 'full' } } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song, timestamp: 1 } })));
+  await flush();
+  const choice = () => host.querySelector<HTMLInputElement>('input[name="plan_follow_tags"]')!;
+  click(choice());
+  expect(choice().checked).toBe(true);
+  const other = { ...song, ditModel, title: 'Other take', generationParams: { cot: 'full' } } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', initialData: { song: other, timestamp: 2 } })));
+  await flush();
+  expect(choice().checked).toBe(false);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ music_source });
+  expect(sent.at(-1)?.parameters?.plan_follow_tags).toBeUndefined();
 });
 
 it('restores a HOT-Step YuE2 score with its own sampling and no cover source', async () => {

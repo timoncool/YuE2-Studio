@@ -1,4 +1,5 @@
 import samplingPresets from '../data/yue-sampling.json';
+import { yueTagChoice } from '../i18n/yueTagChoice';
 import { useQuery } from '@tanstack/react-query';
 import { flushSync } from 'react-dom';
 import { formatSize } from '../services/fileSize';
@@ -1964,6 +1965,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
 
   /** Fills the form from a stored request: a reused track, a file, an example. */
   const applyRequest = useCallback((request: Record<string, unknown>, title?: string, coverTitle?: string, source?: 'file' | 'song') => {
+    setPlanFollowTags(false);
     const restoreBatch = source === 'file';
     setArtistReference(null);
     cancelCoverRead();
@@ -2069,7 +2071,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
           setScoreCover(null);
           setSemanticTokens('');
         }
-        setPlanFollowTags(profile === hotStepYueProfile && !!settings.parameters
+        setPlanFollowTags(song.ditModel === 'hotstep' && profile === hotStepYueProfile && !!settings.parameters
           && typeof settings.parameters === 'object' && 'plan_follow_tags' in settings.parameters
           && settings.parameters.plan_follow_tags === true);
         if (profile === audioCppYueProfile || profile === hotStepYueProfile) {
@@ -2104,6 +2106,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
         native.restore(song.ditModel, profile ?? '', settings);
         if (profile) pair.select();
       } else {
+        setPlanFollowTags(false);
         const model = typeof settings.model === 'string' ? settings.model : '';
         changeMusicModel(model);
         if (model) {
@@ -3765,7 +3768,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     detail={modelCatalogueProblem.kind === 'request' ? modelCatalogueProblem.detail : undefined}
     action={{ label: createText.retry, run: retryModelCatalogue }} />;
   const tagBlock = scoreDisabled ? 'off' : hasScore ? 'abc' : semanticTokens.trim() ? 'tokens'
-    : scoreEditsDisabled || compositionLocked ? 'locked' : null;
+    : scoreEditsDisabled ? 'locked' : null;
   const scoreCard = (
     <Card
       title={tt('scoreCardTitle')}
@@ -5463,4 +5466,3 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     </section>
   );
 };
-import { yueTagChoice } from '../i18n/yueTagChoice';
