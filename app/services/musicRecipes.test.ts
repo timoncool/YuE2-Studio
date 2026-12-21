@@ -236,6 +236,129 @@ test('King server LoRA keeps streaming and scale available with opt-in ABC acros
   }
 });
 
+describe('native Flash arrangement and LoRA mix', () => {
+  const mix = ['adapter_plan', 'adapter_attn', 'adapter_delta', 'adapter_mlp', 'adapter_early', 'adapter_mid', 'adapter_late'];
+  const recipe = profile('flash', 'HOT-Step', {
+    family: 'ace_music', adapters: true, adapter_runtime: 'flash-server',
+    groups: { arrangement: { en: 'Arrangement' }, adapter_mix: { en: 'Mix' } },
+    fields: [
+      { key: 'adapter', type: 'select', default: '', label: {} },
+      { key: 'stream', type: 'boolean', default: true, label: {} },
+      { key: 'generate_score', type: 'boolean', default: true, label: {} },
+      { key: 'bpm', group: 'arrangement', type: 'number', default: -1, min: -1, max: 300, step: 0.01, label: {} },
+      ...['keyscale', 'timesignature', 'language', 'plan_trigger_1', 'plan_trigger_2'].map(key => ({
+        key, group: 'arrangement', type: 'text' as const, default: '', label: {},
+      })),
+      { key: 'plan_caption', group: 'arrangement', type: 'multiline', default: '', label: {} },
+      { key: 'plan_caption_prompt', group: 'arrangement', type: 'boolean', default: false, label: {} },
+      ...mix.map(key => ({ key, group: 'adapter_mix', type: 'number' as const, control: 'slider' as const,
+        min: 0, max: key === 'adapter_plan' ? 1 : 2, step: 0.01, default: 1, label: {} })),
+    ],
+  }).recipe;
+
+  test('mix follows selection without changing streaming, score or the stored draft', () => {
+    const defaults = recipeParameters(recipe);
+    expect(defaults).toMatchObject({ stream: true, generate_score: true, bpm: -1, plan_caption: '', plan_caption_prompt: false });
+    const selected = recipeParameters(recipe, { adapter: 'voice' });
+    for (const key of mix) {
+      expect(defaults).not.toHaveProperty(key);
+      expect(selected[key]).toBe(1);
+    }
+    const draft = Object.freeze({ adapter: 'voice', adapter_attn: '0', adapter_plan: '0.35', generate_score: false });
+    expect(recipeParameters(recipe, draft)).toMatchObject({ adapter_attn: 0, adapter_plan: 0.35, stream: true, generate_score: false });
+    expect(recipeParameters(recipe, { ...draft, adapter: '' })).toEqual({ ...defaults, generate_score: false });
+    expect(invalidFields(recipe, { adapter_plan: 2 }, [])).toEqual([]);
+    expect(invalidFields(recipe, { adapter: 'voice', adapter_plan: 2 }, ['voice']).map(f => f.key)).toEqual(['adapter_plan']);
+  });
+
+  test('folded controls do not block DiT on stale plan strength or discard LM validation', () => {
+    const current = { ...recipe };
+    const adapters = ['voice', 'sound', 'unknown'];
+    const hot = profile('flash', 'HOT-Step', current);
+    groupRecipes([], [{ ...hot, adapters, adapter_slots: { voice: 'lm', sound: 'dit' } }]);
+    for (const adapter of ['sound', 'unknown']) {
+      const draft = Object.freeze({ adapter, adapter_plan: 2, adapter_delta: 0.7 });
+      const parameters = recipeParameters(hot.recipe, draft);
+      expect(parameters).not.toHaveProperty('adapter_plan');
+      expect(parameters).toMatchObject({ adapter, adapter_delta: 0.7, stream: true });
+      expect(invalidFields(hot.recipe, parameters, adapters)).toEqual([]);
+      expect(invalidFields(hot.recipe, draft, adapters)).toEqual([]);
+    }
+    const lm = recipeParameters(hot.recipe, { adapter: 'voice', adapter_plan: 2 });
+    expect(invalidFields(hot.recipe, lm, adapters).map(field => field.key)).toEqual(['adapter_plan']);
+  });
+
+  test('only LM shows plan strength and switching does not rewrite the draft', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const onChange = vi.fn();
+    const render = async (adapter: string) => {
+      const draft = { adapter, adapter_plan: 2 };
+      const adapters = ['voice', 'sound', 'unknown'];
+      await act(async () => root.render(createElement(MusicRecipeControls, {
+        recipe, draft, adapters, adapterSlots: { voice: 'lm', sound: 'dit' }, control: '', onRefresh: vi.fn(),
+        invalid: invalidFields(recipe, recipeParameters(recipe, draft), adapters), onChange,
+      })));
+      return [...host.querySelectorAll('input[type=range]')].map(input => input.getAttribute('aria-label'));
+    };
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      expect(await render('')).toEqual([]);
+      expect(host.textContent).not.toContain('Mix');
+      expect(await render('voice')).toEqual(mix);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await render('sound')).toEqual(mix.slice(1));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await render('unknown')).toEqual(mix.slice(1));
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('validates native plan limits without applying them to corpus recipes', () => {
+    const invalid = (draft: Record<string, string | number | boolean>) =>
+      invalidFields(recipe, recipeParameters(recipe, draft), []).map(field => field.key);
+    for (const bpm of [-1, 0.08, 300]) expect(invalid({ bpm })).toEqual([]);
+    for (const bpm of [-0.5, 0, 0.07, 301]) expect(invalid({ bpm })).toEqual(['bpm']);
+    for (const language of ['', 'en', 'ENG']) expect(invalid({ language })).toEqual([]);
+    for (const language of ['e', 'ru-RU', 'рус', 'en\n', ' en ', '   ', '\tpt', 'ENG ']) {
+      expect(invalid({ language })).toEqual(['language']);
+    }
+    expect(invalid({ keyscale: 'я'.repeat(256), timesignature: '3/4' })).toEqual([]);
+    expect(invalid({ keyscale: 'я'.repeat(257), timesignature: '4\r4' })).toEqual(['keyscale', 'timesignature']);
+    expect(invalid({ plan_caption_prompt: true, plan_caption: '  ' })).toEqual(['plan_caption_prompt']);
+    expect(invalid({ plan_caption_prompt: true, plan_caption: '𝄞'.repeat(2048) })).toEqual([]);
+    for (const plan_caption of [' N/A ', 'None', 'null', '~', '-1', 'a<|endoftext|>', '<think>', 'x'.repeat(2049)]) {
+      expect(invalid({ plan_caption })).toEqual(['plan_caption']);
+    }
+    expect(invalidFields({ ...recipe, adapter_runtime: 'flash-corpus' }, { bpm: 0.01, language: 'auto' }, [])).toEqual([]);
+  });
+
+  test('Flash transfers integer BPM and listed language in either direction only when both accept them', () => {
+    const other = profile('other', 'Flash', { family: 'ace_music', fields: [
+      { key: 'bpm', type: 'integer', default: -1, min: -1, max: 250, label: {} },
+      { key: 'language', type: 'select', default: 'auto', options: ['auto', 'pt'], label: {} },
+    ] }).recipe;
+    for (const [target, source] of [[other, recipe], [recipe, other]]) {
+      const transfer = (bpm: string, language: string) =>
+        reuseRecipeInputs(target, source, { bpm, language }, '120', '0').parameters;
+      expect(transfer('95', 'pt')).toEqual({ bpm: 95, language: 'pt' });
+      expect(transfer('95.5', 'en')).toEqual({});
+      expect(transfer('275', 'auto')).toEqual({});
+    }
+  });
+
+  test('transfers explicit plan choices only between compatible profiles, never the LoRA', () => {
+    const plan = { plan_caption: 'Verse\nChorus', plan_caption_prompt: true, plan_trigger_1: 'a', plan_trigger_2: 'b' };
+    const draft = { ...plan, adapter: 'voice', adapter_plan: 0.6 };
+    expect(reuseRecipeInputs(recipe, recipe, draft, '120', '0').parameters).toEqual(plan);
+    expect(reuseRecipeInputs(recipe, { ...recipe, adapter_runtime: 'flash-corpus' }, draft, '120', '0').parameters).toEqual({});
+    const partial = { ...recipe, fields: recipe.fields.filter(field => field.key !== 'plan_caption') };
+    expect(reuseRecipeInputs(partial, recipe, draft, '120', '0').parameters).not.toHaveProperty('plan_caption_prompt');
+  });
+});
+
 test('an offline LoRA render omits streaming without overwriting the streaming preference', () => {
   const { recipe } = profile('q8', 'hotstep', {
     adapters: true, adapter_runtime: 'flash-corpus',

@@ -132,6 +132,8 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
 }) {
   const { language, t } = useI18n();
   const adapter = draft.adapter ?? recipe.fields.find(field => field.key === 'adapter')?.default;
+  const hideAdapterPlan = recipe.family === 'ace_music' && recipe.adapter_runtime === 'flash-server'
+    && (typeof adapter !== 'string' || adapterSlots?.[adapter] !== 'lm');
   const optionText = (key: string, value: string) => {
     if (key === 'sampler_mode') {
       if (value === 'midpoint') return 'Midpoint (Mid)';
@@ -159,7 +161,8 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
     return value;
   };
   const fields = activeRecipeFields(recipe, draft).filter(field =>
-    !separateDuration || (field.key !== 'auto_duration' && field.key !== 'duration_mode'));
+    !(hideAdapterPlan && field.key === 'adapter_plan')
+    && (!separateDuration || (field.key !== 'auto_duration' && field.key !== 'duration_mode')));
   const renderField = (field: RecipeField) => {
       const { key, type } = field;
       if ((key === 'adapter' || key === 'adapter_scale') && (!recipe.adapters || (!adapters.length && !adapter))) return null;
