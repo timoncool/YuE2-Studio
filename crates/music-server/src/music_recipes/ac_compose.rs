@@ -30,9 +30,9 @@ impl Drop for CancelOnDrop {
     }
 }
 
-async fn run_offline(
-    work: impl FnOnce(&AtomicBool) -> Result<Value, (StatusCode, Json<ApiError>)> + Send + 'static,
-) -> Result<Value, (StatusCode, Json<ApiError>)> {
+async fn run_offline<T: Send + 'static>(
+    work: impl FnOnce(&AtomicBool) -> Result<T, (StatusCode, Json<ApiError>)> + Send + 'static,
+) -> Result<T, (StatusCode, Json<ApiError>)> {
     let cancel = CancelOnDrop::default();
     let stop = cancel.stop.clone();
     let running = cancel.running.clone();
@@ -44,6 +44,19 @@ async fn run_offline(
         }
         work(&stop)
     }).await.map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Composition task failed.".into()))?
+}
+
+fn check_installation(
+    dl: &Downloader,
+    exe: &FsPath,
+    assets: &[&Asset],
+    stop: &AtomicBool,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if !exe.is_file() || !assets.iter().all(|asset| !stop.load(Ordering::SeqCst) && dl.is_installed(asset)) {
+        return Err(api_error(StatusCode::SERVICE_UNAVAILABLE,
+            "Install or repair the selected ACE Music package.".into()));
+    }
+    Ok(())
 }
 
 fn prepare(
@@ -143,19 +156,20 @@ pub(super) async fn compose(
         output_rate: None,
     };
 
+    let assets = plan.assets.clone();
+    let (dl, exe, assets) = run_offline(move |stop| {
+        check_installation(&dl, &exe, &assets, stop)?;
+        Ok((dl, exe, assets))
+    }).await?;
     state.ace_runtime.stop().await
         .map_err(|_| api_error(StatusCode::CONFLICT, "ACE-Step is busy.".into()))?;
     state.minimax.stop().await;
     evict_native_kept_models(state, "before ACE Music composition").await;
     let keep = models_kept(state).await;
     let acpp = state.acpp.clone();
-    let assets = plan.assets.clone();
     let reply = run_offline(move |stop| {
-        for asset in assets {
-            if stop.load(Ordering::SeqCst) || !dl.is_installed(asset) {
-                return Err(unavailable("Install or repair the selected ACE Music package."));
-            }
-        }
+        // The package can change while the other engines are unloading.
+        check_installation(&dl, &exe, &assets, stop)?;
         acpp.music_task(build, entry, payload.body, stop, cached_engine_gpu, keep, || {}, Some((&exe, None)))
             .map_err(|_| api_error(StatusCode::BAD_GATEWAY, "ACE Music composition failed.".into()))
     }).await?;
@@ -169,6 +183,32 @@ fn decode(artifact: &Value, mime: &str, max_bytes: usize) -> anyhow::Result<Stri
     ensure!(payload.len() <= max_bytes.div_ceil(3) * 4
         && payload.trim_end_matches('=').len() <= (max_bytes * 4).div_ceil(3), "Oversized artifact");
     Ok(String::from_utf8(STANDARD.decode(payload)?)?)
+}
+
+fn contains_local_path(abc: &str) -> bool {
+    // Inspect the original text, including comments and fields ignored by the ABC parser.
+    if abc.contains(r"\\") || abc.as_bytes().windows(3).any(|part|
+        part[0].is_ascii_alphabetic() && part[1] == b':' && part[2] == b'\\')
+    {
+        return true;
+    }
+    abc.match_indices('/').any(|(index, _)| {
+        let mut before = abc[..index].chars().rev();
+        let boundary = match before.next() {
+            None => true,
+            Some(':' | '=' | '%' | '"' | '(' | '[' | '{' | '<' | ';') => true,
+            // Apostrophes and commas also mark octave changes before a note duration.
+            Some('\'' | ',') => !matches!(before.next(), Some('A'..='G' | 'a'..='g' | '\'' | ',')),
+            Some(ch) => ch.is_whitespace(),
+        };
+        if !boundary {
+            return false;
+        }
+        let tail = abc[index + 1..].trim_start_matches('/');
+        let token = tail.split_whitespace().next();
+        !tail.starts_with(char::is_whitespace) && token.is_some_and(|word|
+            !word.bytes().all(|byte| byte.is_ascii_digit()))
+    })
 }
 
 fn artifacts(
@@ -187,6 +227,7 @@ fn artifacts(
                 ensure!(artifact["meta"]["format"] == "abc", "Unexpected score format");
                 let abc = decode(artifact, "text/vnd.abc", MAX_SCORE_BYTES)?;
                 ensure!(!abc.trim().is_empty(), "Empty score");
+                ensure!(!contains_local_path(&abc), "Local path in score");
                 // Apply the same Flash ABC grammar and marker checks as a manual score.
                 request.abc = Some(abc.clone());
                 profile.payload(&mut request, plan)?;
@@ -238,6 +279,43 @@ mod tests {
             "style":" Jazz ", "lyrics":" Hello ", "seed":42, "duration_seconds":120,
             "parameters":{"stream":false, "generate_score":true}
         })).unwrap()
+    }
+
+    #[test]
+    fn installation_requires_runtime_file_and_every_asset_before_unload_and_at_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(dir.path().to_owned());
+        let build = if cfg!(target_os = "macos") { Build::Metal } else { Build::Cpu };
+        let plan = profile().resolve(&dl, build).unwrap();
+        let model = Asset {
+            id: "compose-test-model", relative_path: "model.bin", bytes: 1, url: "fixture:model",
+            ..*plan.assets[0]
+        };
+        let extra = Asset {
+            id: "compose-test-extra", relative_path: "extra.bin", url: "fixture:extra", ..model
+        };
+        let stop = AtomicBool::new(false);
+        let exe = plan.exe.unwrap();
+        let check = |path: &FsPath| check_installation(&dl, path, &[&model, &extra], &stop);
+        let unavailable = |path: &FsPath| {
+            let (status, Json(error)) = check(path).unwrap_err();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            let message = serde_json::to_string(&error).unwrap();
+            assert!(!message.contains(dir.path().file_name().unwrap().to_str().unwrap()));
+            assert!(!message.contains("extra.bin"));
+        };
+        std::fs::write(dl.path_of(&model), b"m").unwrap();
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"runtime").unwrap();
+        unavailable(&exe);
+        std::fs::write(dl.path_of(&extra), b"a").unwrap();
+        unavailable(dir.path());
+        assert!(check(&exe).is_ok());
+        std::fs::remove_file(dl.path_of(&model)).unwrap();
+        unavailable(&exe);
+        std::fs::write(dl.path_of(&model), b"m").unwrap();
+        std::fs::remove_file(&exe).unwrap();
+        unavailable(&exe);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -412,6 +490,38 @@ mod tests {
             for stage in ["abc", "semantic"] {
                 assert!(artifacts(&reply, stage).is_err(), "{stage}: {content:?}");
             }
+        }
+    }
+
+    #[test]
+    fn refuses_paths_in_valid_score_fields_and_comments_for_both_stages() {
+        let artifacts = artifact_parser();
+        for line in [
+            r"T:C:\models\private.gguf", "T:D:/models/private.gguf", r"T:\\host\share\private.gguf",
+            "T:/home/me/private.gguf", "T:From /Users/Me/My Music/song.abc",
+            "% /tmp/local.wav", "%%source /var/lib/music/track", r"% file=C:\studio\secret.abc",
+            "w:from '/home/me/song.abc'", "K:C % source: /opt/models/private",
+        ] {
+            let mut bad = score();
+            bad["payload"] = json!(STANDARD.encode(format!("X:1\n{line}\nK:C\nCDEF|")));
+            let reply = json!({"artifacts":[bad, semantic("[1]", "1")]});
+            for stage in ["abc", "semantic"] {
+                assert!(artifacts(&reply, stage).is_err(), "{stage}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn preserves_musical_slashes_and_text_in_both_stages() {
+        let artifacts = artifact_parser();
+        let abc = "X:1\nT:AC/DC / Day/Night\nM:3/4\nL:1/8\nK:C/G\n\
+            \"Am/G\"A/B/ c//d// [CEG]/2 C,/2 c'/2 E3/2| % verse / chorus 1/2\n\
+            w:yes/no and/or you / me";
+        let mut valid = score();
+        valid["payload"] = json!(STANDARD.encode(abc));
+        let reply = json!({"artifacts":[valid, semantic("[1]", "1")]});
+        for stage in ["abc", "semantic"] {
+            assert_eq!(artifacts(&reply, stage).unwrap()["abc"], abc);
         }
     }
 
