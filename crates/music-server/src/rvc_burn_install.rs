@@ -31,6 +31,18 @@ pub(super) fn sha256(url: &str) -> Option<&'static str> {
         .map(|pin| pin.sha256)
 }
 
+pub(super) fn is_ort_asset(asset: &Asset) -> bool {
+    if asset.kind != AssetKind::Runtime || asset.id != "ort" {
+        return false;
+    }
+    let pin = &pins()["ort"];
+    asset.url == pin.url
+        && asset.pick == pin.pick.as_slice()
+        && [Profile::Cuda12, Profile::Cuda13]
+            .into_iter()
+            .any(|profile| asset.unzip_into == Some(profile.folder()))
+}
+
 fn asset(key: &'static str, folder: Option<&'static str>) -> Asset {
     let pin = &pins()[key];
     Asset {
@@ -336,6 +348,15 @@ mod tests {
             assert!(!present(&downloader, asset), "the provider is missing");
             install_record::write(&record, asset.url, pin, &files[..1], root).unwrap();
             assert!(!present(&downloader, asset), "a single-DLL install needs repair even with the right pin");
+            std::fs::write(&files[1], b"short").unwrap();
+            assert!(!present(&downloader, asset), "an unrecorded provider cannot complete the install");
+            assert!(!downloader.is_verified_install(asset));
+
+            std::fs::write(&files[1], [0; 128]).unwrap();
+            files.reverse();
+            install_record::write(&record, asset.url, pin, &files, root).unwrap();
+            assert!(present(&downloader, asset));
+            assert!(downloader.is_verified_install(asset));
         }
     }
 

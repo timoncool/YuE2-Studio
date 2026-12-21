@@ -489,8 +489,21 @@ impl Downloader {
         let record = self.record_of(asset);
         self.present(asset)
             && crate::install_record::read(&record).is_some_and(|record| {
-                record.sha256 == expected && (!verify_model_bytes
-                    || matches!(record.files.as_slice(), [file] if file.path == asset.relative_path.replace('\\', "/")))
+                if record.sha256 != expected {
+                    return false;
+                }
+                if crate::rvc_burn_install::is_ort_asset(asset) {
+                    let destination = self.picked_into(asset);
+                    let Ok(relative) = destination.strip_prefix(&self.root) else { return false };
+                    if record.files.len() != asset.pick.len() || !asset.pick.iter().all(|name| {
+                        let path = relative.join(name).to_string_lossy().replace('\\', "/");
+                        record.files.iter().any(|file| file.path == path)
+                    }) {
+                        return false;
+                    }
+                }
+                !verify_model_bytes
+                    || matches!(record.files.as_slice(), [file] if file.path == asset.relative_path.replace('\\', "/"))
             })
             && crate::install_record::matches(&record, asset.url, &self.root) == Some(true)
     }
