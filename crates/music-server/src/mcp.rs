@@ -5347,6 +5347,7 @@ mod tests {
 
     /// Routes an agent is not given, and why.
     const NOT_TOOLS: &[(&str, &str, &str)] = &[
+        ("POST", "/v1/library/trash/{id}/erase", "irreversible erasure requires separate explicit user confirmation in the UI after the system recycle bin refuses the song"),
         ("POST", "/v1/components/apply/{sequence}", "the user accepts the displayed catalogue in Models and engines; components_refresh only checks"),
         ("GET", "/v1/music/jobs/{job_id}/saved-audio", "binary download for Save As; song_job_recover imports the same saved audio into the library"),
         ("GET", "/v1/music/jobs/{job_id}/preview", "live unbounded WAV stream for a player; agents use the completed song"),

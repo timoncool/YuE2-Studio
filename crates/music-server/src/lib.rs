@@ -2395,6 +2395,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/library/songs/{id}", get(library_song).put(update_library_song).delete(delete_library_song))
         .route("/v1/library/trash", get(library_trash).delete(empty_library_trash))
         .route("/v1/library/trash/{id}", axum::routing::delete(delete_trashed_song))
+        .route("/v1/library/trash/{id}/erase", post(erase_trashed_song))
         .route("/v1/library/trash/{id}/restore", post(restore_library_song))
         .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
         .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
@@ -8371,6 +8372,165 @@ async fn delete_trashed_song(State(state): State<AppState>, Path(id): Path<Strin
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
+#[derive(Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+struct TrashEraseConfirmation {
+    confirm_id: String,
+    trashed_at: u64,
+}
+
+impl<'de> Deserialize<'de> for TrashEraseConfirmation {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ConfirmationObject;
+
+        impl<'de> serde::de::Visitor<'de> for ConfirmationObject {
+            type Value = TrashEraseConfirmation;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object with confirm_id and trashed_at")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                TrashEraseConfirmation::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(ConfirmationObject)
+    }
+}
+
+async fn erase_trashed_song(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(confirmation): Json<TrashEraseConfirmation>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    erase_confirmed_trash(&state.library, &id, confirmation, |path| std::fs::remove_file(path))
+        .map_err(|(status, message)| api_error(status, message))?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+fn erase_confirmed_trash(
+    library: &library::Library,
+    id: &str,
+    confirmation: TrashEraseConfirmation,
+    remove: impl Fn(&std::path::Path) -> std::io::Result<()>,
+) -> Result<(), (StatusCode, String)> {
+    if confirmation.confirm_id != id || confirmation.trashed_at == 0 || id.trim().is_empty()
+        || matches!(id, "." | "..") || id.contains(['/', '\\', ':'])
+    {
+        return Err((StatusCode::CONFLICT, "invalid confirmation for this song".into()));
+    }
+    let mut found = false;
+    let mut erased = Vec::new();
+    library.purge_trashed_song(id, |songs, keep| {
+        let [song] = songs else { anyhow::bail!("only one song can be erased") };
+        anyhow::ensure!(
+            song.id == id && library::is_trashed(song) && library::trashed_at(song) == confirmation.trashed_at
+                && library::trashed_with(song).is_none()
+                && !keep.iter().any(|other| library::trashed_with(other) == Some(id)),
+            "the confirmation no longer matches a single song in the bin"
+        );
+        found = true;
+        song_midi::with_own_midi_write(|| {
+            let media = library.media_dir();
+            let root = media.canonicalize()?;
+            let checked_metadata = |path: &std::path::Path| -> anyhow::Result<std::fs::Metadata> {
+                let metadata = std::fs::symlink_metadata(path)?;
+                anyhow::ensure!(!metadata.is_symlink(), "refusing symbolic link: {}", path.display());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    anyhow::ensure!(metadata.file_attributes() & 0x400 == 0, "refusing reparse point: {}", path.display());
+                }
+                Ok(metadata)
+            };
+            anyhow::ensure!(checked_metadata(media)?.is_dir(), "invalid media folder");
+            let check_file = |path: &std::path::Path| -> anyhow::Result<()> {
+                anyhow::ensure!((path.parent() == Some(media) || path.parent() == Some(root.as_path()))
+                    && path.file_name().is_some_and(|name| !name.to_string_lossy().contains(':')),
+                    "refusing an indirect media path: {}", path.display());
+                let canonical = path.canonicalize()?;
+                anyhow::ensure!(checked_metadata(path)?.is_file() && canonical.parent() == Some(root.as_path())
+                    && canonical.file_name() == path.file_name(), "not a direct media file: {}", path.display());
+                Ok(())
+            };
+            // Resolution can hide a link behind its canonical target.
+            let mut stored_paths: Vec<PathBuf> = [
+                song.audio_path.as_deref(),
+                song.metadata.get("original_audio_path").and_then(Value::as_str),
+            ].into_iter().flatten().map(PathBuf::from).collect();
+            let cover = song.metadata.get("cover_filename").and_then(Value::as_str);
+            let versions = song.metadata.get("audio_versions").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|version| version.get("file").and_then(Value::as_str));
+            for file in versions {
+                anyhow::ensure!(!file.contains(['/', '\\', ':']), "invalid media filename");
+                stored_paths.push(media.join(file));
+            }
+            if let Some(file) = cover {
+                // A tempfile name identifies the cover format, not its owner. Never erase it.
+                let generated = file.strip_prefix("cover-").and_then(|name| name.split_once('.'))
+                    .is_some_and(|(token, extension)| !token.is_empty()
+                        && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                        && matches!(extension, "png" | "jpg" | "webp"));
+                anyhow::ensure!(generated, "invalid cover filename");
+                anyhow::ensure!(!stored_paths.iter().any(|path| path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(std::ffi::OsStr::new(file)))),
+                    "the cover is also referenced as audio");
+                stored_paths.push(media.join(file));
+            }
+            for path in stored_paths {
+                if path.parent() == Some(media) || path.parent() == Some(root.as_path()) {
+                    match std::fs::symlink_metadata(&path) {
+                        Ok(_) => check_file(&path)?,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                } else {
+                    anyhow::bail!("refusing an indirect media path: {}", path.display());
+                }
+            }
+            let files = unshared_song_files(songs, keep, |entry| song_files(library, entry))?;
+            // Metadata can name arbitrary files. Only server-derived names establish ownership.
+            let mut owned = Vec::new();
+            append_song_companions(library, id, &mut owned);
+            for extension in ["wav", "flac", "mp3", "ogg", "oga", "m4a", "mp4", "opus", "aac"] {
+                owned.push(media.join(format!("{id}.{extension}")));
+            }
+            let mut pending = Vec::new();
+            for path in files {
+                if !midi_sidecar_still_in_use(&path) {
+                    check_file(&path)?;
+                    if cover.is_some_and(|file| path.file_name() == Some(std::ffi::OsStr::new(file))) {
+                        continue;
+                    }
+                    anyhow::ensure!(owned.iter().any(|file| file.file_name() == path.file_name()),
+                        "cannot verify file ownership for this song: {}", path.display());
+                    pending.push(path);
+                }
+            }
+            let mut refused = Vec::new();
+            for path in pending {
+                let name = path.file_name().unwrap().to_string_lossy();
+                match check_file(&path).and_then(|()| Ok(remove(&path)?)) {
+                    Ok(()) => erased.push(name.into_owned()),
+                    Err(error) => refused.push(format!("{name}: {error}")),
+                }
+            }
+            anyhow::ensure!(refused.is_empty(), "not erased: {}", refused.join("; "));
+            Ok(())
+        })
+    }).map_err(|error| {
+        let detail = if erased.is_empty() { format!("{error:#}") } else {
+            format!("{error:#}; already permanently erased: {}", erased.join("; "))
+        };
+        (StatusCode::CONFLICT, detail)
+    })?;
+    if !found {
+        return Err((StatusCode::NOT_FOUND, "Song not found".into()));
+    }
+    Ok(())
+}
+
 /// Empties the bin; a song whose files the system's recycle bin does not take stays, and is named.
 async fn empty_library_trash(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let ids: Vec<String> = state
@@ -8530,9 +8690,16 @@ fn song_media_files(library: &library::Library, song: &library::Song) -> Vec<Pat
 
 /// Anything outside the media folder is not ours to remove.
 fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> {
-    let media = library.media_dir();
-    let id = &song.id;
     let mut files = song_media_files(library, song);
+    append_song_companions(library, &song.id, &mut files);
+    files.retain(|path| in_media_folder(library.media_dir(), path));
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn append_song_companions(library: &library::Library, id: &str, files: &mut Vec<PathBuf>) {
+    let media = library.media_dir();
     if let Ok(manifest) = separation::active::manifest_path(media, id) {
         files.extend(separation::known_stems().iter().map(|stem| library_stem_path(library, id, stem)));
         if manifest.is_file() && !separation::active::names(media, id).is_empty() {
@@ -8545,10 +8712,6 @@ fn song_files(library: &library::Library, song: &library::Song) -> Vec<PathBuf> 
     if let Some(latent) = library.media_file(&format!("{id}.latent")) {
         files.push(latent);
     }
-    files.retain(|path| in_media_folder(media, path));
-    files.sort();
-    files.dedup();
-    files
 }
 
 /// Whether a file sits directly in the media folder, however either path is
@@ -25140,6 +25303,210 @@ mod tests {
         let request = CreateMusicJobRequest { client_ref: None, semantic_tokens: Some("12, 8433 ,22418".into()), ..CreateMusicJobRequest::default() };
         let body = yue_request_from(&request, 1).unwrap();
         assert_eq!(body["semantic_tokens"], "12, 8433 ,22418");
+    }
+
+    #[test]
+    fn trash_erase_oga_and_mp4_after_only_the_cover_was_recycled() {
+        let root = std::env::temp_dir().join(format!("studio-trash-partial-{}", uuid::Uuid::now_v7()));
+        let media = root.join("media");
+        let library = library::Library::open_at(root.join("library.sqlite"), media.clone()).unwrap();
+        for extension in ["oga", "mp4"] {
+            let id = library.import_generated_song(library::GeneratedSongInput {
+                title: None, metadata: Value::Null, caption: String::new(), lyrics: String::new(),
+                generation_settings: Value::Null, replay_request: None, audio_codes: None,
+                engine_id: "test".into(), profile_id: None, source: "generated".into(),
+                audio_extension: extension, audio: vec![1, 2, 3],
+            }).unwrap().song.id;
+            let song = library.store_song_cover(&id, b"cover", "image/png").unwrap();
+            let cover = library.cover_path_for_song(&song).unwrap().0;
+            let audio = media.join(format!("{id}.{extension}"));
+            let unrelated = media.join(format!("unrelated.{extension}"));
+            std::fs::write(&unrelated, b"private").unwrap();
+            library.set_song_trashed(&id, true, None).unwrap();
+            let trashed_at = library::trashed_at(&library.get_song(&id).unwrap().unwrap());
+            let refused = delete_songs_for_good(&library, &id, |entry| song_files(&library, entry), |path| {
+                if path == cover {
+                    return std::fs::remove_file(path).map_err(|error| error.to_string());
+                }
+                assert_eq!(path.file_name(), audio.file_name());
+                Err("audio refused".into())
+            }).unwrap_err();
+            assert!(format!("{refused:#}").contains("audio refused"));
+            assert!(!cover.exists());
+            assert!(audio.is_file());
+            assert!(library::is_trashed(&library.get_song(&id).unwrap().unwrap()));
+            let confirmation = TrashEraseConfirmation { confirm_id: id.clone(), trashed_at };
+            erase_confirmed_trash(&library, &id, confirmation, |path| std::fs::remove_file(path)).unwrap();
+            assert!(!audio.exists());
+            assert!(library.get_song(&id).unwrap().is_none());
+            assert_eq!(std::fs::read(unrelated).unwrap(), b"private");
+        }
+        drop(library);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_erase_generated_song_with_cover() {
+        let root = std::env::temp_dir().join(format!("studio-trash-cover-{}", uuid::Uuid::now_v7()));
+        let media = root.join("media");
+        let library = library::Library::open_at(root.join("library.sqlite"), media.clone()).unwrap();
+        let id = library.import_generated_song(library::GeneratedSongInput {
+            title: None, metadata: Value::Null, caption: String::new(), lyrics: String::new(),
+            generation_settings: Value::Null, replay_request: None, audio_codes: None,
+            engine_id: "test".into(), profile_id: None, source: "generated".into(),
+            audio_extension: "wav", audio: vec![1, 2, 3],
+        }).unwrap().song.id;
+        let song = library.store_song_cover(&id, b"cover", "image/png").unwrap();
+        let cover = library.cover_path_for_song(&song).unwrap().0;
+        let audio = media.join(format!("{id}.wav"));
+        let unrelated = media.join("unrelated.flac");
+        std::fs::write(&unrelated, b"private").unwrap();
+        library.set_song_trashed(&id, true, None).unwrap();
+        let trashed_at = library::trashed_at(&library.get_song(&id).unwrap().unwrap());
+        let refused = delete_songs_for_good(&library, &id, |entry| song_files(&library, entry),
+            |_| Err("no recycle bin".into())).unwrap_err();
+        assert!(format!("{refused:#}").contains("no recycle bin"));
+        assert_eq!(std::fs::read(&audio).unwrap(), vec![1, 2, 3]);
+        assert!(cover.is_file());
+        let confirmation = TrashEraseConfirmation { confirm_id: id.clone(), trashed_at };
+        erase_confirmed_trash(&library, &id, confirmation, |path| std::fs::remove_file(path)).unwrap();
+        assert!(!audio.exists());
+        assert!(library.get_song(&id).unwrap().is_none());
+        assert_eq!(std::fs::read(cover).unwrap(), b"cover");
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"private");
+        drop(library);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_erase_requires_the_current_single_entry_and_protects_other_songs() {
+        let root = std::env::temp_dir().join(format!("studio-trash-{}", uuid::Uuid::now_v7()));
+        let media = root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let library = library::Library::open_at(root.join("library.sqlite"), media.clone()).unwrap();
+        let make = |title: &str, metadata: Value| library.create_song(library::SongInput {
+            title: title.into(), audio_path: None, metadata, caption: String::new(), lyrics: String::new(),
+            generation_settings: Value::Null, engine_id: "manual".into(), profile_id: None,
+            replay_request: None, audio_codes: None, source: "manual".into(),
+        }).unwrap().id;
+        for file in ["original.flac", "version.flac", "private.txt"] {
+            std::fs::write(media.join(file), b"test").unwrap();
+        }
+        let id = make("Selected", serde_json::json!({
+            "audio_versions": [{"file":"original.flac"}, {"file":"version.flac"}]
+        }));
+        let owned = media.join(format!("{id}.latent"));
+        std::fs::write(&owned, b"test").unwrap();
+        let live = make("Live", serde_json::json!({"original_audio_path": media.join("original.flac")}));
+        let other = make("Other", serde_json::json!({"audio_versions":[{"file":"version.flac"}]}));
+        let confirm = |id: &str, trashed_at| TrashEraseConfirmation { confirm_id: id.into(), trashed_at };
+        let timestamp = |id: &str| library::trashed_at(&library.get_song(id).unwrap().unwrap());
+        let reject = |id: &str, confirmation| {
+            erase_confirmed_trash(&library, id, confirmation, |_| panic!("unexpected removal")).unwrap_err().0
+        };
+        for invalid in [
+            serde_json::json!([id, 123]),
+            serde_json::json!({"confirm_id":id}),
+            serde_json::json!({"confirm_id":id,"trashed_at":-1}),
+            serde_json::json!({"confirm_id":id,"trashed_at":1,"path":"private.txt"}),
+        ] {
+            assert!(serde_json::from_value::<TrashEraseConfirmation>(invalid).is_err());
+        }
+        let valid = serde_json::json!({"confirm_id":id,"trashed_at":123});
+        let parsed = serde_json::from_value::<TrashEraseConfirmation>(valid).unwrap();
+        assert_eq!(parsed.confirm_id, id);
+        assert_eq!(parsed.trashed_at, 123);
+        assert_eq!(reject(&id, confirm(&id, 1)), StatusCode::CONFLICT);
+        library.set_song_trashed(&id, true, None).unwrap();
+        let at = timestamp(&id);
+        assert_eq!(reject(&id, confirm(&other, at)), StatusCode::CONFLICT);
+        assert_eq!(reject(&id, confirm(&id, 0)), StatusCode::CONFLICT);
+        assert_eq!(reject(&id, confirm(&id, at + 1)), StatusCode::CONFLICT);
+        library.set_song_trashed(&other, true, Some(id.as_str().into())).unwrap();
+        assert_eq!(reject(&id, confirm(&id, at)), StatusCode::CONFLICT);
+        assert_eq!(reject(&other, confirm(&other, timestamp(&other))), StatusCode::CONFLICT);
+        library.set_song_trashed(&other, false, None).unwrap();
+        library.set_song_trashed(&other, true, None).unwrap();
+        delete_songs_for_good(&library, &id, |song| song_files(&library, song), |_| Err("no recycle bin".into())).unwrap_err();
+        assert!(owned.exists());
+        assert_eq!(timestamp(&id), at);
+        erase_confirmed_trash(&library, &id, confirm(&id, at), |path| std::fs::remove_file(path)).unwrap();
+        assert!(!owned.exists());
+        assert_eq!(reject(&id, confirm(&id, at)), StatusCode::NOT_FOUND);
+        assert!(library.get_song(&live).unwrap().is_some());
+        assert!(library::is_trashed(&library.get_song(&other).unwrap().unwrap()));
+        for file in ["original.flac", "version.flac", "private.txt"] {
+            assert!(media.join(file).is_file());
+        }
+        drop(library);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_erase_checks_every_path_before_removal_and_reports_partial_failure() {
+        let root = std::env::temp_dir().join(format!("studio-trash-{}", uuid::Uuid::now_v7()));
+        let media = root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let library = library::Library::open_at(root.join("library.sqlite"), media.clone()).unwrap();
+        let make = |metadata: Value| {
+            let id = library.create_song(library::SongInput {
+                title: "Test".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
+                metadata,
+                generation_settings: Value::Null, engine_id: "manual".into(), profile_id: None,
+                replay_request: None, audio_codes: None, source: "manual".into(),
+            }).unwrap().id;
+            library.set_song_trashed(&id, true, None).unwrap();
+            let trashed_at = library::trashed_at(&library.get_song(&id).unwrap().unwrap());
+            TrashEraseConfirmation { confirm_id: id, trashed_at }
+        };
+        let outside = root.join("outside.flac");
+        let confirmation = make(Value::Null);
+        let id = confirmation.confirm_id.clone();
+        let first = media.join(format!("{id}.latent"));
+        let second = media.join(format!("{id}.mid"));
+        for path in [&outside, &first, &second] {
+            std::fs::write(path, b"test").unwrap();
+        }
+        let (status, message) = erase_confirmed_trash(&library, &id, confirmation, |path| {
+            if path == second {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "locked"));
+            }
+            std::fs::remove_file(path)
+        }).unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message.contains(&format!("already permanently erased: {id}.latent"))
+            && message.contains(&format!("not erased: {id}.mid: locked")), "{message}");
+        assert!(!first.exists() && second.exists());
+        assert!(library::is_trashed(&library.get_song(&id).unwrap().unwrap()));
+        for file in ["../outside.flac", "private.txt", "unrelated.flac"] {
+            let target = media.join(file);
+            std::fs::write(&target, b"private").unwrap();
+            let confirmation = make(serde_json::json!({"audio_versions":[{"file":file}]}));
+            let id = confirmation.confirm_id.clone();
+            let owned = media.join(format!("{id}.latent"));
+            std::fs::write(&owned, b"test").unwrap();
+            let error = erase_confirmed_trash(&library, &id, confirmation, |_| panic!("incomplete preflight")).unwrap_err();
+            assert_eq!(error.0, StatusCode::CONFLICT);
+            assert_eq!(std::fs::read(target).unwrap(), b"private");
+            assert!(owned.exists());
+            assert!(library::is_trashed(&library.get_song(&id).unwrap().unwrap()));
+        }
+        let cover = "cover-Ab12xy.png";
+        std::fs::write(media.join(cover), b"cover").unwrap();
+        for metadata in [
+            serde_json::json!({"cover_filename":cover, "audio_versions":[{"file":cover}]}),
+            serde_json::json!({"cover_filename":cover, "original_audio_path":media.join(cover)}),
+            serde_json::json!({"cover_filename":"private.txt"}),
+        ] {
+            let confirmation = make(metadata);
+            let id = confirmation.confirm_id.clone();
+            let error = erase_confirmed_trash(&library, &id, confirmation, |_| panic!("unsafe cover")).unwrap_err();
+            assert_eq!(error.0, StatusCode::CONFLICT);
+            assert!(library.get_song(&id).unwrap().is_some());
+        }
+        assert_eq!(std::fs::read(media.join(cover)).unwrap(), b"cover");
+        drop(library);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
