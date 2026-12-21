@@ -9,9 +9,9 @@ from build_catalogue import file_destinations
 
 
 PACKAGES = {
-    "acpp": ("audio.cpp", "audiocpp_server", 3),
-    "hotstep": ("hotstep", "ace-server", 3),
-    "acemusic-cpp": ("acemusic-cpp", "am-server", 4),
+    "acpp": ("audio.cpp", "audiocpp_server", "ace_music", 3),
+    "hotstep": ("hotstep", "ace-server", "flash", 3),
+    "acemusic-cpp": ("acemusic-cpp", "am-server", "synth", 4),
 }
 REVISION = re.compile(r"[0-9a-f]{8}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -90,7 +90,7 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
     replacements = {}
     archive_targets = {}
     aliases = {}
-    for package, (engine, executable, count) in PACKAGES.items():
+    for package, (engine, executable, route, count) in PACKAGES.items():
         revision = revisions[package]
         backends = ["cpu", "cuda12", "cuda13", "vulkan"]
         if package == "hotstep":
@@ -139,8 +139,9 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
         profiles = result["sets"].get(engine)
         if not isinstance(profiles, list):
             raise ValueError(f"{engine}: missing profiles")
-        recipes = [profile["recipe"] for profile in profiles
-                   if profile.get("recipe", {}).get("family") == "ace_music"]
+        recipes = [recipe for profile in profiles
+                   if isinstance(recipe := profile.get("recipe"), dict)
+                   and recipe.get("family") == "ace_music" and recipe.get("route") == route]
         if len(recipes) != count:
             raise ValueError(f"{engine}: expected {count} ACE Music profiles")
         expected = {target: [file_id] for target, file_id in current.items()}
@@ -172,6 +173,10 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
             if other_id.partition("@")[2] not in ("", platform):
                 continue
             for field, foreign in file_destinations(other, path_type):
+                # Generated paths are lowercase. Fold the entire foreign destination,
+                # including the runtime folder appended by file_destinations.
+                if platform == "macos":
+                    foreign = PurePosixPath(str(foreign).casefold())
                 if ".." in foreign.parts:
                     raise ValueError(f"{other_id}: unsafe parent component in {field}")
                 for _, current in destinations:
@@ -179,6 +184,7 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
                         raise ValueError(f"{file_id} and {other_id}: destinations overlap on {platform}")
 
     archive_digests = {}
+    payloads = {}
     for file_id, target in archive_targets.items():
         entry = files[file_id]
         pin = inventory(directory / entry["path"], entry["marker"], entry["pick"].copy())
@@ -186,6 +192,11 @@ def repin(data: dict, revisions: dict[str, str], directory: Path, inventory: Cal
         previous = archive_digests.setdefault(pin["sha256"], entry["path"])
         if previous != entry["path"]:
             raise ValueError(f"{previous} and {entry['path']}: identical archive sha256")
+        # Repacking the same files with different timestamps changes the archive hash.
+        payload = frozenset(pin["contents"].items())
+        previous = payloads.setdefault(payload, entry["path"])
+        if previous != entry["path"]:
+            raise ValueError(f"{previous} and {entry['path']}: identical payload")
         for field in ("bytes", "sha256", "pick", "contents"):
             entry[field] = deepcopy(pin[field])
     result["files"] = {replacements.get(key, key): entry for key, entry in files.items()}

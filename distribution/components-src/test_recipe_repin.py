@@ -255,6 +255,33 @@ class RecipeRepinTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicts with platform macos"):
             repin(self.data, REVISIONS, DIRECTORY, swapped)
 
+    def test_repacked_cuda_payload_does_not_make_a_volta_build(self):
+        def repacked(path, marker, required):
+            source = path.with_name(path.name.replace("cuda12-volta", "cuda12"))
+            return dict(fake_inventory(source, marker, required),
+                        sha256=sha256(path.name.encode()).hexdigest())
+
+        with self.assertRaisesRegex(ValueError, "identical payload"):
+            repin(self.data, REVISIONS, DIRECTORY, repacked)
+
+    def test_only_target_routes_are_repinned(self):
+        profiles = self.data["sets"]["audio.cpp"]
+        other = deepcopy(profiles[0])
+        other["id"] = "separate-profile"
+        other["recipe"]["route"] = "other"
+        profiles.append(other)
+        result = repin(self.data, REVISIONS, DIRECTORY, fake_inventory)
+        self.assertEqual(result["sets"]["audio.cpp"][-1], other)
+        profiles.pop(0)
+        self.assert_invalid_source()
+
+    def test_macos_case_insensitive_destination(self):
+        folder = f"recipe-acpp-{REVISIONS['acpp']}-macos-aarch64-metal"
+        self.data["files"]["overlap@macos"] = {
+            "kind": "model", "path": f"RUNTIME/{folder.upper()}/audiocpp_server",
+        }
+        self.assert_invalid_source()
+
     def test_foreign_shared_libraries(self):
         for target, library in ((WINDOWS_CPU, "libgomp.so.1.0"), (LINUX_CPU, "nested/OTHER.DLL"),
                                 (LINUX_CPU, "libother.1.dylib"), ("macos-aarch64-metal", "libcpu.so")):
