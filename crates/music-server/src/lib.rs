@@ -741,7 +741,7 @@ fn job_from_stored(stored: library::StoredJob, status: MusicJobStatus, message: 
         style: stored.style,
         lyrics: stored.lyrics,
         duration_seconds: stored.duration_seconds,
-        generation_settings: stored.generation_settings,
+        generation_settings: public_job_settings(stored.generation_settings),
         song: None,
         songs: vec![],
         message,
@@ -953,16 +953,49 @@ fn with_elapsed(mut run: Value) -> Value {
 #[derive(Debug, Clone, Serialize)]
 struct CompletedSong {
     id: String,
-    #[serde(serialize_with = "serialize_completed_song")]
+    #[serde(serialize_with = "serialize_public_song")]
     song: library::Song,
     audio_url: String,
 }
 
-fn serialize_completed_song<S: serde::Serializer>(song: &library::Song, serializer: S) -> Result<S::Ok, S::Error> {
-    // Even when the engine omits source_tokens, the continuation stream contains the prefix.
-    if song.generation_settings.get("artist_reference").is_some()
-        || song.replay_request.as_ref().is_some_and(|replay| replay.get("source_tokens").is_some())
-    {
+#[derive(Debug, Serialize)]
+struct PublicSong(#[serde(serialize_with = "serialize_public_song")] library::Song);
+
+fn artist_settings(settings: &Value) -> bool {
+    settings.get("artist_reference").is_some() || settings.get("source_tokens").is_some()
+        || settings.get("artist_reference_local") == Some(&Value::Bool(true))
+}
+
+fn artist_song(song: &library::Song) -> bool {
+    artist_settings(&song.generation_settings) || song.replay_request.as_ref().is_some_and(artist_settings)
+}
+
+fn remove_artist_streams(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for key in ["replay_request", "semantic_tokens", "source_tokens", "audio_codes"] {
+                fields.remove(key);
+            }
+            fields.values_mut().for_each(remove_artist_streams);
+        }
+        Value::Array(items) => items.iter_mut().for_each(remove_artist_streams),
+        _ => {}
+    }
+}
+
+fn public_job_settings(mut settings: Value) -> Value {
+    if artist_settings(&settings) {
+        // A prefix-only replay has no library reference to carry its local-only provenance.
+        if settings.get("artist_reference").is_none() {
+            settings["artist_reference_local"] = Value::Bool(true);
+        }
+        remove_artist_streams(&mut settings);
+    }
+    settings
+}
+
+fn serialize_public_song<S: serde::Serializer>(song: &library::Song, serializer: S) -> Result<S::Ok, S::Error> {
+    if artist_song(song) {
         return listed_song(song).map_err(<S::Error as serde::ser::Error>::custom)?.serialize(serializer);
     }
     song.serialize(serializer)
@@ -2683,6 +2716,9 @@ fn listed_song(song: &library::Song) -> serde_json::Result<Value> {
             fields.insert("cut_short".into(), Value::from(why));
         }
     }
+    if artist_song(song) {
+        remove_artist_streams(&mut value);
+    }
     Ok(value)
 }
 
@@ -2721,14 +2757,14 @@ struct NoteInput {
 }
 
 /// The person's own note on a song, kept with it and in its file's comment.
-async fn set_library_song_note(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<NoteInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+async fn set_library_song_note(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<NoteInput>) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let song = state
         .library
         .set_song_note(&id, &input.note)
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     tag_stored_song(&state, &id).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 #[derive(Deserialize)]
@@ -2738,10 +2774,10 @@ struct LyricsInput {
 }
 
 /// The words of a song, written alone: the song is read and stored in one step, so a title or style saved at the same moment stays.
-async fn set_library_song_lyrics(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<LyricsInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+async fn set_library_song_lyrics(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<LyricsInput>) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let (song, changed) = store_song_lyrics(&state.library, &id, &input.lyrics, input.expected_lyrics.as_deref())?;
     after_song_edit(&state, &id, changed).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 /// The song with its new words, and whether they differ from the ones it had.
@@ -2776,7 +2812,7 @@ async fn set_library_song_liked(
         };
         let song = library.restore_song_reaction(&id, &expected, input.liked_at, rating)
             .map_err(reaction_edit_error)?.ok_or_else(not_found)?;
-        return Ok(Json(song).into_response());
+        return Ok(Json(PublicSong(song)).into_response());
     }
     if liked_at.is_some_and(|stamp| stamp.parse::<u64>().is_err()) {
         return Err(typed_coded_error(StatusCode::BAD_REQUEST, "invalid_liked_at", "liked_at must be Unix epoch seconds").into_response());
@@ -2785,9 +2821,9 @@ async fn set_library_song_liked(
     let (song, previous_reaction) = library.set_song_liked_with_previous(&id, input.liked, liked_at, undoable_unlike)
         .map_err(reaction_edit_error)?.ok_or_else(not_found)?;
     if undoable_unlike {
-        return Ok(Json(serde_json::json!({ "song": song, "previous_reaction": previous_reaction })).into_response());
+        return Ok(Json(serde_json::json!({ "song": PublicSong(song), "previous_reaction": previous_reaction })).into_response());
     }
-    Ok(Json(song).into_response())
+    Ok(Json(PublicSong(song)).into_response())
 }
 
 fn rating_level(value: &Value) -> Option<u8> {
@@ -2831,7 +2867,7 @@ async fn set_library_song_rating(
     State(library): State<library::Library>,
     Path(id): Path<String>,
     input: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<library::Song>, Response> {
+) -> Result<Json<PublicSong>, Response> {
     let Json(body) = input.map_err(|_| invalid_rating())?;
     let rating = match body.get("rating") {
         Some(Value::Null) => None,
@@ -2842,13 +2878,13 @@ async fn set_library_song_rating(
     library
         .set_song_rating_if_current(&id, rating, expected.as_ref())
         .map_err(reaction_edit_error)?
-        .map(Json)
+        .map(|song| Json(PublicSong(song)))
         .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found").into_response())
 }
 
 /// The liked songs, the latest like first.
-async fn library_liked(State(library): State<library::Library>) -> Result<Json<Vec<library::Song>>, (StatusCode, Json<ApiError>)> {
-    library.liked_songs().map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+async fn library_liked(State(library): State<library::Library>) -> Result<Json<Vec<PublicSong>>, (StatusCode, Json<ApiError>)> {
+    library.liked_songs().map(|songs| Json(songs.into_iter().map(PublicSong).collect())).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 /// The journal's latest lines, the newest first: what agents changed and what
@@ -2882,9 +2918,9 @@ async fn remove_journal_entry(State(state): State<AppState>, Path(id): Path<i64>
         Err(error) => Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
     }
 }
-async fn library_song(State(library): State<library::Library>, Path(id): Path<String>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+async fn library_song(State(library): State<library::Library>, Path(id): Path<String>) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     library.get_song(&id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-        .map(Json).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))
+        .map(|song| Json(PublicSong(song))).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))
 }
 /// Refuses new work on a song that is in the bin, by its name, until it is restored.
 fn refuse_trashed(song: &library::Song) -> Result<(), (StatusCode, Json<ApiError>)> {
@@ -4698,7 +4734,7 @@ async fn keep_processing(
     State(library): State<library::Library>,
     State(processing_run): State<Arc<RwLock<Option<processing::ProcessRun>>>>,
     Json(input): Json<KeepProcessingRequest>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let run = processing_run.read().await.clone().filter(|run| run.preview_ready);
     let run = run.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "there is no processed preview to keep".into()))?;
     let media = library.media_dir().to_path_buf();
@@ -4762,7 +4798,7 @@ async fn keep_processing(
             let _ = std::fs::remove_file(file);
         }
     }
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 /// Forgets the run, finished or not. A worker still going sees it is no longer
@@ -4870,20 +4906,20 @@ async fn select_song_version(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(input): Json<SelectVersionRequest>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let song = state
         .library
         .select_song_version(&id, &input.version)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     tag_stored_song(&state, &id).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 async fn remove_song_version(
     State(state): State<AppState>,
     Path((id, version)): Path<(String, String)>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let (song, file) = state
         .library
         .remove_song_version(&id, &version)
@@ -4894,7 +4930,7 @@ async fn remove_song_version(
             eprintln!("[ERROR] remove version {version} of {id}: {error}");
         }
     }
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 /// The studio's separator, handed to training for the vocals lyric timing
@@ -7174,6 +7210,22 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
     if !config.enabled || config.provider == lyrics_sync::AsrProvider::None {
         return;
     }
+    let Ok(Some(song)) = state.library.get_song(&song_id) else { return };
+    automatic_lyrics(song, config.provider, |song| time_song_lyrics(state, config, song)).await;
+}
+
+async fn automatic_lyrics<F: std::future::Future<Output = ()>>(
+    song: library::Song, provider: lyrics_sync::AsrProvider, start: impl FnOnce(library::Song) -> F,
+) {
+    // The reference can be audible in the mix, including after a re-render.
+    if provider == lyrics_sync::AsrProvider::OpenRouter && artist_song(&song) {
+        return;
+    }
+    start(song).await;
+}
+
+async fn time_song_lyrics(state: AppState, config: lyrics_sync::LyricsSyncConfig, song: library::Song) {
+    let song_id = song.id.clone();
     // The cloud recogniser is the one case that cannot be fixed from here: a key
     // is the user's to add, and announcing a failure they cannot act on is
     // noise. A local recogniser is different - if its model is not on disk yet,
@@ -7182,10 +7234,9 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
     if config.provider == lyrics_sync::AsrProvider::OpenRouter && credentials::openrouter_api_key().is_none() {
         return;
     }
-    if ensure_local_recogniser(&state, &config, &song_id).await.is_err() {
+    if ensure_local_recogniser_named(&state, &config, &song_id, &song.title).await.is_err() {
         return;
     }
-    let Ok(Some(song)) = state.library.get_song(&song_id) else { return };
     // An instrumental has section markers and no words. Timing it means asking
     // the recogniser to find lyrics that were never sung.
     if !auto_title::has_sung_lines(&song.lyrics) {
@@ -7869,7 +7920,7 @@ async fn choose_cover_photo(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ChosenCoverPhoto>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let image = cover_art::download(&net::client(), &request.image)
         .await
         .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
@@ -7878,7 +7929,7 @@ async fn choose_cover_photo(
         .store_chosen_cover(&id, &image, "image/jpeg", request.page.as_deref().filter(|page| page.starts_with(cover_art::COMMONS_PAGES)))
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     tag_stored_song(&state, &id).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -7892,7 +7943,7 @@ async fn choose_cover_pattern(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ChosenCoverPattern>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     if !cover_art::PATTERNS.contains(&request.pattern.as_str()) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("there is no cover pattern '{}'", request.pattern)));
     }
@@ -7905,14 +7956,14 @@ async fn choose_cover_pattern(
         .store_chosen_cover(&id, &image, "image/png", None)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     tag_stored_song(&state, &id).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 async fn store_library_cover(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<StoreCoverRequest>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let image = STANDARD
         .decode(request.image_base64.trim())
@@ -7923,11 +7974,11 @@ async fn store_library_cover(
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     // The cover belongs in the file too, not only beside it.
     tag_stored_song(&state, &id).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
-async fn create_library_song(State(state):State<AppState>,Json(input):Json<library::SongInput>)->Result<(StatusCode,Json<library::Song>),(StatusCode,Json<ApiError>)>{state.library.create_song(input).map(|s|(StatusCode::CREATED,Json(s))).map_err(|e|api_error(StatusCode::BAD_REQUEST,e.to_string()))}
-async fn import_library_audio(State(state): State<AppState>, mut multipart: Multipart) -> Result<(StatusCode, Json<library::Song>), (StatusCode, Json<ApiError>)> {
+async fn create_library_song(State(state):State<AppState>,Json(input):Json<library::SongInput>)->Result<(StatusCode,Json<PublicSong>),(StatusCode,Json<ApiError>)>{state.library.create_song(input).map(|s|(StatusCode::CREATED,Json(PublicSong(s)))).map_err(|e|api_error(StatusCode::BAD_REQUEST,e.to_string()))}
+async fn import_library_audio(State(state): State<AppState>, mut multipart: Multipart) -> Result<(StatusCode, Json<PublicSong>), (StatusCode, Json<ApiError>)> {
     let mut title = None; let mut caption = String::new(); let mut lyrics = String::new(); let mut audio = None; let mut filename = None;
     while let Some(field) = multipart.next_field().await.map_err(|e| api_error(StatusCode::BAD_REQUEST, format!("read import form: {e}")))? {
         let name = field.name().unwrap_or_default().to_owned();
@@ -7960,20 +8011,20 @@ async fn import_library_audio(State(state): State<AppState>, mut multipart: Mult
     let settings = tags.settings.filter(|document| document["app"].as_str() == Some(PROGRAM_ID));
     let generation_settings = settings.map(|document| document["settings"].clone()).unwrap_or(Value::Null);
     let song = state.library.import_audio_song(library::AudioImportInput { title, caption, lyrics, metadata, generation_settings, engine_id: "imported-audio".into(), profile_id: None, source: "audio_import".into(), audio_extension: extension, audio }).map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?.song;
-    Ok((StatusCode::CREATED, Json(song)))
+    Ok((StatusCode::CREATED, Json(PublicSong(song))))
 }
-async fn update_library_song(State(state):State<AppState>,Path(id):Path<String>,Json(input):Json<library::SongInput>)->Result<Json<library::Song>,(StatusCode,Json<ApiError>)>{
+async fn update_library_song(State(state):State<AppState>,Path(id):Path<String>,Json(input):Json<library::SongInput>)->Result<Json<PublicSong>,(StatusCode,Json<ApiError>)>{
     let before = state.library.get_song(&id).ok().flatten().map(|song| (song.caption, song.lyrics, song.title));
     let song = state.library.update_song(&id,input).map_err(|e|api_error(StatusCode::BAD_REQUEST,e.to_string()))?.ok_or_else(||api_error(StatusCode::NOT_FOUND,"Song not found".into()))?;
     let texts_changed = before.as_ref() != Some(&(song.caption.clone(), song.lyrics.clone(), song.title.clone()));
     after_song_edit(&state, &id, texts_changed).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 #[derive(Deserialize)]
 struct SongTitle { title: String }
 
-async fn rename_library_song(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<SongTitle>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+async fn rename_library_song(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<SongTitle>) -> Result<Json<PublicSong>, (StatusCode, Json<ApiError>)> {
     let title = input.title.trim();
     if title.is_empty() {
         return Err(api_error(StatusCode::BAD_REQUEST, "Song title is empty".into()));
@@ -7982,7 +8033,7 @@ async fn rename_library_song(State(state): State<AppState>, Path(id): Path<Strin
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     after_song_edit(&state, &id, true).await;
-    Ok(Json(song))
+    Ok(Json(PublicSong(song)))
 }
 
 async fn after_song_edit(state: &AppState, id: &str, texts_changed: bool) {
@@ -16840,7 +16891,7 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
     let stored_request = serde_json::to_value(&request).unwrap_or(Value::Null);
     let mut submission = engine_submission(&body);
     let reference_engine = if let Some(reference) = &request.artist_reference {
-        match artist_source_tokens(&state.library, reference, managed_artist_tokenizer(&state)).await {
+        match artist_source_tokens(&state.library, reference, managed_artist_engine(&state, true)).await {
             Ok((tokens, engine)) => {
                 submission["source_tokens"] = Value::String(tokens);
                 engine
@@ -16964,7 +17015,7 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
 
             }
             source_title = Some(song.title.clone());
-            song.replay_request.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "This track has no replay request: it was not generated by YuE2.".into()))?
+            yue_song_replay(song).map_err(|reason| api_error(StatusCode::BAD_REQUEST, reason))?
         }
         (None, Some(replay)) => replay.clone(),
         (None, None) => return Err(api_error(StatusCode::BAD_REQUEST, "Provide song_id or replay_request.".into())),
@@ -16985,7 +17036,10 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
         SongError::TrainingOnCard => card_busy_training("re-render"),
         other => api_error(StatusCode::CONFLICT, other.to_string()),
     })?;
-    let mut body = prepare_replay_synthesis(replay, &request).map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
+    let private = artist_settings(&replay);
+    let mut body = prepare_replay_synthesis(replay, &request).map_err(|error| {
+        api_error(StatusCode::BAD_REQUEST, if private { "Invalid artist continuation replay.".into() } else { error })
+    })?;
     let derived = if let Some(id) = body.get("backing_song_id").and_then(Value::as_str) {
         let (source, _) = backing_source(&state, id).map_err(|reason| api_error(StatusCode::BAD_REQUEST, reason))?;
         Some(derivation(&source, "backing_vocals", Value::Null))
@@ -17009,11 +17063,14 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
     } else {
         None
     };
-    let remote = state
-        .music_server
-        .submit(engine_submission(&body))
-        .await
-        .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("the engine refused the job: {error}")))?;
+    let submission = engine_submission(&body);
+    let remote = if private {
+        let engine = managed_artist_engine(&state, false).await.map_err(|reason| api_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
+        engine.submit(submission).await.map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "YuE2 refused the artist continuation replay.".into()))?
+    } else {
+        state.music_server.submit(submission).await
+            .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("the engine refused the job: {error}")))?
+    };
     if let Some(config) = vocal_config {
         body["vocal_separator"] = serde_json::json!(config);
     }
@@ -17052,16 +17109,35 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
             job.derived = Some(derivation(&original, "replay", serde_json::json!({ "steps": request.steps, "seed": request.seed, "synth_batch_size": request.synth_batch_size, "output_format": request.output_format, "mp3_bitrate": request.mp3_bitrate, "extend_seconds": request.extend_seconds })));
         }
     }
+    let (job, stored) = replay_job_records(job, &request, attempt);
     state.jobs.write().await.insert(job.id.clone(), job.clone());
     let running = state.running_cache_fit.read().await.clone();
     state.job_cache_fits.write().await.insert(job.id.clone(), running);
-    let stored_request = serde_json::json!({ "replay": serde_json::to_value(&request).unwrap_or(Value::Null) });
-    if let Err(error) = state.library.save_music_job(&stored_job(&job, stored_request, attempt)) {
+    if let Err(error) = state.library.save_music_job(&stored) {
         eprintln!("[ERROR] the re-render's request could not be kept: {error:#}");
     }
     let vulkan_gpu = state.running_vulkan_gpu.read().await.as_ref().map(|card| card.identity.clone());
     spawn_job_watcher(state.clone(), job.id.clone(), vulkan_gpu);
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+fn replay_job_records(mut job: MusicJob, request: &ReplayMusicJobRequest, attempt: u32) -> (MusicJob, library::StoredJob) {
+    // Only the private restart record keeps the synthesis stream. The job map is also the status/list API.
+    let stored = stored_job(&job, serde_json::json!({ "replay": request }), attempt);
+    job.generation_settings = public_job_settings(job.generation_settings);
+    (job, stored)
+}
+
+fn yue_song_replay(song: library::Song) -> Result<Value, String> {
+    let mut replay = song.replay_request.ok_or("This track has no replay request: it was not generated by YuE2.")?;
+    let fields = replay.as_object_mut().ok_or("replay_request must be a JSON object")?;
+    // The engine's sparse replay can contain just the combined semantic stream.
+    if let Some(reference) = song.generation_settings.get("artist_reference") {
+        fields.insert("artist_reference".into(), reference.clone());
+    } else if artist_settings(&song.generation_settings) {
+        fields.insert("artist_reference_local".into(), Value::Bool(true));
+    }
+    Ok(replay)
 }
 
 fn prepare_replay_synthesis(mut replay: Value, overrides: &ReplayMusicJobRequest) -> Result<Value, String> {
@@ -18850,7 +18926,7 @@ fn artist_token_section(tokens: &str, start: u32, length: u32) -> Result<String,
         .ok_or_else(|| "The reference section exceeds the stored song. Choose an earlier or shorter section.".into())
 }
 
-async fn managed_artist_tokenizer(state: &AppState) -> Result<EngineClient, String> {
+async fn managed_artist_engine(state: &AppState, require_tokenizer: bool) -> Result<EngineClient, String> {
     let location = engine_location(state.engine_options.read().await.clone(), None);
     if location.configured_executable.is_some() {
         return Err("Audio references require the bundled YuE2 engine.".into());
@@ -18863,13 +18939,21 @@ async fn managed_artist_tokenizer(state: &AppState) -> Result<EngineClient, Stri
         }
         (engine.config().port, engine.config().models.tokenizer.is_some())
     };
-    artist_tokenizer_client(&state.music_server.base_url, port, tokenizer_loaded)
+    if require_tokenizer {
+        artist_tokenizer_client(&state.music_server.base_url, port, tokenizer_loaded)
+    } else {
+        private_artist_client(&state.music_server.base_url, port)
+    }
 }
 
 fn artist_tokenizer_client(server_url: &str, port: u16, tokenizer_loaded: bool) -> Result<EngineClient, String> {
     if !tokenizer_loaded {
         return Err("Load the YuE2 audio tokenizer to use a recording as a reference.".into());
     }
+    private_artist_client(server_url, port)
+}
+
+fn private_artist_client(server_url: &str, port: u16) -> Result<EngineClient, String> {
     let base_url = format!("http://127.0.0.1:{port}");
     if server_url != base_url {
         return Err("Audio references require the managed local YuE2 address.".into());
@@ -19068,6 +19152,7 @@ fn engine_submission(body: &Value) -> Value {
     let mut engine = body.clone();
     if let Some(fields) = engine.as_object_mut() { fields.remove("vocals_only"); fields.remove("backing_song_id"); fields.remove("rvc_after"); fields.remove("score_edit"); fields.remove("fade_in"); fields.remove("fade_out"); fields.remove("instrumental_only"); fields.remove("artist_reference"); }
     if let Some(fields) = engine.as_object_mut() {
+        fields.remove("artist_reference_local");
         fields.insert("output_format".into(), Value::from("wav32"));
         fields.remove("mp3_bitrate");
         fields.remove("peak_clip");
@@ -23717,12 +23802,14 @@ mod tests {
             json!({"source_tokens": "31001,31002", "semantic_tokens": "31001,31002,7"}),
             json!({"semantic_tokens": "31001,31002,7"}),
         ] {
-            let song = library::Song {
+            let mut song = library::Song {
                 id: "take".into(), title: "Continuation".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
                 metadata: Value::Null, generation_settings: settings.clone(), engine_id: PRIMARY_MUSIC_ENGINE_ID.into(), profile_id: None,
                 replay_request: Some(replay.clone()), audio_codes: Some(replay["semantic_tokens"].clone()),
                 source: "local_generation".into(), created_at: String::new(), updated_at: String::new(),
             };
+            song.generation_settings["semantic_tokens"] = replay["semantic_tokens"].clone();
+            song.generation_settings["replay_request"] = replay.clone();
             let completed = CompletedSong { id: song.id.clone(), song, audio_url: "/v1/library/media/take".into() };
             job.song = Some(completed.clone());
             job.songs = vec![completed];
@@ -23738,6 +23825,155 @@ mod tests {
             }
             assert_eq!(job.song.as_ref().unwrap().song.replay_request.as_ref(), Some(&replay));
             assert_eq!(job.songs[0].song.audio_codes.as_ref(), Some(&replay["semantic_tokens"]));
+        }
+    }
+
+    #[tokio::test]
+    async fn artist_reference_library_responses_hide_streams_but_keep_reactions_and_private_replay() {
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let canary = "31415,27182,16180";
+        let song = library.create_song(serde_json::from_value(json!({
+            "title": "Take", "engine_id": PRIMARY_MUSIC_ENGINE_ID, "metadata": {"note": "keep"},
+            "generation_settings": {
+                "artist_reference": {"song_id": "local", "start_seconds": 1, "length_seconds": 5},
+                "steps": 12, "semantic_tokens": canary, "source_tokens": canary, "audio_codes": canary,
+                "replay_request": {"semantic_tokens": canary}
+            },
+            "replay_request": {"semantic_tokens": canary}, "audio_codes": canary
+        })).unwrap()).unwrap();
+        let app = Router::new()
+            .route("/songs", get(library_songs))
+            .route("/songs/{id}", get(library_song))
+            .route("/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+            .route("/songs/{id}/rating", axum::routing::put(set_library_song_rating))
+            .route("/liked", get(library_liked))
+            .with_state(library.clone());
+        let path = format!("/songs/{}", song.id);
+        let liked = format!("{path}/liked");
+        let rating = format!("{path}/rating");
+        let check = |value: &Value| {
+            assert!(!value.to_string().contains(canary));
+            assert_eq!(value["replay_available"], true);
+            assert_eq!(value["metadata"]["note"], "keep");
+            assert_eq!(value["generation_settings"]["steps"], 12);
+            assert_eq!(value["generation_settings"]["artist_reference"]["song_id"], "local");
+            for key in ["replay_request", "semantic_tokens", "source_tokens", "audio_codes"] {
+                assert!(value.get(key).is_none() && value["generation_settings"].get(key).is_none(), "{key}");
+            }
+        };
+        let (status, detail) = library_json_request(&app, Method::GET, &path, "").await;
+        assert_eq!(status, StatusCode::OK);
+        check(&detail);
+        let (status, liked_song) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":true,"liked_at":"123456"}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        check(&liked_song);
+        assert_eq!(liked_song["metadata"]["liked_at"], "123456");
+        let (status, rated) = library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        check(&rated);
+        assert_eq!(rated["metadata"]["rating"], 4);
+        for list in ["/songs", "/liked"] {
+            let (status, rows) = library_json_request(&app, Method::GET, list, "").await;
+            assert_eq!(status, StatusCode::OK);
+            check(&rows[0]);
+        }
+        let (status, removed) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false,"include_previous":true}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        check(&removed["song"]);
+        assert_eq!(removed["previous_reaction"]["rating"], 4);
+        let undo = json!({
+            "liked": true, "liked_at": "123456", "rating": 4,
+            "expected_reaction": {"liked": false, "liked_at": null, "rating": null, "revision": removed["song"]["metadata"]["reaction_revision"]}
+        });
+        let (status, restored) = library_json_request(&app, Method::PUT, &liked, &undo.to_string()).await;
+        assert_eq!(status, StatusCode::OK);
+        check(&restored);
+        assert_eq!(restored["metadata"]["rating"], 4);
+        let saved = library.get_song(&song.id).unwrap().unwrap();
+        assert_eq!(saved.replay_request, song.replay_request);
+        assert_eq!(saved.audio_codes, song.audio_codes);
+        assert_eq!(saved.generation_settings, song.generation_settings);
+
+        let ordinary = library.create_song(serde_json::from_value(json!({
+            "title": "Ordinary", "engine_id": PRIMARY_MUSIC_ENGINE_ID,
+            "replay_request": {"semantic_tokens": "1,2"}, "audio_codes": "1,2"
+        })).unwrap()).unwrap();
+        let (status, detail) = library_json_request(&app, Method::GET, &format!("/songs/{}", ordinary.id), "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail, json!(ordinary));
+    }
+
+    #[tokio::test]
+    async fn artist_reference_replay_by_id_stays_private_on_queue_restart_and_automatic_lyrics() {
+        use lyrics_sync::AsrProvider;
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let canary = "31019,32029,30059";
+        let calls = std::cell::Cell::new(0);
+        let start = |_: library::Song| {
+            calls.set(calls.get() + 1);
+            std::future::ready(())
+        };
+        for (settings, replay) in [
+            (json!({"artist_reference": {"song_id": "local", "start_seconds": 1, "length_seconds": 5}}), json!({"semantic_tokens": canary})),
+            (json!({}), json!({"source_tokens": canary, "semantic_tokens": canary})),
+            (json!({"source_tokens": canary}), json!({"semantic_tokens": canary})),
+        ] {
+            let song = library.create_song(serde_json::from_value(json!({
+                "title": "Take", "engine_id": PRIMARY_MUSIC_ENGINE_ID, "lyrics": "Sing this line",
+                "generation_settings": settings, "replay_request": replay, "audio_codes": canary
+            })).unwrap()).unwrap();
+            assert!(!json!(PublicSong(song.clone())).to_string().contains(canary));
+            calls.set(0);
+            automatic_lyrics(song.clone(), AsrProvider::OpenRouter, start).await;
+            assert_eq!(calls.get(), 0);
+            let request = ReplayMusicJobRequest { song_id: Some(song.id.clone()), steps: Some(17), ..replay_overrides() };
+            let original = library.get_song(request.song_id.as_deref().unwrap()).unwrap().unwrap();
+            let body = prepare_replay_synthesis(yue_song_replay(original).unwrap(), &request).unwrap();
+            let sent = engine_submission(&body);
+            assert_eq!(sent["semantic_tokens"], canary);
+            assert!(sent.get("artist_reference").is_none() && sent.get("artist_reference_local").is_none());
+            let mut job = queued_not_configured_job(CreateMusicJobRequest::default(), PRIMARY_MUSIC_ENGINE_ID.into());
+            job.generation_settings = body;
+            job.dispatch = MusicJobDispatch::Local;
+            let (mut job, stored) = replay_job_records(job, &request, 1);
+            assert_eq!(job.generation_settings["steps"], 17);
+            assert!(!json!(job).to_string().contains(canary));
+            assert!(!json!([job]).to_string().contains(canary));
+            library.save_music_job(&stored).unwrap();
+            let stored = library.music_job(&job.id).unwrap().unwrap();
+            assert_eq!(stored.generation_settings["semantic_tokens"], canary);
+            assert_eq!(stored.request["replay"]["song_id"], song.id);
+            let failed = job_from_stored(stored, MusicJobStatus::Failed, "interrupted".into());
+            assert!(!json!([failed]).to_string().contains(canary));
+            assert_eq!(failed.generation_settings, job.generation_settings);
+
+            let mut take = song.clone();
+            take.generation_settings = job.generation_settings.clone();
+            take.replay_request = Some(json!({"semantic_tokens": canary}));
+            let completed = CompletedSong { id: take.id.clone(), song: take.clone(), audio_url: format!("/v1/library/media/{}", take.id) };
+            job.status = MusicJobStatus::Completed;
+            job.phase = MusicJobPhase::Completed;
+            job.song = Some(completed.clone());
+            job.songs = vec![completed];
+            let public = json!(job);
+            assert!(!public.to_string().contains(canary));
+            for result in [&public["song"], &public["songs"][0]] {
+                assert_eq!(result["song"]["replay_available"], true);
+                assert_eq!(result["song"]["generation_settings"]["steps"], 17);
+            }
+            automatic_lyrics(take.clone(), AsrProvider::OpenRouter, start).await;
+            assert_eq!(calls.get(), 0);
+            automatic_lyrics(take.clone(), AsrProvider::Whisper, start).await;
+            assert_eq!(calls.get(), 1);
+            take.generation_settings = json!({});
+            assert_eq!(json!(PublicSong(take.clone())), json!(take));
+            automatic_lyrics(take, AsrProvider::OpenRouter, start).await;
+            assert_eq!(calls.get(), 2);
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().replay_request, Some(replay));
         }
     }
 
