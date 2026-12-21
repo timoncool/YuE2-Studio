@@ -696,6 +696,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const recipeRoute = recipeFamily?.routes.find(route => route.engine === nativeEngine && route.profiles.some(profile => profile.id === native.selectedId));
   const parameters = recipe && recipeParameters(recipe, native.settings.parameters);
   const recipeAutoDuration = parameters?.auto_duration === true;
+  const flashDuration = recipe && supportsFlashDuration(recipe);
   const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
   const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
@@ -4406,7 +4407,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   <div data-create-field="parameters">
+                  {recipe && flashDuration && parameters && <FlashDuration recipe={recipe}
+                    mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
+                    seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
+                    control={CONTROL} onChange={native.setParameters}
+                    onSeconds={value => native.set('duration_seconds', value)} />}
                   {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile?.adapters ?? []}
+                    separateDuration={flashDuration}
                     adapterSlots={native.profile?.adapter_slots}
                     invalid={invalidRecipeFields} onChange={native.setParameters} control={CONTROL}
                     directory={native.profile?.model_directory} onRefresh={native.refresh} />}
@@ -4415,7 +4422,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
                   </div>}
                   <div className="grid grid-cols-2 gap-2">
-                    {nativeControls.filter(([key]) => recipe ? Object.hasOwn(controlRanges, key) : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
+                    {nativeControls.filter(([key]) => recipe
+                      ? Object.hasOwn(controlRanges, key) && !(flashDuration && key === 'duration_seconds')
+                      : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
                       <label key={key} className="space-y-1 text-xs">
                         <span className="flex items-center gap-1">{label}{generationHint(key, language) && <Hint text={generationHint(key, language)!} />}</span>
                         <input type="number" step={key === 'steps' || key === 'seed' || key === 'lm_seed' || key === 'lm_top_k' ? 1 : 'any'}
@@ -5404,3 +5413,4 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     </section>
   );
 };
+import { FlashDuration, supportsFlashDuration } from './FlashDuration';

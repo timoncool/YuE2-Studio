@@ -3518,26 +3518,53 @@ it('Flash restores the selected duration limit and seconds after automatic durat
       recipe, parameters: { auto_duration: true } } } as Song;
   act(() => root.render(panel({ musicEngine: 'acemusic-cpp', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
   await flush();
-  const toggle = host.querySelector('[role="switch"][aria-label="Automatic duration"]')!;
+  const group = host.querySelector('[data-create-field="parameters"] > [role="group"][aria-label="Duration"]:first-child')!;
+  const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button[type="button"]'));
+  expect(buttons.map(button => button.textContent?.trim())).toEqual(['Auto', 'About', 'At most']);
+  const [auto, about, limit] = buttons;
+  const expectSelected = (selected: Element) => {
+    for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe(String(button === selected));
+  };
   const seconds = () => field('[data-create-field="parameters"] input[placeholder="120"]');
-  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expectSelected(auto);
+  expect(seconds()).toBeNull();
+  expect(host.querySelector('[role="switch"][aria-label="Automatic duration"]')).toBeNull();
   expect(listField('Duration mode')).toBeNull();
-  click(toggle);
-  expect(listField('Duration mode')?.value).toBe('About');
-  chooseOption('Duration mode', 'At most');
+  click(about);
+  expectSelected(about);
+  expect(listField('Duration mode')).toBeNull();
+  expect(host.querySelectorAll('[data-create-field="parameters"] input[placeholder="120"]')).toHaveLength(1);
+  expect(seconds()?.getAttribute('min')).toBe('30');
+  expect(seconds()?.getAttribute('max')).toBe('600');
+  type(seconds()!, '1');
+  expect(seconds()?.getAttribute('aria-invalid')).toBe('true');
+  type(seconds()!, '180');
+  expect(group.textContent).toContain('3:00');
+  click(buttonNamed('create')!);
+  expect(sent[0]).toMatchObject({ duration_seconds: 180, parameters: { auto_duration: false, duration_mode: 'target' } });
+  click(limit);
+  expectSelected(limit);
   type(seconds()!, '153');
-  click(toggle);
+  click(buttonNamed('create')!);
+  expect(sent[1]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
+  click(auto);
+  expectSelected(auto);
+  const preferences = JSON.parse(localStorage.getItem('studio.nativeMusicProfiles')!);
+  expect(preferences.settings[JSON.stringify(['acemusic-cpp', flash.id])]).toMatchObject({
+    duration_seconds: '153',
+    parameters: { auto_duration: true, duration_mode: 'limit' },
+  });
   expect(listField('Duration mode')).toBeNull();
   expect(seconds()).toBeNull();
   click(buttonNamed('create')!);
-  expect(sent[0]?.parameters).toMatchObject({ auto_duration: true });
-  expect(sent[0]?.parameters).not.toHaveProperty('duration_mode');
-  expect(sent[0]).not.toHaveProperty('duration_seconds');
-  click(toggle);
-  expect(listField('Duration mode')?.value).toBe('At most');
+  expect(sent[2]?.parameters).toMatchObject({ auto_duration: true });
+  expect(sent[2]?.parameters).not.toHaveProperty('duration_mode');
+  expect(sent[2]).not.toHaveProperty('duration_seconds');
+  click(limit);
+  expectSelected(limit);
   expect(seconds()?.value).toBe('153');
   click(buttonNamed('create')!);
-  expect(sent[1]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
+  expect(sent[3]).toMatchObject({ duration_seconds: 153, parameters: { auto_duration: false, duration_mode: 'limit' } });
 });
 
 const flashTargets = [

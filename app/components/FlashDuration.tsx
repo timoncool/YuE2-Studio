@@ -1,0 +1,81 @@
+import { useId } from 'react';
+import { useI18n } from '../context/I18nContext';
+import type { MusicRecipe, RecipeParameters, RecipeValue } from '../services/musicRecipes';
+
+export function supportsFlashDuration(recipe: MusicRecipe): boolean {
+  if (recipe.family !== 'ace_music') return false;
+  const auto = recipe.fields.find(field => field.key === 'auto_duration');
+  const mode = recipe.fields.find(field => field.key === 'duration_mode');
+  return auto?.type === 'boolean' && !auto.when && mode?.type === 'select'
+    && mode.when?.auto_duration === false && Object.keys(mode.when).length === 1
+    && mode.options?.length === 2 && mode.options.includes('target') && mode.options.includes('limit');
+}
+
+export const durationLabels = {
+  en: { title: 'Duration', seconds: 'Seconds', auto: 'Auto', target: 'About', limit: 'At most' },
+  ru: { title: 'Длительность', seconds: 'Секунды', auto: 'Авто', target: 'Примерно', limit: 'Не дольше' },
+  zh: { title: '时长', seconds: '秒数', auto: '自动', target: '约', limit: '最多' },
+  ja: { title: '長さ', seconds: '秒数', auto: '自動', target: '約', limit: '最大' },
+  ko: { title: '길이', seconds: '초', auto: '자동', target: '약', limit: '최대' },
+  pt: { title: 'Duração', seconds: 'Segundos', auto: 'Automático', target: 'Cerca de', limit: 'No máximo' },
+  hu: { title: 'Időtartam', seconds: 'Másodperc', auto: 'Automatikus', target: 'Kb.', limit: 'Legfeljebb' },
+  de: { title: 'Dauer', seconds: 'Sekunden', auto: 'Auto', target: 'Etwa', limit: 'Höchstens' },
+  sl: { title: 'Trajanje', seconds: 'Sekunde', auto: 'Samodejno', target: 'Približno', limit: 'Največ' },
+};
+
+const hints = {
+  en: { auto: 'The model decides when to end the song.', target: 'A guide only. The song may end earlier or later.',
+    limit: 'A hard limit. The music may cut off abruptly.' },
+  ru: { auto: 'Модель решает, когда закончить песню.', target: 'Время — ориентир. Трек может закончиться раньше или позже.',
+    limit: 'Жёсткая граница. Музыка может оборваться.' },
+  zh: { auto: '模型决定歌曲何时结束。', target: '时间仅供参考，歌曲可能提前或延后结束。', limit: '严格上限，音乐可能突然中断。' },
+  ja: { auto: '曲の終わりはモデルが決めます。', target: '時間は目安です。曲は早く終わることも長くなることもあります。',
+    limit: '上限を超えません。音楽が突然途切れる場合があります。' },
+  ko: { auto: '모델이 곡을 끝낼 시점을 정합니다.', target: '대략적인 시간입니다. 곡이 더 일찍 또는 늦게 끝날 수 있습니다.',
+    limit: '엄격한 상한입니다. 음악이 갑자기 끊길 수 있습니다.' },
+  pt: { auto: 'O modelo decide quando terminar a música.', target: 'Tempo aproximado. A música pode terminar antes ou depois.',
+    limit: 'Limite rígido. A música pode ser cortada de repente.' },
+  hu: { auto: 'A modell dönti el, mikor ér véget a dal.', target: 'Irányadó idő. A dal korábban vagy később is véget érhet.',
+    limit: 'Szigorú időkorlát. A zene hirtelen megszakadhat.' },
+  de: { auto: 'Das Modell bestimmt das Liedende.', target: 'Ein Richtwert. Das Lied kann früher oder später enden.',
+    limit: 'Feste Obergrenze. Die Musik kann abrupt abbrechen.' },
+  sl: { auto: 'Model odloči, kdaj se pesem konča.', target: 'Okvirni čas. Pesem se lahko konča prej ali pozneje.',
+    limit: 'Stroga omejitev. Glasba se lahko nenadoma prekine.' },
+};
+
+export function FlashDuration({ recipe, mode, seconds, invalid, control, onChange, onSeconds }: {
+  recipe: MusicRecipe; mode: RecipeValue; seconds: string; invalid: boolean; control: string;
+  onChange: (patch: RecipeParameters) => void; onSeconds: (value: string) => void;
+}) {
+  const { language } = useI18n();
+  const labels = durationLabels[language];
+  const hintId = useId();
+  const time = Number(seconds || recipe.default_seconds);
+  return <div role="group" aria-label={labels.title} aria-describedby={hintId} className="mb-4 min-w-0 space-y-2 text-xs">
+    <div className="font-semibold">{labels.title}</div>
+    <div className="flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+      {(['auto', 'target', 'limit'] as const).map(value =>
+        <button key={value} type="button" aria-pressed={mode === value}
+          className={`min-w-0 grow rounded-lg px-2 py-2 font-medium [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 ${mode === value
+            ? 'bg-zinc-900 text-white shadow-sm dark:bg-white dark:text-zinc-900'
+            : 'text-zinc-700 hover:bg-zinc-200 dark:text-zinc-200 dark:hover:bg-zinc-700'}`}
+          onClick={() => onChange(value === 'auto' ? { auto_duration: true } : { auto_duration: false, duration_mode: value })}>
+          {labels[value]}
+        </button>)}
+    </div>
+    {mode !== 'auto' && <div className="flex items-end gap-3">
+      <label className="min-w-0 flex-1 space-y-1">
+        <span className="block">{labels.seconds}</span>
+        <input type="number" step="any" min={recipe.min_seconds} max={recipe.max_seconds}
+          placeholder={String(recipe.default_seconds)} aria-invalid={invalid || undefined}
+          className={control} value={seconds} onChange={event => onSeconds(event.target.value)} />
+      </label>
+      {!invalid && Number.isInteger(time) && <span className="py-2 font-medium tabular-nums">
+        {Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}
+      </span>}
+    </div>}
+    <p id={hintId} className="text-zinc-600 dark:text-zinc-300">
+      {mode === 'auto' || mode === 'target' || mode === 'limit' ? hints[language][mode] : String(mode)}
+    </p>
+  </div>;
+}

@@ -16,6 +16,7 @@ import { Switch } from './kit/Switch';
 import { FieldLabel } from './kit/FieldLabel';
 import { SliderField } from './kit/SliderField';
 import { recipeFieldHint } from '../i18n/recipeFieldHints';
+import { durationLabels } from './FlashDuration';
 
 export function RecipeAttribution({ recipe }: { recipe: MusicRecipe }) {
   const credit = recipe.attribution;
@@ -120,7 +121,8 @@ function AvailableTrainer({ id }: { id: string }) {
   return name ? <p className="col-span-2 text-xs">{t('training')} · {name}</p> : null;
 }
 
-export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, invalid, onChange, control, directory, onRefresh }: {
+export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, invalid, onChange, control, directory, onRefresh, separateDuration }: {
+  separateDuration?: boolean;
   recipe: MusicRecipe; draft: RecipeParameters; adapters: string[]; adapterSlots?: Record<string, 'lm' | 'dit'>; invalid: RecipeField[];
   onChange: (parameters: RecipeParameters) => void; control: string; directory?: string; onRefresh: () => void;
 }) {
@@ -139,10 +141,7 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
       return slot === 'lm' || slot === 'dit' ? value + ' · ' + recipeText[language].adapterSlot[slot] : value;
     }
     if (recipe.family === 'ace_music' && key === 'duration_mode' && (value === 'target' || value === 'limit')) {
-      const modes = { en: ['About', 'At most'], ru: ['Примерно', 'Не дольше'], zh: ['约', '最多'],
-        ja: ['約', '最大'], ko: ['약', '최대'], pt: ['Cerca de', 'No máximo'], hu: ['Kb.', 'Legfeljebb'],
-        de: ['Etwa', 'Höchstens'], sl: ['Približno', 'Največ'] };
-      return modes[language][value === 'target' ? 0 : 1];
+      return durationLabels[language][value];
     }
     if (key === 'low_vram' && (value === 'on' || value === 'off')) {
       const modes = { en: ['On', 'Off'], ru: ['Вкл.', 'Выкл.'], zh: ['开启', '关闭'], ja: ['オン', 'オフ'],
@@ -155,7 +154,8 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
     }
     return value;
   };
-  const fields = activeRecipeFields(recipe, draft);
+  const fields = activeRecipeFields(recipe, draft).filter(field =>
+    !separateDuration || (field.key !== 'auto_duration' && field.key !== 'duration_mode'));
   const renderField = (field: RecipeField) => {
       const { key, type } = field;
       if ((key === 'adapter' || key === 'adapter_scale') && (!recipe.adapters || (!adapters.length && !adapter))) return null;
