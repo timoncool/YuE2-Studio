@@ -113,7 +113,11 @@ beforeEach(() => {
       writes.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
       if (url.endsWith('/tokenize')) return tokenize();
       if (init.method === 'DELETE') state = 'missing';
-      else if (state === 'missing') state = 'installing';
+      else if (state === 'queued') return Response.json({ started: false, installing: true });
+      else if (state === 'missing') {
+        state = 'installing';
+        return Response.json({ started: true, installing: true });
+      }
       return Response.json({ installing: state === 'installing', ready: state === 'ready' });
     }
     if (url !== pair.catalogue) return Response.json({});
@@ -182,6 +186,21 @@ for (const target of [hoppou, tokenizer]) {
     });
     expect(writes.at(-1)).toEqual(install);
     expect(sent).toHaveLength(0);
+  });
+
+  it(`leaves a base download that won the ${target.id} POST race in the main installer`, async () => {
+    state = 'missing';
+    await renderFlash(target);
+    await waitButton(target.name);
+    state = 'queued';
+    click(button(target.name)!);
+    await flush();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitButton('cancelDownload');
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(button('cancelDownload')!.closest('[data-create-field="model"]')).toBeTruthy();
+    expect(button(target.name)).toBeUndefined();
+    expect(writes).toEqual([{ url: target.install + '?extra=' + target.id, method: 'POST', body: { model: target.model } }]);
   });
 
   it(`recovers ${target.id} cancellation when the base temporarily reports not ready`, async () => {
@@ -330,6 +349,34 @@ it('uses one picker and sends only the chosen fragment with normal Create, keepi
 });
 
 const fragment = { source_song_id: 'first', source_start: 10, source_end: 20 };
+
+it('keeps the restored recording in the shared picker when leaving continuation', async () => {
+  await renderFlash(tokenizer);
+  pick('Morning');
+  await renderFlash(tokenizer, { ...fragment, source_song_id: 'second' }, 2);
+  expect(field(labels.song)?.value).toBe('Evening');
+  click(button(labels.exit)!);
+  expect(field(labels.song)?.value).toBe('Evening');
+  expect(writes).toEqual([]);
+  tokenize.mockResolvedValueOnce(Response.json({ music_tokens: '23' }));
+  click(button(labels.extract)!);
+  await flush();
+  expect(writes[0].body).toMatchObject({ song_id: 'second' });
+});
+
+it('accepts a restored numeric sub-microsecond start but rejects typed exponents', async () => {
+  await renderFlash(tokenizer, { ...fragment, source_start: 0.0000001 });
+  click(button('create')!);
+  expect(sent[0].parameters).toMatchObject({ source_start: 0.0000001, source_end: 20 });
+  type(field(labels.start)!, '');
+  type(field(labels.start)!, '1e-7');
+  click(button('create')!);
+  expect(host.textContent).toContain(labels.badRange);
+  expect(sent).toHaveLength(1);
+  type(field(labels.start)!, '0.0000001');
+  click(button('create')!);
+  expect(sent[1].parameters).toMatchObject({ source_start: 0.0000001 });
+});
 
 it.each(['conflict', 'noRoom'] as const)('keeps the folded %s warning visible throughout a focus refresh', async issue => {
   localStorage.setItem('studio.createFolded', JSON.stringify(['native-settings']));

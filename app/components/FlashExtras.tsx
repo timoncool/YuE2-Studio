@@ -45,50 +45,48 @@ function flashExtraFor(engine: string | undefined, profile: NativeProfile | unde
 
 export function useFlashExtra(engine: string | undefined, native: ReturnType<typeof useNativeMusicProfiles>) {
   const { profile, loading, selectedId, settings: { parameters: draft, duration_seconds: seconds } } = native;
-  const [pending, setPending] = useState(0);
-  const [ownInstall, setOwnInstall] = useState<{ profile: NativeProfile; catalogue: string }>();
+  const [confirmedExtra, setConfirmedExtra] = useState<{ model: string; catalogue: string }>();
   const current = useMemo(() => {
     const extra = flashExtraFor(engine, profile, draft?.hoppou_v3_scale);
     if (!extra || !profile?.recipe) return;
-    // A queued base reinstall can have no missing files. Only keep a non-ready row for our own extra request.
-    const own = ownInstall && ownInstall.catalogue === extra.catalogue && ownInstall.profile.id === profile.id;
-    if (!profile.ready && (!own || extra.ready || profile.installing === false)) return;
-    return { engine, model: profile.id, recipe: profile.recipe, baseReady: profile.ready, draft, seconds, extra,
-      windowRow: { model: own ? ownInstall.profile : profile, downloadedLabel: profile.id, setPendingInstalls: setPending } };
-  }, [engine, profile, draft, seconds, ownInstall]);
+    const confirmed = confirmedExtra?.catalogue === extra.catalogue && confirmedExtra.model === profile.id;
+    if (!profile.ready && (!confirmed || extra.ready || profile.installing === false)) return;
+    return { engine, model: profile.id, recipe: profile.recipe, baseReady: profile.ready, draft, seconds, extra };
+  }, [engine, profile, draft, seconds, confirmedExtra]);
   const [previous, setPrevious] = useState(current);
   const reloading = loading && previous && previous.engine === engine && (!selectedId || selectedId === previous.model);
   useLayoutEffect(() => {
     if (!reloading) setPrevious(current);
   }, [current, reloading]);
   const flash = reloading ? previous : current;
-  useEffect(() => {
-    if (!flash || (ownInstall && (ownInstall.profile.id !== flash.model || ownInstall.catalogue !== flash.extra.catalogue))) {
-      setOwnInstall(undefined);
-    } else if (pending && !ownInstall) {
-      setOwnInstall({ profile: flash.windowRow.model, catalogue: flash.extra.catalogue });
-    }
-  }, [flash, pending, ownInstall]);
   const refresh = useEffectEvent(native.refresh);
+  const model = flash?.model;
+  const catalogue = flash && !flash.extra.ready ? flash.extra.catalogue : undefined;
   const extraId = flash?.extra.id;
   const baseReady = flash?.baseReady;
-  useEffect(() => {
-    if (!ownInstall || pending) return;
-    const queryKey = ['catalogue', ownInstall.catalogue];
+  useLayoutEffect(() => {
+    if (!catalogue || !model || !extraId) {
+      setConfirmedExtra(undefined);
+      return;
+    }
+    const queryKey = ['catalogue', catalogue];
     const cache = queryClient.getQueryCache();
-    const check = () => {
-      const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === ownInstall.profile.id);
-      if (row?.installing) return;
-      setOwnInstall(undefined);
-      // After cancellation the base can become ready without the add-on.
-      if (baseReady === false && row?.ready && row.flash_extra && row.flash_extra.id === extraId && !row.flash_extra.ready) refresh();
-    };
-    check();
+    const confirmed = confirmedExtra?.model === model && confirmedExtra.catalogue === catalogue;
+    if (!confirmed && confirmedExtra) setConfirmedExtra(undefined);
     return cache.subscribe(event => {
-      if (event.type === 'updated' && event.action.type === 'success' && !event.action.manual &&
-        event.query === cache.find({ queryKey, exact: true })) check();
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
+        event.query !== cache.find({ queryKey, exact: true })) return;
+      const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === model);
+      // A POST can join a queued base download. Only an installing row with a ready base confirms the extra.
+      if (row?.installing === true && row.flash_extra?.id === extraId && row.flash_extra.ready === false) {
+        if (row.ready && !confirmed) setConfirmedExtra({ model, catalogue });
+        if (!row.ready && !confirmed) refresh();
+        return;
+      }
+      setConfirmedExtra(undefined);
+      if (!baseReady && row?.ready) refresh();
     });
-  }, [ownInstall, pending, baseReady, extraId]);
+  }, [catalogue, model, extraId, baseReady, confirmedExtra]);
   return flash;
 }
 
@@ -101,8 +99,9 @@ function pairedFrames(seconds: number) {
   return Math.floor(Math.fround(Math.fround(seconds) * 25) / 2) * 2;
 }
 
-function sourceSeconds(text: string) {
-  const decimal = text.trim().replace(',', '.');
+function sourceSeconds(value: RecipeValue) {
+  if (typeof value === 'number') return value >= 0 ? value : NaN;
+  const decimal = String(value).trim().replace(',', '.');
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(decimal) ? Number(decimal) : NaN;
 }
 
@@ -121,8 +120,8 @@ export function useFlashContinuation(engine: string | undefined, native: ReturnT
   const parameters = currentParameters ?? recipeParameters(recipe,
     supportsFlashDuration(recipe) ? flashDurationDraft(draft, seconds) : draft);
   const song = typeof draft.source_song_id === 'string' ? draft.source_song_id : '';
-  const start = String(draft.source_start ?? 0);
-  const end = draft.source_end === -1 || draft.source_end === undefined ? '' : String(draft.source_end);
+  const start = draft.source_start ?? 0;
+  const end = draft.source_end === -1 || draft.source_end === undefined ? '' : draft.source_end;
   const source = library.data?.find(item => item.id === song && item.audioUrl && !item.isGenerating);
   const from = sourceSeconds(start);
   const to = end === '' ? -1 : sourceSeconds(end);
@@ -147,7 +146,8 @@ export function useFlashContinuation(engine: string | undefined, native: ReturnT
   const field = issue === 'needSong' || issue === 'sourceTooLong' ? 'fragment-song' : issue === 'libraryError' ? 'fragment-retry'
     : issue === 'noTokenizer' || issue === 'conflict' ? 'fragment-exit'
     : invalidStart ? 'fragment-start' : 'fragment-end';
-  return { song, start, end, issue, field, patch: issue ? undefined : { source_song_id: song, source_start: from, source_end: to } };
+  return { song, start: String(start), end: String(end), issue, field,
+    patch: issue ? undefined : { source_song_id: song, source_start: from, source_end: to } };
 }
 
 type Continuation = ReturnType<typeof useFlashContinuation>;
@@ -166,10 +166,9 @@ type TokenizerProps = {
   onChange: (patch: RecipeParameters) => void;
 };
 
-export function FlashExtras({ extra, baseReady, windowRow, onInstalled, ...props }: TokenizerProps & {
+export function FlashExtras({ extra, baseReady, onInstalled, ...props }: TokenizerProps & {
   extra: Extra;
   baseReady: boolean;
-  windowRow: NonNullable<ReturnType<typeof useFlashExtra>>['windowRow'];
   onInstalled: () => void;
 }) {
   const { language } = useI18n();
@@ -183,24 +182,9 @@ export function FlashExtras({ extra, baseReady, windowRow, onInstalled, ...props
     // The installer has its own catalogue and stops polling while idle.
     if (!extra.ready) void queryClient.invalidateQueries({ queryKey: ['catalogue', catalogue], exact: true });
   }, [props.recipe, extra.ready, catalogue]);
-  const refresh = useEffectEvent(onInstalled);
-  useLayoutEffect(() => {
-    if (extra.ready) return;
-    // With windowRow the installer reports transitions, not a download already finished on its first read.
-    const cache = queryClient.getQueryCache();
-    const queryKey = ['catalogue', catalogue];
-    const unsubscribe = cache.subscribe(event => {
-      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
-        event.query !== cache.find({ queryKey, exact: true })) return;
-      unsubscribe();
-      const row = queryClient.getQueryData<{ models: CatalogueModel[] }>(queryKey)?.models.find(item => item.id === model);
-      if (row?.ready && !row.installing && row.flash_extra?.id === extra.id && row.flash_extra.ready) refresh();
-    });
-    return unsubscribe;
-  }, [catalogue, model, extra.id, extra.ready]);
 
   return <fieldset disabled={props.refreshing} className="min-w-0 space-y-2 text-xs empty:hidden">
-    {!extra.ready && <AudioCppModelInstall secondary model={model} bytes={extra.missing_bytes} windowRow={windowRow}
+    {!extra.ready && <AudioCppModelInstall secondary model={model} bytes={extra.missing_bytes}
       language={language} onInstalled={onInstalled} canInstall={baseReady}
       target={{ catalogue, installPath, extra: extra.id, label: extra.id === 'hoppou_v3' ? 'HoppouAI v3' : labels.tokenizer }} />}
     {extra.id === 'hoppou_v3' && (extra.ready || extra.issue) && <label className="block">
@@ -321,7 +305,10 @@ function MusicTokenizer({ model, recipe, draft, seconds, style, lyrics, instrume
         </label>
       </div>
       <p className="text-zinc-600 dark:text-zinc-300">{labels.fragmentHint}</p>
-      <ContinuationExit onChange={onChange} issue={continuation.issue === 'libraryError' ? undefined : continuation.issue} />
+      <ContinuationExit onChange={patch => {
+        setRecording(continuation.song);
+        onChange(patch);
+      }} issue={continuation.issue === 'libraryError' ? undefined : continuation.issue} />
     </> : <>
       <div className="flex flex-wrap gap-2">
         <SecondaryButton disabled={busy || !available} onClick={() => void extract()}>{labels.extract}</SecondaryButton>
