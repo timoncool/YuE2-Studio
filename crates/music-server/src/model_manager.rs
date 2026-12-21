@@ -287,6 +287,18 @@ impl ModelManager {
         self.start(resolve_install(request)?).await
     }
 
+    pub(crate) fn audio_tokenizer(&self, transcriber: Option<&str>) -> Option<(PathBuf, u64)> {
+        let sets = crate::components::model_sets(ENGINE_ID).ok()?;
+        let (selection, missing) = resolve_audio_tokenizer(&sets, &self.root, transcriber).ok()?;
+        Some((self.root.join(selection.components.first()?.filename), missing))
+    }
+
+    pub(crate) async fn install_audio_tokenizer(&self, transcriber: Option<&str>) -> Result<DownloadJob> {
+        let sets = crate::components::model_sets(ENGINE_ID)?;
+        let (selection, _) = resolve_audio_tokenizer(&sets, &self.root, transcriber)?;
+        self.start(selection).await
+    }
+
     /// Starts the one download the manager runs at a time: a second is refused while it runs, since four connections
     /// are the whole budget of the files' host.
     async fn start(&self, mut selection: ResolvedInstall) -> Result<DownloadJob> {
@@ -661,6 +673,65 @@ struct ResolvedInstall {
     components: Vec<Component>,
     total_bytes: u64,
     already_present_bytes: u64,
+}
+
+fn resolve_audio_tokenizer(
+    sets: &crate::components::ModelSets,
+    root: &Path,
+    transcriber: Option<&str>,
+) -> Result<(ResolvedInstall, u64)> {
+    let component = |key: &str, id, kind, filename: &str| -> Result<Component> {
+        let asset = sets.asset(key)?;
+        if !matches!(asset.kind, crate::downloads::AssetKind::Model)
+            || asset.relative_path != filename
+            || asset.unzip_into.is_some()
+            || !asset.pick.is_empty()
+            || crate::components::asset_contents(asset.url).is_some()
+        {
+            bail!("invalid audio model {key}: expected the standalone file {filename}");
+        }
+        // ModelSets::asset validates the digest and registers the pin by URL identity.
+        let pin = crate::components::asset_pin(asset.url).with_context(|| format!("missing pin for {key}"))?;
+        if pin.bytes == 0 || asset.bytes != pin.bytes {
+            bail!("invalid pinned size for {key}");
+        }
+        Ok(Component { id, kind, filename: asset.relative_path, bytes: pin.bytes, sha256: pin.sha256, url: asset.url })
+    };
+    let q8 = || -> Result<_> {
+        Ok((
+            component("yue2-audio/tokenizer-q8", "tokenizer-q8", "audio-tokenizer", "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf")?,
+            component("yue2/mert-q8", "mert-q8", "transcriber-base", "MERT-v2-FullSong-Q8_0.gguf")?,
+        ))
+    };
+    let f32 = || -> Result<_> {
+        Ok((
+            component("yue2-audio/tokenizer-f32", "tokenizer-f32", "audio-tokenizer", "yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf")?,
+            component("yue2/mert-f32", "mert-f32", "transcriber-base", "MERT-v2-FullSong-F32.gguf")?,
+        ))
+    };
+    let on_disk = |file: &Component| published_component(&root.join(file.filename), file);
+    let (head, mert) = match transcriber.map(precision) {
+        Some("Q8_0") => q8()?,
+        Some("F32") => f32()?,
+        Some(other) => bail!("unsupported SheetSage precision '{other}'"),
+        None => {
+            let rank = |(head, mert): &(Component, Component)| {
+                let base = on_disk(mert);
+                (base && on_disk(head), base)
+            };
+            match (q8(), f32()) {
+                (Ok(light), Ok(full)) => if rank(&full) > rank(&light) { full } else { light },
+                (Ok(pair), Err(_)) | (Err(_), Ok(pair)) => pair,
+                (Err(light), Err(full)) => bail!("no audio tokenizer pair available: {light}; {full}"),
+            }
+        }
+    };
+    let total_bytes = head.bytes.checked_add(mert.bytes).context("audio tokenizer size overflow")?;
+    let components = vec![head, mert];
+    let missing = components.iter().filter(|file| !on_disk(file)).try_fold(0u64, |sum, file| {
+        sum.checked_add(file.bytes).context("missing audio tokenizer size overflow")
+    })?;
+    Ok((ResolvedInstall { profile_id: None, components, total_bytes, already_present_bytes: 0 }, missing))
 }
 
 fn resolve_install(request: InstallRequest) -> Result<ResolvedInstall> {
@@ -1093,6 +1164,104 @@ mod tests {
     fn an_empty_request_downloads_nothing() {
         let error = resolve_install(InstallRequest { profile_id: None, component_ids: vec![] }).expect_err("an empty request is a mistake");
         assert!(error.to_string().contains("nothing was selected"));
+    }
+
+    fn audio_catalogue() -> serde_json::Value {
+        let file = |path: &str, bytes: u64| serde_json::json!({
+            "label": path, "kind": "model", "path": path, "bytes": bytes,
+            "url": format!("https://example.invalid/{path}"), "sha256": "ab".repeat(32)
+        });
+        serde_json::json!({"files": {
+            "yue2-audio/tokenizer-q8": file("yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf", 2),
+            "yue2/mert-q8": file("MERT-v2-FullSong-Q8_0.gguf", 5),
+            "yue2-audio/tokenizer-f32": file("yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf", 3),
+            "yue2/mert-f32": file("MERT-v2-FullSong-F32.gguf", 9)
+        }})
+    }
+
+    #[test]
+    fn audio_tokenizer_rejects_missing_misnamed_or_invalid_pairs() {
+        let root = env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        let resolve = |table, transcriber| {
+            let sets = crate::components::ModelSets::fixture(ENGINE_ID, table);
+            resolve_audio_tokenizer(&sets, &root, transcriber)
+        };
+        let mut old = audio_catalogue();
+        old["files"].as_object_mut().unwrap().retain(|id, _| id.starts_with("yue2/"));
+        assert!(resolve(old, None).is_err());
+        assert!(resolve(audio_catalogue(), Some("SheetSage2-Q6_K.gguf")).is_err());
+        let q8 = Some("SheetSage2-Q8_0.gguf");
+        for (id, key, value) in [
+            ("yue2/mert-q8", "path", serde_json::json!("MERT-v2-FullSong-F32.gguf")),
+            ("yue2/mert-q8", "path", serde_json::json!("../MERT-v2-FullSong-Q8_0.gguf")),
+            ("yue2-audio/tokenizer-q8", "path", serde_json::json!("other.gguf")),
+            ("yue2-audio/tokenizer-q8", "unzip_into", serde_json::json!("runtime")),
+            ("yue2/mert-q8", "bytes", serde_json::json!(0)),
+            ("yue2/mert-q8", "bytes", serde_json::json!(u64::MAX)),
+        ] {
+            let mut table = audio_catalogue();
+            table["files"][id][key] = value;
+            assert!(resolve(table, q8).is_err(), "{id} {key}");
+        }
+    }
+
+    #[test]
+    fn audio_tokenizer_reuses_matching_mert_and_prefers_complete_pairs() {
+        let root = env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let sets = crate::components::ModelSets::fixture(ENGINE_ID, audio_catalogue());
+        let check = |transcriber, ids: [&str; 2], total, missing| {
+            let (selection, pending) = resolve_audio_tokenizer(&sets, &root, transcriber).unwrap();
+            assert_eq!(selection.profile_id, None);
+            assert_eq!((selection.total_bytes, pending), (total, missing));
+            assert_eq!(selection.components.iter().map(|file| file.id).collect::<Vec<_>>(), ids);
+            for file in &selection.components {
+                assert_eq!(crate::components::asset_pin(file.url).unwrap().sha256, file.sha256);
+            }
+        };
+        let light = ["tokenizer-q8", "mert-q8"];
+        let full = ["tokenizer-f32", "mert-f32"];
+        check(None, light, 7, 7);
+        check(Some("SheetSage2-F32.gguf"), full, 12, 12);
+        sized_fixture(root.join("MERT-v2-FullSong-F32.gguf"), 9);
+        check(None, full, 12, 3);
+        check(Some("SheetSage2-Q8_0.gguf"), light, 7, 7);
+        let head = root.join("yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf");
+        sized_fixture(head.clone(), 2);
+        check(None, full, 12, 3);
+        sized_fixture(root.join("MERT-v2-FullSong-Q8_0.gguf"), 5);
+        check(None, light, 7, 2);
+        sized_fixture(head, 3);
+        check(None, full, 12, 0);
+        sized_fixture(root.join("yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf"), 2);
+        check(None, light, 7, 0);
+        assert!(!components().iter().any(|file| file.kind == "audio-tokenizer"));
+        assert!(resolve_install(InstallRequest {
+            profile_id: None, component_ids: vec!["backbone-q8".into(), "vae-f32".into(), "tokenizer-q8".into()],
+        }).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn audio_tokenizer_cannot_replace_a_running_download() {
+        let root = env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        let sets = crate::components::ModelSets::fixture(ENGINE_ID, audio_catalogue());
+        let (selection, _) = resolve_audio_tokenizer(&sets, &root, None).unwrap();
+        let active = DownloadJob {
+            id: "existing".into(), profile_id: Some("light".into()), component_ids: profile_components("light"),
+            status: DownloadStatus::Downloading, downloaded_bytes: 1, total_bytes: 10, error: None,
+        };
+        let manager = ModelManager {
+            root: root.clone(),
+            state_path: root.join("state.json"),
+            http: reqwest::Client::new(),
+            state: Arc::new(RwLock::new(PersistentState { active: Some(active) })),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            hub: Arc::default(),
+        };
+        assert!(manager.start(selection).await.unwrap_err().to_string().contains("already running"));
+        assert_eq!(manager.download_job("existing").await.unwrap().profile_id.as_deref(), Some("light"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
