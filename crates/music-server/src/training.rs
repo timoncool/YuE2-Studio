@@ -418,6 +418,12 @@ pub struct TrainerIdentity {
 }
 
 impl TrainerIdentity {
+    fn check_resume_format(&self) -> Result<()> {
+        anyhow::ensure!(self.optimizer_format == YUE2_STATE_FORMAT && self.weights_revision == yue_train::WEIGHTS_REVISION,
+            "This checkpoint needs its original YuE2 training base and optimizer format.");
+        Ok(())
+    }
+
     /// Resolve the package from the saved version, not from the current GPU:
     /// the selected CUDA build can change between stages.
     fn builtin_package(&self) -> Option<BuiltinPackage> {
@@ -1065,12 +1071,29 @@ fn joint_checkpoint_paths(mut stage: yue_train::TrainingStage) -> Result<yue_tra
 struct TrainerFailure {
     file_error: Option<String>,
     preparation_error: Option<String>,
+    device_memory_error: Option<String>,
     summary: String,
     ort_cuda_unavailable: bool,
     panic_detail_pending: bool,
 }
 
 impl TrainerFailure {
+    fn is_device_memory_error(line: &str) -> bool {
+        let lower = line.to_ascii_lowercase();
+        [
+            "cuda out of memory", "cuda error: out of memory", "cuda_error_out_of_memory",
+            "block workspace allocation failed", "device tape backend allocation failed",
+        ].iter().any(|reason| lower.contains(*reason))
+    }
+
+    fn observe_joint(&mut self, line: &str) {
+        if Self::is_device_memory_error(line) {
+            self.device_memory_error.get_or_insert_with(|| line.to_owned());
+        } else {
+            self.observe(line);
+        }
+    }
+
     fn observe_rvc(&mut self, line: &str) {
         // rvc-core registers CUDA followed by CPU for the ONNX feature
         // extractors. ort rc.13 logs a recoverable registration failure at
@@ -1117,7 +1140,7 @@ impl TrainerFailure {
     }
 
     fn message(self) -> String {
-        [self.file_error, self.preparation_error, Some(self.summary)]
+        [self.file_error, self.preparation_error, self.device_memory_error, Some(self.summary)]
             .into_iter()
             .flatten()
             .filter(|detail| !detail.is_empty())
@@ -1269,10 +1292,8 @@ impl Training {
     async fn select_trainer(&self, id: Option<&str>, saved: Option<&TrainerIdentity>, continuing: bool) -> Result<(PathBuf, TrainerIdentity)> {
         anyhow::ensure!(id.is_none() || (!continuing && saved.is_none()),
             "The trainer for a checkpoint cannot be overridden.");
-        if let Some(saved) = saved
-            && (saved.optimizer_format != YUE2_STATE_FORMAT || saved.weights_revision != yue_train::WEIGHTS_REVISION)
-        {
-            bail!("This checkpoint needs its original YuE2 training base and optimizer format.");
+        if let Some(saved) = saved {
+            saved.check_resume_format()?;
         }
         let requested = saved.map(|identity| identity.id.as_str()).or(id);
         if is_catalogue_trainer(requested) {
@@ -2550,23 +2571,53 @@ impl Training {
                 && run.stage.as_deref() == Some("train") && !run.recipe.low_vram,
             "Only a failed YuE2 training step can be retried in low VRAM mode."
         );
-        let error = run.error.as_deref().context("Missing training failure.")?.to_ascii_lowercase();
-        anyhow::ensure!([
-            "cuda out of memory", "cuda_error_out_of_memory", "block workspace allocation failed",
-            "device tape backend allocation failed",
-        ].iter().any(|reason| error.contains(*reason)), "The trainer did not report a GPU memory shortage.");
+        anyhow::ensure!(run.error.as_deref().is_some_and(TrainerFailure::is_device_memory_error),
+            "The trainer did not report a GPU memory shortage.");
         let mut recipe = run.recipe.clone();
         recipe.low_vram = true;
-        packages.check_planner_memory(run.trainer.as_ref().context("Missing trainer identity.")?, &recipe.base)?;
+        let trainer = run.trainer.as_ref().context("Missing trainer identity.")?;
+        trainer.check_resume_format()?;
+        packages.check_planner_memory(trainer, &recipe.base)?;
+
+        // Flattening the extra fields requires JSON objects, not positional arrays.
+        #[derive(Deserialize)]
+        struct PreparedDataset {
+            items: Vec<PreparedItem>,
+            #[serde(flatten)]
+            _other: std::collections::HashMap<String, serde::de::IgnoredAny>,
+        }
+        #[derive(Deserialize)]
+        struct PreparedItem {
+            latent_file: PathBuf,
+            #[serde(flatten)]
+            _other: std::collections::HashMap<String, serde::de::IgnoredAny>,
+        }
+
         let dir = self.run_dir(&run.id)?;
-        let dataset = dir.join("prepared").join("dataset.json");
+        let prepared = dir.join("prepared");
+        let dataset = prepared.join("dataset.json");
         anyhow::ensure!(dataset.is_file(), refusal("prepared_gone"));
-        let manifest: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(dataset)?))?;
-        anyhow::ensure!(manifest.is_object(), "Invalid prepared dataset.");
+        let root = prepared.canonicalize()?;
+        let dataset = dataset.canonicalize()?;
+        anyhow::ensure!(dataset.starts_with(&root), "The dataset manifest is outside the prepared directory.");
+        let manifest: PreparedDataset = serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(&dataset)?))?;
+        anyhow::ensure!(!manifest.items.is_empty(), "The prepared dataset has no songs.");
+        let mut names = std::collections::HashSet::new();
+        for item in &manifest.items {
+            let name = &item.latent_file;
+            anyhow::ensure!(!name.as_os_str().is_empty() && name.components().all(|part| matches!(part, std::path::Component::Normal(_))),
+                "Invalid prepared latent file name.");
+            anyhow::ensure!(names.insert(name), "Duplicate prepared latent file name.");
+            let file = prepared.join(name).canonicalize()?;
+            anyhow::ensure!(file.starts_with(&root) && file != dataset, "Invalid prepared latent file path.");
+            let info = file.metadata()?;
+            anyhow::ensure!(info.is_file() && info.len() > 0, "The prepared latent file is not a nonempty file.");
+        }
         let point = yue_train::resume_point(&dir);
         anyhow::ensure!(
             recipe.steps > 0 && run.steps.iter().all(|record| record.step < recipe.steps)
-                && point.as_ref().is_none_or(|(step, _)| *step < recipe.steps),
+                && point.as_ref().is_none_or(|(step, _)| *step < recipe.steps)
+                && yue_train::checkpoints(&dir).iter().all(|checkpoint| checkpoint.step < recipe.steps),
             "The run has already reached its target."
         );
         Ok((recipe, point))
@@ -2950,6 +3001,8 @@ impl Training {
                                 self.f32_path.store(true, std::sync::atomic::Ordering::Relaxed);
                             } else if stage.id == crate::rvc_burn::STAGE {
                                 failure.observe_rvc(&line);
+                            } else if stage.id == "train" && stage.args.first().is_some_and(|arg| arg == "yue2-joint-train") {
+                                failure.observe_joint(&line);
                             } else {
                                 failure.observe(&line);
                             }
@@ -3451,8 +3504,9 @@ mod tests {
         run.status = RunStatus::Failed;
         run.stage = Some("train".into());
         run.error = Some("train stopped: CUDA out of memory".into());
-        fs::create_dir_all(dir.join("prepared")).unwrap();
-        fs::write(dir.join("prepared/dataset.json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("prepared/payload")).unwrap();
+        fs::write(dir.join("prepared/payload/item_0.f32"), b"prepared clip").unwrap();
+        fs::write(dir.join("prepared/dataset.json"), br#"{"schema_version":1,"items":[{"latent_file":"payload/item_0.f32"}]}"#).unwrap();
         (run, dir)
     }
 
@@ -3502,6 +3556,29 @@ mod tests {
     }
 
     #[test]
+    fn cached_retry_keeps_joint_memory_diagnostics_through_the_failure_summary() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (mut run, _) = cached_failure(&training);
+        let summary = "ace-train yue2-joint-train: training failed";
+        for diagnostic in ["CUDA out of memory", "CUDA error: out of memory", "CUDA_ERROR_OUT_OF_MEMORY",
+            "block workspace allocation failed", "device tape backend allocation failed"] {
+            let mut failure = TrainerFailure::default();
+            failure.observe_joint(diagnostic);
+            failure.observe_joint(summary);
+            let message = failure.message();
+            assert_eq!(message, format!("{diagnostic} | {summary}"));
+            run.error = Some(format!("train stopped (exit code: 1): {message}"));
+            assert!(training.cached_retry_plan(&run, MEMORY_PACKAGES).is_ok());
+        }
+        let mut failure = TrainerFailure::default();
+        failure.observe_joint("host tape backend allocation failed");
+        failure.observe_joint(summary);
+        run.error = Some(failure.message());
+        assert!(training.cached_retry_plan(&run, MEMORY_PACKAGES).is_err());
+    }
+
+    #[test]
     fn cached_retry_requires_a_failed_native_train_and_device_memory_error() {
         let root = tempfile::tempdir().unwrap();
         let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
@@ -3525,8 +3602,84 @@ mod tests {
         assert!(!ready(&Run { install_error: Some(VoiceInstallError { code: "install".into(), error: "CUDA out of memory".into() }), ..run.clone() }));
         assert!(!ready(&Run { trainer: None, ..run.clone() }));
         assert!(!ready(&Run { trainer: Some(memory_identity(NATIVE_TRAINER_VERSION)), ..run.clone() }));
+        let current = memory_identity(MEMORY_PACKAGES.current);
+        for trainer in [
+            TrainerIdentity { optimizer_format: "incompatible".into(), ..current.clone() },
+            TrainerIdentity { weights_revision: "other".into(), ..current },
+        ] {
+            assert!(!ready(&Run { trainer: Some(trainer), ..run.clone() }));
+        }
         run.recipe.low_vram = true;
         assert!(!ready(&run));
+    }
+
+    #[test]
+    fn cached_retry_rejects_complete_target_exports_even_without_a_usable_target_state() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (run, dir) = cached_failure(&training);
+        let ready = || training.cached_retry_plan(&run, MEMORY_PACKAGES).is_ok();
+        let target = dir.join("output-2/checkpoint-step75");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("native-ar.safetensors"), b"ar").unwrap();
+        assert!(ready());
+        fs::write(target.join("native-nar.safetensors"), b"nar").unwrap();
+        assert!(!ready());
+        let earlier = dir.join("output/checkpoint-step25");
+        fs::create_dir_all(&earlier).unwrap();
+        fs::write(earlier.join("optimizer.resume"), include_bytes!("../../music-engine/tests/fixtures/optimizer-v1.resume")).unwrap();
+        fs::write(target.join("optimizer.resume"), b"truncated").unwrap();
+        assert!(!ready());
+    }
+
+    #[test]
+    fn cached_retry_requires_each_items_own_nonempty_local_latent_file() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), crate::PRIMARY_MUSIC_ENGINE_ID);
+        let (run, dir) = cached_failure(&training);
+        let prepared = dir.join("prepared");
+        let dataset = prepared.join("dataset.json");
+        let ready = || training.cached_retry_plan(&run, MEMORY_PACKAGES).is_ok();
+        let second = prepared.join("payload/item_1.f32");
+        fs::write(&second, b"").unwrap();
+        fs::write(&dataset, br#"{"schema_version":1,"items":[
+            {"latent_file":"payload/item_0.f32","style":"../run.json"},
+            {"latent_file":"payload/item_1.f32","lyrics":"not a path"}
+        ]}"#).unwrap();
+        assert!(!ready());
+        fs::write(&second, b"second clip").unwrap();
+        assert!(ready());
+        fs::remove_file(&second).unwrap();
+        assert!(!ready());
+
+        for invalid in [
+            r#"{"bogus":[{"name":"payload/item_0.f32"}]}"#,
+            r#"[[{"latent_file":"payload/item_0.f32"}]]"#,
+            r#"{"items":[["payload/item_0.f32"]]}"#,
+            r#"{"items":[]}"#,
+            r#"{"items":[{"style":"payload/item_0.f32"}]}"#,
+            r#"{"items":[{"latent_file":"missing.f32","lyrics":"payload/item_0.f32"}]}"#,
+            r#"{"items":[{"latent_file":""}]}"#,
+            r#"{"items":[{"latent_file":"payload"}]}"#,
+            r#"{"items":[{"latent_file":"dataset.json"}]}"#,
+            r#"{"items":[{"latent_file":"../run.json"}]}"#,
+            r#"{"items":[{"latent_file":"payload/../payload/item_0.f32"}]}"#,
+            r#"{"items":[{"latent_file":"missing","latent_file":"payload/item_0.f32"}]}"#,
+            r#"{"items":[{"latent_file":"payload/item_0.f32"},{"latent_file":"payload/item_0.f32"}]}"#,
+        ] {
+            fs::write(&dataset, invalid).unwrap();
+            assert!(!ready(), "{invalid}");
+        }
+        let absolute = serde_json::json!({"items":[{"latent_file":prepared.join("payload/item_0.f32")}]});
+        fs::write(&dataset, absolute.to_string()).unwrap();
+        assert!(!ready());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("run.json"), &second).unwrap();
+            fs::write(&dataset, br#"{"items":[{"latent_file":"payload/item_1.f32"}]}"#).unwrap();
+            assert!(!ready());
+        }
     }
 
     #[test]
@@ -3545,8 +3698,15 @@ mod tests {
             assert_eq!(ready(&run), steps > 75);
         }
         let dataset = dir.join("prepared/dataset.json");
-        fs::write(&dataset, b"{").unwrap();
-        assert!(!ready(&run));
+        for invalid in [
+            "{", "{}", r#"{"description":"not a dataset"}"#, r#"{"songs":[]}"#,
+            r#"{"songs":[null]}"#, r#"{"songs":[{}]}"#, r#"{"songs":[{"path":" "}]}"#,
+            r#"{"metadata":[{"label":"not a song"}]}"#, r#"{"songs":[{"path":"missing.safetensors"}]}"#,
+            r#"{"songs":[{"path":"dataset.json"}]}"#, r#"{"songs":[{"path":"../run.json"}]}"#,
+        ] {
+            fs::write(&dataset, invalid).unwrap();
+            assert!(!ready(&run), "{invalid}");
+        }
         fs::remove_file(dataset).unwrap();
         assert!(!ready(&run));
     }
