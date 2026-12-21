@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ErrorNote } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
-import { SoundSource } from './kit/SoundSource';
-import { LibrarySongPicker } from './LibrarySongPicker';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 
 export const mulaCoverTitle = (language: string) => (strings[language as keyof typeof strings] ?? strings.en).original;
 
@@ -29,6 +28,10 @@ type Props = {
 export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, controlClassName }: Props) {
   const { language } = useI18n();
   const text = strings[language];
+  const [localPick, setLocalPick] = useState<SoundPick | null>(null);
+  useEffect(() => {
+    if (localPick && localPick.songId !== value) setLocalPick(null);
+  }, [localPick, value]);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<{ detail: string; status?: number } | null>(null);
 
@@ -53,8 +56,9 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
   return (
     <div className="space-y-2">
       <SoundSource place="mulacover" label={text.original} showLabel={false}
-        value={value ? { songId: value, title: '', origin: 'library' } : null}
+        value={localPick?.songId === value ? localPick : value ? { songId: value, title: '', origin: 'library' } : null}
         onChange={pick => {
+          setLocalPick(pick?.origin === 'library' ? null : pick);
           const score = pick?.song?.generationParams?.abc;
           onChange(pick?.songId ?? '', typeof score === 'string' ? score : '');
         }} />

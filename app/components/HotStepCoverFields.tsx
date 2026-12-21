@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
-import type { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { transcribe } from '../services/transcription';
-import { SoundSource } from './kit/SoundSource';
-import { LibrarySongPicker, useFinishedSongs } from './LibrarySongPicker';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { FieldLabel } from './kit/FieldLabel';
 
 export type HotStepCoverDraft = { original: string; abc: string };
@@ -27,20 +25,23 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
 }) {
   const { language } = useI18n();
   const text = labels[language];
-  const { songs: tracks } = useFinishedSongs();
+  const [localPick, setLocalPick] = useState<SoundPick | null>(null);
+  useEffect(() => {
+    if (localPick && localPick.songId !== draft.original) setLocalPick(null);
+  }, [localPick, draft.original]);
   const active = useRef<AbortController | null>(null);
   const [listening, setListening] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   useEffect(() => () => active.current?.abort(), [draft.original]);
 
-  const choose = (original: string) => {
+  const choose = (pick: SoundPick | null) => {
     active.current?.abort();
     setListening(false);
     setError(null);
-    const track = tracks.find(song => song.id === original);
-    const savedAbc = (track?.generationParams as Song['generationParams'] & { abc?: string } | undefined)?.abc;
-    onChange({ original, abc: typeof savedAbc === 'string' ? savedAbc : '' });
+    setLocalPick(pick?.origin === 'library' ? null : pick);
+    const savedAbc = pick?.song?.generationParams?.abc;
+    onChange({ original: pick?.songId ?? '', abc: typeof savedAbc === 'string' ? savedAbc : '' });
   };
   const hear = async () => {
     const run = new AbortController();
@@ -82,7 +83,8 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
 
   return <div className="space-y-2">
     <SoundSource place="hotstep-cover" label={text.original} showLabel={false}
-      value={draft.original ? { songId: draft.original, title: '', origin: 'library' } : null} onChange={pick => choose(pick?.songId ?? '')} />
+      value={localPick?.songId === draft.original ? localPick
+        : draft.original ? { songId: draft.original, title: '', origin: 'library' } : null} onChange={choose} />
     <button type="button" disabled={!draft.original || listening} className="text-xs underline disabled:opacity-50"
       onClick={() => void hear()}>{listening ? text.listening : text.transcribe}</button>
     <label className="grid">
