@@ -6315,6 +6315,184 @@ it('restores HOT-Step ACE-Step Turbo with text generation and its saved settings
   expect(sent.at(-1)?.cover_of).toBeUndefined();
 });
 
+describe('Flash composition without playback', () => {
+  const model = 'flash-compose';
+  const abc = 'X:1\nK:C\nCDEF|';
+  const stream = nightRecipe.fields[0];
+  const score = { key: 'generate_score', type: 'boolean', default: true, label: { en: 'Generate score' } };
+  const plugin = { key: 'flash_solver', type: 'select', group: 'flash_plugins', label: { en: 'Solver' },
+    options: ['native', 'custom'], default: 'native' };
+
+  async function renderFlash(engine: 'hotstep' | 'audio.cpp' | 'acemusic-cpp', options: {
+    runtime?: string; ready?: boolean; savedScore?: string; plugins?: boolean; stream?: boolean;
+    offlineConflict?: boolean;
+  } = {}) {
+    const audio = engine === 'audio.cpp';
+    const recipe = { ...nightNative, family: 'ace_music', abc: audio,
+      adapter_runtime: options.runtime ?? (audio ? undefined : 'flash-server'),
+      fields: [...nightNative.fields, ...(options.stream === false ? [] : [stream]),
+        { key: 'redo', type: 'boolean', default: true, label: { en: 'Redo' } },
+        ...(options.offlineConflict ? [
+          { key: 'stage_release', type: 'boolean', default: false, label: { en: 'Release' }, when: { stream: false } },
+          { key: 'pipeline_overlap', type: 'select', default: 'off', options: ['off', 'on'],
+            label: { en: 'Overlap' }, when: { stream: false } },
+        ] : []),
+        ...(audio ? [score] : options.plugins === false ? [] : [plugin])] };
+    const profile = { id: model, recipe, ready: options.ready !== false, missing: [], adapters: ['soft'],
+      flash_extra: audio ? { id: 'hoppou_v3', ready: true, missing_bytes: 0 } : undefined };
+    const posts: { url: string; body: { model: string; stop_after: string; request: YueRequest } }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        return Response.json({ abc: 'X:2', semantic_codes: '3,4' });
+      }
+      return Response.json({ engine, engine_installed: true, [audio ? 'models' : 'profiles']: [profile] });
+    }));
+    const music_source = audio ? { kind: 'audio_cpp', model } : { kind: 'native', engine, model };
+    const song = { title: 'Take', ditModel: engine, style: 'funk', lyrics: 'Sunrise',
+      generationParams: { music_source, recipe, seed: 42, duration_seconds: 63, abc: options.savedScore,
+        parameters: audio ? { hoppou_v3_scale: 0.4,
+          ...(options.offlineConflict ? { stage_release: true, pipeline_overlap: 'on' } : {}),
+        } : { adapter: 'soft', adapter_scale: 0.6, flash_solver: 'custom' } },
+    } as Song;
+    const onGenerateFlashStream = vi.fn();
+    const render = (queueBusy: boolean) => act(() => root.render(panel({ musicEngine: engine, queueBusy,
+      initialData: { song, timestamp: 1 }, onGenerateFlashStream })));
+    render(false);
+    await flush();
+    return { posts, onGenerateFlashStream, render, music_source };
+  }
+
+  it.each([
+    ['hotstep', { runtime: 'flash-corpus' }], ['hotstep', { plugins: false }],
+    ['hotstep', { ready: false }], ['audio.cpp', { stream: false }], ['acemusic-cpp', {}],
+  ] as const)('does not offer composition for unsupported or unavailable %s %j', async (engine, options) => {
+    await renderFlash(engine, options);
+    expect(buttonNamed('Get codes')).toBeUndefined();
+    expect(buttonNamed('Score only')).toBeUndefined();
+  });
+
+  it('blocks composition on a paused engine even with a ready profile', async () => {
+    enginePaused = true;
+    const { posts, render } = await renderFlash('audio.cpp');
+    expect(buttonNamed('Score only')!.disabled).toBe(true);
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    enginePaused = false;
+    render(false);
+    expect(buttonNamed('Get codes')!.disabled).toBe(false);
+    expect(posts).toHaveLength(0);
+  });
+
+  it('validates hidden offline settings without blocking a valid streamed Create', async () => {
+    const { posts, onGenerateFlashStream } = await renderFlash('audio.cpp', { offlineConflict: true });
+    expect(buttonNamed('Score only')!.disabled).toBe(true);
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    click(buttonNamed('create')!);
+    expect(onGenerateFlashStream).toHaveBeenCalledOnce();
+    const { parameters } = onGenerateFlashStream.mock.calls[0][0];
+    expect(parameters.stream).toBe(true);
+    expect(parameters).not.toHaveProperty('stage_release');
+    expect(parameters).not.toHaveProperty('pipeline_overlap');
+    expect(posts).toHaveLength(0);
+  });
+
+  it('limits normalized Flash text by UTF-8 bytes and ignores muted lyrics', async () => {
+    const { posts } = await renderFlash('hotstep');
+    const style = field('textarea[data-create-field="style"]')!;
+    const lyrics = field('textarea[data-create-field="lyrics"]')!;
+    const caption = 'я'.repeat(2048);
+    const verse = 'я'.repeat(8192);
+    type(style, caption + 'a');
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    type(style, ' ' + caption + ', ');
+    type(lyrics, ' ' + verse + ' ');
+    expect(buttonNamed('Get codes')!.disabled).toBe(false);
+    type(lyrics, verse + 'a');
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    click(instrumentalSwitch()!);
+    click(buttonNamed('Get codes')!);
+    await flush();
+    expect(posts[0].body.request).toMatchObject({ style: caption, lyrics: '', instrumental_only: true });
+  });
+
+  it('uses the current HOT-Step draft offline without changing subsequent streamed Create', async () => {
+    const { posts, render, music_source, onGenerateFlashStream } = await renderFlash('hotstep');
+    expect(buttonNamed('Score only')).toBeUndefined();
+    render(true);
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    render(false);
+    const style = field('textarea[data-create-field="style"]')!;
+    type(style, ' ');
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    type(style, '  new funk, ');
+    click(instrumentalSwitch()!);
+    expect(posts).toHaveLength(0);
+    click(buttonNamed('Get codes')!);
+    await flush();
+    const parameters = { adapter: 'soft', adapter_scale: 0.6, flash_solver: 'custom', stream: false };
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ url: '/v1/music/recipes/hotstep/compose', body: { model, stop_after: 'semantic',
+      request: { music_source, style: 'new funk', lyrics: '', instrumental_only: true, seed: 42, duration_seconds: 63 } } });
+    expect(posts[0].body.request.parameters).toEqual(parameters);
+    expect(sent).toHaveLength(0);
+    expect(onGenerateFlashStream).not.toHaveBeenCalled();
+    click(buttonNamed('create')!);
+    expect(onGenerateFlashStream).toHaveBeenCalledExactlyOnceWith({
+      ...posts[0].body.request, parameters: { ...parameters, stream: true, redo: true },
+    });
+  });
+
+  const maxScore = 'K:C\nz|%a' + 'я'.repeat(16380);
+  it.each([
+    ['missing key', 'X:1\nCDEF|'],
+    ['empty key', 'K: % C\nCDEF|'],
+    ['incomplete bar', 'CDEF|\nK:C\nCDEF % |'],
+    ['annotations only', 'K:C\nw: ABC|\n"Am"!accent!+C+[K:G]|'],
+    ['opening marker', abc + '<abc>'],
+    ['closing marker', abc + '</abc>'],
+    ['control marker', abc + '<|'],
+    ['null byte', abc + '\0'],
+    ['oversized UTF-8', maxScore + 'a'],
+  ])('blocks active Flash ABC with %s but ignores it when disabled', async (_, savedScore) => {
+    const { posts } = await renderFlash('audio.cpp', { savedScore });
+    expect(buttonNamed('Get codes')!.disabled).toBe(true);
+    expect(buttonNamed('Score only')).toBeUndefined();
+    click(buttonNamed('Get codes')!);
+    expect(posts).toHaveLength(0);
+    click(host.querySelector('[role="switch"][aria-label="Use the saved score (ABC)"]')!);
+    expect(buttonNamed('Score only')!.disabled).toBe(false);
+    click(buttonNamed('Get codes')!);
+    await flush();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.request).not.toHaveProperty('abc');
+  });
+
+  it('accepts a complete rest bar at the Flash ABC byte limit', async () => {
+    const { posts } = await renderFlash('audio.cpp', { savedScore: maxScore });
+    click(buttonNamed('Get codes')!);
+    await flush();
+    expect(posts[0].body.request.abc).toBe(maxScore);
+  });
+
+  it('uses only active saved ABC and allows audio.cpp score generation when enabled', async () => {
+    const { posts, music_source, onGenerateFlashStream } = await renderFlash('audio.cpp', { savedScore: abc });
+    expect(buttonNamed('Score only')).toBeUndefined();
+    click(buttonNamed('Get codes')!);
+    await flush();
+    expect(posts[0]).toMatchObject({ url: '/v1/music/recipes/audio.cpp/compose', body: { model, stop_after: 'semantic',
+      request: { music_source, abc, lyrics: 'Sunrise', parameters: { hoppou_v3_scale: 0.4, stream: false } } } });
+    click(host.querySelector('[role="switch"][aria-label="Use the saved score (ABC)"]')!);
+    click(buttonNamed('Score only')!);
+    await flush();
+    expect(posts[1].body).toMatchObject({ stop_after: 'abc', request: { parameters: { generate_score: true } } });
+    expect(posts[1].body.request).not.toHaveProperty('abc');
+    click(host.querySelector('[role="switch"][aria-label="Generate score"]')!);
+    expect(buttonNamed('Score only')).toBeUndefined();
+    expect(sent).toHaveLength(0);
+    expect(onGenerateFlashStream).not.toHaveBeenCalled();
+  });
+});
+
 describe('optional HOT-Step Flash hiss reduction', () => {
   const catalogue = '/v1/music/native/hotstep/profiles';
   const model = 'ace-flash';

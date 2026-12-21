@@ -120,6 +120,7 @@ import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
 import { durationLabels, FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
 import { AudioYueCodes, audioYueCodesError } from './AudioYueCodes';
+import { FlashCompose } from './FlashCompose';
 import { ContinuationExit, FlashExtras, useFlashContinuation, useFlashExtra } from './FlashExtras';
 import { flashExtras } from '../i18n/flashExtras';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
@@ -259,6 +260,36 @@ const WORD_CHARACTER = /^[\p{L}\p{M}\p{N}'’]$/u;
 
 /** The style as it is sent: a trigger's comma with nothing after it goes. */
 const finishedStyle = (text: string) => text.trim().replace(/,$/, '').trimEnd();
+
+function validFlashScore(score: string, encoder: TextEncoder) {
+  if (encoder.encode(score).byteLength > 32768 || /\0|<\||<\/?abc>/.test(score)) return false;
+  let hasKey = false;
+  for (const raw of score.split('\n')) {
+    const line = raw.split('%', 1)[0].trim();
+    if (!hasKey) {
+      hasKey = line.startsWith('K:') && Boolean(line.slice(2).trim());
+      continue;
+    }
+    if (/^[A-Za-z]:/.test(line)) continue;
+    // The Flash server counts a complete bar on one line, outside annotations and inline fields.
+    let annotationEnd = '';
+    let hasNoteOrRest = false;
+    for (let i = 0; i < line.length; i++) {
+      const symbol = line[i];
+      if (annotationEnd) {
+        if (symbol === '\\') i++;
+        else if (symbol === annotationEnd) annotationEnd = '';
+      } else if (symbol === '"' || symbol === '!' || symbol === '+') {
+        annotationEnd = symbol;
+      } else if (symbol === '[' && line[i + 2] === ':' && /[A-Za-z]/.test(line[i + 1])) {
+        annotationEnd = ']';
+      } else if (/[A-Ga-gzZxX]/.test(symbol)) {
+        hasNoteOrRest = true;
+      } else if (symbol === '|' && hasNoteOrRest) return true;
+    }
+  }
+  return false;
+}
 const SEMANTIC_CODES_PER_SECOND = 25;
 const AUDIO_CPP_YUE_DEFAULT_SECONDS = 30;
 const MAX_DURATION_SECONDS = 600;
@@ -736,7 +767,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
   const parameters = recipe && recipeParameters(recipe, recipeDraft);
   const continuation = useFlashContinuation(nativeEngine, native, flash, parameters);
   const recipeAutoDuration = parameters?.auto_duration === true;
-  const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, native.profile?.adapters ?? []) : [];
+  const recipeAdapters = native.profile?.adapters ?? [];
+  const invalidRecipeFields = recipe && parameters ? invalidFields(recipe, parameters, recipeAdapters) : [];
   const recipeInstall = recipe && (nativeEngine === 'hotstep' || managedRecipe(nativeEngine)) && modelInstallPath(nativeEngine, native.profile?.install_path);
   const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
   const filter = nativeEngine === 'hotstep' && recipe?.family === 'ace_music' && native.profile?.installable === true
@@ -3538,6 +3570,95 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     fields.forEach(element => element.setAttribute('aria-invalid', 'true'));
     return () => fields.forEach(element => element.removeAttribute('aria-invalid'));
   }, [openIssue]);
+  const buildNativeRequest = (requestParameters = parameters): YueRequest | null => {
+    if (!nativeEngine || !native.profile) return null;
+    const aceAdapterOptions = aceEngine
+      ? enabledNativeAdapters.map(adapter => ({ name: adapter.id, scale: adapter.scales.dit ?? 1 }))
+      : [];
+    const miniMaxAdapterOptions = miniMaxEngine
+      ? enabledNativeAdapters.map(adapter => ({ name: adapter.id, lm_scale: adapter.scales.lm ?? 0, dit_scale: adapter.scales.dit ?? 0 }))
+      : [];
+    const caption = finishedStyle(style);
+    const aceTriggers = aceAdapterOptions.flatMap(adapter => {
+      const trigger = installedNativeAdapters.find(installed => installed.id === adapter.name)?.trigger?.trim();
+      return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
+    });
+    const plan = audioPlanning ? samplingFrom(audioAbcSampling) : undefined;
+    const performance = audioPerformance ? samplingFrom(audioSemanticSampling) : undefined;
+    const settings = nativeGenerationSettings(nativeEngine, recipe ? {
+      duration_seconds: recipeAutoDuration ? undefined : native.settings.duration_seconds,
+      seed: native.settings.seed, output_format: native.settings.output_format,
+      } : (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings, dualGuidance);
+    return {
+      music_source: nativeEngine === 'audio.cpp'
+        ? { kind: 'audio_cpp', model: native.profile.id }
+        : { kind: 'native', engine: nativeEngine, model: native.profile.id },
+      style: miDasheng ? scene.caption || scene.music : (vevo2 || soulx) ? '' : [...new Set(aceTriggers), caption].filter(Boolean).join(', ')
+        + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
+      lyrics: miDasheng ? scene.speech_text.trim() : (recipe && (!recipe.lyrics || skipRecipeVocals)) || miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
+      ...(recipe?.lyrics && skipRecipeVocals ? { instrumental_only: true } : {}),
+      ...(name.trim() ? { title: name.trim() } : {}),
+      ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
+      ...(miDasheng ? { midasheng: scene } : {}),
+      ...(magenta ? { magenta: magentaOptions } : {}),
+      ...(recipe ? { parameters: hoppou?.ready && !hoppou.issue && hoppou.scale > 0
+        ? { ...requestParameters, hoppou_v3_scale: hoppou.scale }
+        : continuation?.patch ? { ...requestParameters, ...continuation.patch } : requestParameters,
+        ...(recipe.abc && abc.trim() && abc !== inactiveScore ? {
+        abc: abc.trim(), ...(scoreCover && 'songId' in scoreCover ? { cover_of: scoreCover.songId } : {}),
+      } : {}) } : {}),
+      ...(heartMuLa ? { heartmula: heartMuLaOptions(heartSettings) } : {}),
+      ...((hotstep || mulaCover) ? { cover_of: mulaCoverDraft.original } : {}),
+      ...(hotstep ? { abc: mulaCoverDraft.abc } : {}),
+      ...(packedYue ? {
+        ...(abc.trim() && effectiveCot !== 'off' ? { abc: abc.trim() } : {}),
+        cot: effectiveCot,
+        ...(packedTokens ? { semantic_tokens: packedTokens } : {}),
+        ...(plan ? { abc_sampling: plan } : {}),
+        ...(performance ? { semantic_sampling: performance } : {}),
+        ...(hotstepYue ? { semantic_sampling: samplingFrom(semanticSampling) } : {}),
+      } : {}),
+      ...(stableAudio ? { stable_audio: stableAudioOptions(stableSettings) } : {}),
+      ...(hotstepSa3 ? { hotstep_sa3: hotstepSa3Draft } : {}),
+      ...(hotstepHeart ? { hotstep_heartmula: hotstepHeartDraft } : {}),
+      ...(vevo2 ? { vevo2: vevoReferences } : {}),
+      ...(soulx ? { soulx: soulxConversion ? { reference_song_id: soulxInputs.reference_song_id, source_song_id: soulxInputs.source_song_id } : { reference_song_id: soulxInputs.reference_song_id, reference_metadata: soulxInputs.reference_metadata, target_metadata: soulxInputs.target_metadata, control: soulxInputs.control } } : {}),
+      ...settings,
+      ...(audioComplete ? {
+        duration_seconds: packedTokens.split(',').length / SEMANTIC_CODES_PER_SECOND,
+        parameters: { ...settings.parameters, semantic_mode: 'complete' },
+      } : {}),
+      ...(hotstepYue && planFollowTags && !tagBlock ? {
+        parameters: { ...settings.parameters, plan_follow_tags: true },
+      } : {}),
+      ...(miniMaxAdapterOptions.length || mmChosenComponents ? { minimax: { ...settings.minimax, ...(miniMaxAdapterOptions.length ? { adapters: miniMaxAdapterOptions } : {}), ...(mmChosenComponents ? { components: mmChosenComponents } : {}) } } : {}),
+      ...(aceEngine && aceOptions ? {
+        ace: { ...aceStudioFields(aceStudio, ditKind(effectiveAceDit), aceTask.task),
+          ...(aceBaseTask ? { synth_model: effectiveAceDit } : {}),
+          ...(!aceStudio.vocal_language && scriptLanguage(lyrics) ? { vocal_language: scriptLanguage(lyrics) } : {}), ...settings.ace, ...aceOptions, ...(aceAdapterOptions.length ? { adapters: aceAdapterOptions } : {}) },
+      } : {}),
+    };
+  };
+  const composeEngine = recipe?.family === 'ace_music' && recipe.adapter_runtime !== 'flash-corpus'
+    && recipe.fields.some(field => field.key === 'stream' && field.type === 'boolean')
+    && ((nativeEngine === 'hotstep' && recipe.adapter_runtime === 'flash-server'
+      && recipe.fields.some(field => field.group === 'flash_plugins'))
+      || (nativeEngine === 'audio.cpp' && recipe.abc
+        && recipe.fields.some(field => field.key === 'generate_score' && field.type === 'boolean')))
+    ? nativeEngine : undefined;
+  let composeRequest: YueRequest | null = null;
+  if (composeEngine && recipe && !block && !queueBusy && !generationPaused && !enginePaused
+    && modelState === 'ready' && !scoreBusy) {
+    const offline = recipeParameters(recipe, { ...recipeDraft, stream: false });
+    if (!invalidFields(recipe, offline, recipeAdapters).length) {
+      const request = buildNativeRequest(offline);
+      const encoder = new TextEncoder();
+      if (request?.style && encoder.encode(request.style).byteLength <= 4096
+        && encoder.encode(request.lyrics).byteLength <= 16384
+        && (!request.abc || validFlashScore(request.abc, encoder))) composeRequest = request;
+    }
+  }
+
   const submit = () => {
     const reason = createBlock();
     if (reason?.kind === 'field') {
@@ -3552,73 +3673,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
     setFieldIssue(null);
     setError(null);
     if (nativeEngine) {
-      if (!native.profile) return;
-      const aceAdapterOptions = aceEngine
-        ? enabledNativeAdapters.map(adapter => ({ name: adapter.id, scale: adapter.scales.dit ?? 1 }))
-        : [];
-      const miniMaxAdapterOptions = miniMaxEngine
-        ? enabledNativeAdapters.map(adapter => ({ name: adapter.id, lm_scale: adapter.scales.lm ?? 0, dit_scale: adapter.scales.dit ?? 0 }))
-        : [];
-      const caption = finishedStyle(style);
-      const aceTriggers = aceAdapterOptions.flatMap(adapter => {
-        const trigger = installedNativeAdapters.find(installed => installed.id === adapter.name)?.trigger?.trim();
-        return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
-      });
-      const plan = audioPlanning ? samplingFrom(audioAbcSampling) : undefined;
-      const performance = audioPerformance ? samplingFrom(audioSemanticSampling) : undefined;
-      const settings = nativeGenerationSettings(nativeEngine, recipe ? {
-        duration_seconds: recipeAutoDuration ? undefined : native.settings.duration_seconds,
-        seed: native.settings.seed, output_format: native.settings.output_format,
-        } : (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings, dualGuidance);
-      generate({
-        music_source: nativeEngine === 'audio.cpp'
-          ? { kind: 'audio_cpp', model: native.profile.id }
-          : { kind: 'native', engine: nativeEngine, model: native.profile.id },
-        style: miDasheng ? scene.caption || scene.music : (vevo2 || soulx) ? '' : [...new Set(aceTriggers), caption].filter(Boolean).join(', ')
-          + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
-        lyrics: miDasheng ? scene.speech_text.trim() : (recipe && (!recipe.lyrics || skipRecipeVocals)) || miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
-        ...(recipe?.lyrics && skipRecipeVocals ? { instrumental_only: true } : {}),
-        ...(name.trim() ? { title: name.trim() } : {}),
-        ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
-        ...(miDasheng ? { midasheng: scene } : {}),
-        ...(magenta ? { magenta: magentaOptions } : {}),
-        ...(recipe ? { parameters: hoppou?.ready && !hoppou.issue && hoppou.scale > 0
-          ? { ...parameters, hoppou_v3_scale: hoppou.scale }
-          : continuation?.patch ? { ...parameters, ...continuation.patch } : parameters,
-          ...(recipe.abc && abc.trim() && abc !== inactiveScore ? {
-          abc: abc.trim(), ...(scoreCover && 'songId' in scoreCover ? { cover_of: scoreCover.songId } : {}),
-        } : {}) } : {}),
-        ...(heartMuLa ? { heartmula: heartMuLaOptions(heartSettings) } : {}),
-        ...((hotstep || mulaCover) ? { cover_of: mulaCoverDraft.original } : {}),
-        ...(hotstep ? { abc: mulaCoverDraft.abc } : {}),
-        ...(packedYue ? {
-          ...(abc.trim() && effectiveCot !== 'off' ? { abc: abc.trim() } : {}),
-          cot: effectiveCot,
-          ...(packedTokens ? { semantic_tokens: packedTokens } : {}),
-          ...(plan ? { abc_sampling: plan } : {}),
-          ...(performance ? { semantic_sampling: performance } : {}),
-          ...(hotstepYue ? { semantic_sampling: samplingFrom(semanticSampling) } : {}),
-        } : {}),
-        ...(stableAudio ? { stable_audio: stableAudioOptions(stableSettings) } : {}),
-        ...(hotstepSa3 ? { hotstep_sa3: hotstepSa3Draft } : {}),
-        ...(hotstepHeart ? { hotstep_heartmula: hotstepHeartDraft } : {}),
-        ...(vevo2 ? { vevo2: vevoReferences } : {}),
-        ...(soulx ? { soulx: soulxConversion ? { reference_song_id: soulxInputs.reference_song_id, source_song_id: soulxInputs.source_song_id } : { reference_song_id: soulxInputs.reference_song_id, reference_metadata: soulxInputs.reference_metadata, target_metadata: soulxInputs.target_metadata, control: soulxInputs.control } } : {}),
-        ...settings,
-        ...(audioComplete ? {
-          duration_seconds: packedTokens.split(',').length / SEMANTIC_CODES_PER_SECOND,
-          parameters: { ...settings.parameters, semantic_mode: 'complete' },
-        } : {}),
-        ...(hotstepYue && planFollowTags && !tagBlock ? {
-          parameters: { ...settings.parameters, plan_follow_tags: true },
-        } : {}),
-        ...(miniMaxAdapterOptions.length || mmChosenComponents ? { minimax: { ...settings.minimax, ...(miniMaxAdapterOptions.length ? { adapters: miniMaxAdapterOptions } : {}), ...(mmChosenComponents ? { components: mmChosenComponents } : {}) } } : {}),
-        ...(aceEngine && aceOptions ? {
-          ace: { ...aceStudioFields(aceStudio, ditKind(effectiveAceDit), aceTask.task),
-            ...(aceBaseTask ? { synth_model: effectiveAceDit } : {}),
-            ...(!aceStudio.vocal_language && scriptLanguage(lyrics) ? { vocal_language: scriptLanguage(lyrics) } : {}), ...settings.ace, ...aceOptions, ...(aceAdapterOptions.length ? { adapters: aceAdapterOptions } : {}) },
-        } : {}),
-      });
+      const request = buildNativeRequest();
+      if (request) generate(request);
       return;
     }
     if (cloud) {
@@ -4561,12 +4617,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onGenerate
                       bytes={filter.missing_bytes} language={language} onInstalled={native.refresh}
                       target={{ catalogue: hotstepCatalogue, installPath: recipeInstall, label: hissReduction[language], hissyfilter: true }} />}>
                   {!(flash && !recipe) && <div data-create-field="parameters">
-                  {recipe && <MusicRecipeControls recipe={recipe} draft={recipeDraft} adapters={native.profile?.adapters ?? []}
+                  {recipe && <MusicRecipeControls recipe={recipe} draft={recipeDraft} adapters={recipeAdapters}
                     separateDuration={flashDuration}
                     adapterSlots={native.profile?.adapter_slots}
                     invalid={invalidRecipeFields} control={CONTROL}
                     onChange={patch => native.setParameters(flashDuration ? { auto_duration: recipeAutoDuration, ...patch } : patch)}
                     directory={native.profile?.model_directory} onRefresh={native.refresh} />}
+                  {composeEngine && native.ready && native.profile && <FlashCompose
+                    engine={composeEngine} model={native.profile.id} language={language} request={composeRequest}
+                    canScore={composeEngine === 'audio.cpp' && parameters?.generate_score === true
+                      && (!abc.trim() || abc === inactiveScore)} />}
                   {(heartMuLa || stableAudio) && <div className="mb-3">
                     {heartMuLa && <HeartMuLaControls values={heartSettings} onChange={setHeartSettings} language={language} />}
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
