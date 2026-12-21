@@ -116,7 +116,7 @@ import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { groupRecipes, recipeKey, recipeCatalogue, managedRecipe, preferredRoute, preferredVariant, recipeParameters, reuseRecipeInputs, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
 import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipePromptExamples, RecipeScorePicker } from './MusicRecipeControls';
-import { FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
+import { durationLabels, FlashDuration, flashDurationDraft, supportsFlashDuration } from './FlashDuration';
 import { hissReduction, recipeText, savedScoreStatus, useSavedScore } from '../i18n/musicRecipes';
 import { textEditorStrings } from '../i18n/textEditor';
 import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
@@ -4314,6 +4314,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 {issueAt('cloud-model')}
               </div></Card>}
               {recipe && <RecipeAttribution recipe={recipe} />}
+              {recipe && flashDuration && parameters && <Card title={durationLabels[language].title}>
+                <FlashDuration recipe={recipe}
+                  mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
+                  seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
+                  control={CONTROL} onChange={native.setParameters}
+                  onSeconds={value => native.set('duration_seconds', value)} />
+                {issueAt('flash-duration')}
+              </Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} onCancel={cancelAcePlan} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea, true)}
@@ -5274,11 +5282,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         {queueBusy && onCancelAll && <div className="mb-2 flex justify-end">
           <SecondaryButton onClick={() => { stopForever(); onCancelAll(); }}>{t('cancelAll')}</SecondaryButton>
         </div>}
-        {recipe && flashDuration && parameters && <FlashDuration recipe={recipe}
-          mode={recipeAutoDuration ? 'auto' : parameters.duration_mode}
-          seconds={native.settings.duration_seconds ?? ''} invalid={invalidControls.includes('duration_seconds')}
-          control={CONTROL} onChange={native.setParameters}
-          onSeconds={value => native.set('duration_seconds', value)} />}
         <PickerPill className="mb-2" align="left" label={createText.intoPlaylist}
           status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : 'text-zinc-500'}`} aria-hidden />}
           value={chosenPlaylistName ?? createText.noPlaylist}>
