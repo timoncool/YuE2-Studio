@@ -87,6 +87,25 @@ try {
     }
     Write-Output 'Relative INCLUDE resolved from build directory, not caller OK'
 
+    $linked = $root.CreateSubdirectory('linked').FullName
+    $linkPath = Join-Path $linked 'nvml.h'
+    try {
+        [void][IO.File]::CreateSymbolicLink($linkPath, $header)
+    } catch {
+        if ($_.Exception.GetBaseException().HResult -notin -2147023582, -2147024891) { throw }
+        Write-Output 'SKIP symbolic link creation unavailable on this host'
+    }
+    if ([IO.File]::Exists($linkPath)) {
+        $env:INCLUDE = $linked
+        Test-NvmlCase am-server cuda13
+        [IO.File]::WriteAllText($header, '')
+        Test-NvmlCase am-server cuda12 -Reject
+        [IO.File]::WriteAllText($header, '// stub')
+        $env:INCLUDE = $missing
+        Test-NvmlCase am-server cuda13 $linked -Reject
+        Write-Output 'Existing symlink checked by target bytes, isolated symlink still rejected'
+    }
+
     $env:INCLUDE = $missing
     [IO.File]::WriteAllText((Join-Path $isolated 'cuda.h'), '// extra')
     Test-NvmlCase am-server cuda13 $isolated -Reject

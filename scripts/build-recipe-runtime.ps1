@@ -20,7 +20,13 @@ function Set-RecipeNvmlInclude($Target, $Backend, $Compiler, $BuildDirectory, $N
         if (!$directory) { continue }
         $header = [IO.Path]::GetFullPath("$directory\nvml.h", $BuildDirectory)
         if (!(Test-Path -LiteralPath $header -PathType Leaf)) { continue }
-        if ((Get-Item -LiteralPath $header -Force).Length -gt 0) { return }
+        # FileInfo.Length may describe the link, not the file the compiler opens.
+        $stream = [IO.File]::OpenRead($header)
+        try {
+            if ($stream.Length -gt 0) { return }
+        } finally {
+            $stream.Dispose()
+        }
         if ($directory -eq $toolkitInclude) {
             throw "Empty CUDA toolkit header: $header. The toolkit -I path takes precedence over INCLUDE; -NvmlIncludeDirectory cannot override it."
         }
