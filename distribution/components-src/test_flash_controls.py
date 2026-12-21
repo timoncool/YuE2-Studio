@@ -39,7 +39,9 @@ class FlashControlsTest(unittest.TestCase):
             for recipe in targets:
                 recipe.pop("auto_duration_control", None)
                 recipe.pop("duration_mode_control", None)
-                if engine == "hotstep":
+                if engine == "audio.cpp":
+                    recipe.pop("acpp_flash_score_v1", None)
+                elif engine == "hotstep":
                     recipe.pop("hot_flash_score_v1", None)
                     recipe.pop("hissyfilter_control", None)
         revisions = {"audio.cpp": "1234abcd", "hotstep": "6789abcd", "acemusic-cpp": "fedcba98"}
@@ -81,7 +83,11 @@ class FlashControlsTest(unittest.TestCase):
                         "key": "duration_mode", "type": "select", "options": ["target", "limit"],
                         "default": "target", "when": {"auto_duration": False},
                     })
-                    if engine == "hotstep":
+                    if engine == "audio.cpp":
+                        self.assertIs(recipe.pop("acpp_flash_score_v1"), True)
+                        self.assertIs(recipe["abc"], False)
+                        self.assertIn("generate_score", [field["key"] for field in recipe["fields"]])
+                    elif engine == "hotstep":
                         self.assertIs(recipe.pop("hot_flash_score_v1"), True)
                         slider = recipe.pop("hissyfilter_control")
                         self.assertEqual(slider["label"]["en"], "Hissyfilter")
@@ -94,7 +100,8 @@ class FlashControlsTest(unittest.TestCase):
 
     def test_invalid_revision_even_with_consistent_references(self):
         for engine, revision in (
-            ("audio.cpp", "a6aca20a"), ("hotstep", "d8a79c3e"), ("acemusic-cpp", "8f5717dc"),
+            ("audio.cpp", "a6aca20a"), ("audio.cpp", "ae9df7c0"),
+            ("hotstep", "d8a79c3e"), ("acemusic-cpp", "8f5717dc"),
             ("acemusic-cpp", "FEDCBA98"), ("acemusic-cpp", "fedcba980"), ("acemusic-cpp", "fedcba9"),
         ):
             with self.subTest(engine=engine, revision=revision):
@@ -169,10 +176,13 @@ class FlashControlsTest(unittest.TestCase):
             field = profile["recipe"]["fields"][0]
             roles = profile["roles"]
             file_id = next(iter(roles.values()))
-            for reserved in (
+            reserved_names = (
                 "auto_duration", "duration_mode", "natural_duration", "target_duration_sec",
                 "max_duration_sec", "duration_seconds", "hissy_strength",
-            ):
+            )
+            if engine == "audio.cpp":
+                reserved_names += ("abc", "abc_file")
+            for reserved in reserved_names:
                 for name in ("key", "wire"):
                     with self.subTest(engine=engine, name=name, reserved=reserved):
                         with patch.dict(field, {name: reserved}), self.assertRaises(ValueError):
@@ -203,6 +213,30 @@ class FlashControlsTest(unittest.TestCase):
             from_prepared = FlashControlsTest()
             from_prepared.setUp()
         self.assertEqual(from_prepared.data, self.data)
+
+    def test_audio_cpp_requires_explicit_abc_false(self):
+        recipe = self.sets["audio.cpp"][-1]["recipe"]
+        del recipe["abc"]
+        with self.assertRaises(ValueError):
+            apply_controls(self.data)
+        for value in (True, 0, 1, "false", None):
+            with self.subTest(value=value):
+                recipe["abc"] = value
+                with self.assertRaises(ValueError):
+                    apply_controls(self.data)
+
+    def test_acpp_score_flag_requires_true_and_audio_cpp(self):
+        prepared = apply_controls(self.data)
+        for engine, values in (
+            ("audio.cpp", (False, 0, 1, "true", None)),
+            ("hotstep", (True, False)),
+            ("acemusic-cpp", (True, False)),
+        ):
+            recipe = prepared["sets"][engine][-1]["recipe"]
+            for value in values:
+                with self.subTest(engine=engine, value=value):
+                    with patch.dict(recipe, {"acpp_flash_score_v1": value}), self.assertRaises(ValueError):
+                        apply_controls(prepared)
 
     def test_incompatible_existing_controls(self):
         prepared = json.dumps(apply_controls(self.data), ensure_ascii=False)

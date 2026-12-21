@@ -11,7 +11,7 @@ ENGINES = {
     "hotstep": ("flash", "hotstep", 3),
     "acemusic-cpp": ("synth", "acemusic-cpp", 4),
 }
-OLD_REVISIONS = {"a6aca20a", "d8a79c3e", "8f5717dc"}
+OLD_REVISIONS = {"a6aca20a", "ae9df7c0", "d8a79c3e", "8f5717dc"}
 RESERVED_NAMES = {
     "auto_duration", "duration_mode", "natural_duration", "target_duration_sec",
     "max_duration_sec", "duration_seconds", "hissy_strength",
@@ -64,6 +64,7 @@ TIME_CONTROLS = {
         },
     },
 }
+ACPP_CONTROLS = {"acpp_flash_score_v1": True}
 HOTSTEP_CONTROLS = {
     "hot_flash_score_v1": True,
     "hissyfilter_control": {
@@ -108,14 +109,19 @@ def validate_runtimes(where, runtimes, files, package, targets, revisions):
 
 
 def validate_controls(where, profile, controls):
+    recipe = profile["recipe"]
+    reserved_names = RESERVED_NAMES
+    if "acpp_flash_score_v1" in controls:
+        if recipe.get("abc") is not False:
+            raise ValueError(f"{where}: expected abc = false")
+        reserved_names = RESERVED_NAMES | {"abc", "abc_file"}
     if "roles" in profile:
         roles = profile["roles"]
         if not isinstance(roles, dict):
             raise ValueError(f"{where}: expected a roles object")
         for role in roles:
-            if role in RESERVED_NAMES:
+            if role in reserved_names:
                 raise ValueError(f"{where}: conflicting role {role!r}")
-    recipe = profile["recipe"]
     fields = recipe.get("fields")
     if not isinstance(fields, list):
         raise ValueError(f"{where}: expected a fields array")
@@ -123,9 +129,9 @@ def validate_controls(where, profile, controls):
         if not isinstance(field, dict) or not isinstance(field.get("key"), str):
             raise ValueError(f"{where}: invalid field")
         for name in ("key", "wire"):
-            if name in field and (not isinstance(field[name], str) or field[name] in RESERVED_NAMES):
+            if name in field and (not isinstance(field[name], str) or field[name] in reserved_names):
                 raise ValueError(f"{where}: invalid or conflicting field {name} {field[name]!r}")
-    for name in TIME_CONTROLS.keys() | HOTSTEP_CONTROLS.keys():
+    for name in TIME_CONTROLS.keys() | ACPP_CONTROLS.keys() | HOTSTEP_CONTROLS.keys():
         if name not in recipe:
             continue
         # Python equality alone would accept 0 as false and 1 as true.
@@ -145,7 +151,9 @@ def apply_controls(data: dict) -> dict:
             raise ValueError(f"{engine}: missing profile list")
         controls = TIME_CONTROLS.copy()
         backends = ["cpu", "cuda12", "cuda13", "vulkan"]
-        if engine == "hotstep":
+        if engine == "audio.cpp":
+            controls.update(ACPP_CONTROLS)
+        elif engine == "hotstep":
             controls.update(HOTSTEP_CONTROLS)
             backends.append("cuda12-volta")
         targets = {f"{os}-x86_64-{backend}" for os in ("windows", "linux") for backend in backends}
