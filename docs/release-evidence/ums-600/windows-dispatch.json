@@ -112,5 +112,11 @@
     "sha256": "47f267bc390a4baf648d0563c5504e4ddefa6a756e82e64017e87fdc8f947f64",
     "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x14044e122\" }]",
     "evidence": "HOT-Step b31997c1: 32 EVEX guarded by eight cmp/jl blocks testing ISA level 6; two compare [140584DA8], six compare r15d from 14044DFB7. XGETBV and test of XCR0 precede setting [140584DA8]=6 (140481539 to 1404815D1)."
+  },
+  {
+    "file": "music-train.exe",
+    "sha256": "6315f3cfa84d440c48ac2af2782c3cca904ffff2350e2cfd9611c4cd0a05907e",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x1407db662\" }]",
+    "evidence": "HOT-Step b31997c1 Flash training CUDA 12 and 13: identical music-train.exe. 24 flagged instructions in six ranges gated by cmp r15d,6 / jl (1407DB637–1407DBD16, first vpmovwb at 1407DB662); r15d loads __isa_available at 1407DB4F7. CRT sets ISA 6 at 140856DCD only after XGETBV at 140856D35 and XCR0 check 140856DB5–140856DB9. All 92 EVEX instructions guarded."
   }
 ]
