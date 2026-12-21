@@ -600,14 +600,13 @@ pub(super) fn add_tokenizer_models(profile: &Profile, dl: &Downloader, plan: &mu
 const RECORDING_LIMIT: usize = 192 * 1024 * 1024;
 const RECORDING_SECONDS: u32 = 600;
 
-// Validate the same immutable bytes that engine_readable will consume. Container
-// sample counts and MP3 bitrate estimates cannot bound the decoded recording.
+// Container sample counts and MP3 bitrate estimates cannot bound the decoded recording.
 fn check_compressed(
     bytes: bytes::Bytes, extension: &str, seconds: u32, byte_limit: usize,
 ) -> anyhow::Result<bool> {
     use symphonia::core::{
         codecs::{CodecParameters, audio::{AudioDecoderOptions, well_known::CODEC_ID_MP3}},
-        formats::{FormatOptions, TrackType, probe::Hint},
+        formats::{FormatOptions, TrackType, probe::Hint, well_known::FORMAT_ID_MP3},
         io::MediaSourceStream,
         meta::MetadataOptions,
     };
@@ -654,7 +653,8 @@ fn check_compressed(
         ensure!(frames <= sample_limit / 2 && samples <= sample_limit, "Decoded recording too large");
     }
     ensure!(frames as u64 > encoder_frames, "Empty recording");
-    Ok(mp3)
+    // MP3 packets inside CAF, MP4 or Matroska are not a standalone MPEG stream.
+    Ok(mp3 && format.format_info().format == FORMAT_ID_MP3)
 }
 
 fn check_wav(audio: &[u8]) -> anyhow::Result<()> {
@@ -724,17 +724,14 @@ pub(super) fn recording_audio(library: &library::Library, id: &str) -> Result<Ve
         bytes
     } else {
         let source = bytes::Bytes::from(bytes);
-        let mp3 = check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
+        let standalone_mp3 = check_compressed(source.clone(), &extension, RECORDING_SECONDS, RECORDING_LIMIT)
             .map_err(|_| invalid())?;
-        if mp3 {
+        if standalone_mp3 {
             // Re-decoding a padded VBR stream with estimated gapless trimming can lose its tail.
             source.into()
-        } else if source.starts_with(b"ID3") {
-            // engine_readable treats any ID3 prefix as MP3, even on tagged FLAC or AAC.
+        } else {
             let decoded = audio_pcm::decode_stereo_bytes(source.into(), &extension).map_err(|_| invalid())?;
             audio_pcm::wav24_bytes(&decoded).map_err(|_| invalid())?
-        } else {
-            engine_readable(source.into(), format!("audio.{extension}")).map_err(|_| invalid())?.0
         }
     };
     if audio.len() > RECORDING_LIMIT {
@@ -894,6 +891,37 @@ mod tests {
         check_wav(&recording).unwrap();
         let decoded = audio_pcm::decode_stereo_bytes(recording, "wav").unwrap();
         assert_eq!((decoded.rate, decoded.left.len()), (48000, 4800));
+    }
+
+    #[test]
+    fn mp3_packets_in_caf_are_converted_to_wav() {
+        // CAF with fixed-size MPEG-1 Layer III packets at 128 kbps, 44.1 kHz.
+        let mut frame = vec![0xff, 0xfb, 0x90, 0];
+        frame.resize(144000 * 128 / 44100, 0);
+        let packets = frame.repeat(3);
+        let mut caf = b"caff\x00\x01\x00\x00desc".to_vec();
+        caf.extend_from_slice(&32u64.to_be_bytes());
+        caf.extend_from_slice(&44100f64.to_be_bytes());
+        caf.extend_from_slice(b".mp3");
+        for value in [0, frame.len() as u32, 1152, 2, 0] {
+            caf.extend_from_slice(&value.to_be_bytes());
+        }
+        caf.extend_from_slice(b"data");
+        caf.extend_from_slice(&(packets.len() as u64 + 4).to_be_bytes());
+        caf.extend_from_slice(&0u32.to_be_bytes());
+        caf.extend_from_slice(&packets);
+
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), root.path().to_owned()).unwrap();
+        let path = root.path().join("recording.caf");
+        std::fs::write(&path, caf).unwrap();
+        let song = library.create_song(serde_json::from_value(json!({
+            "title":"CAF", "engine_id":"manual", "audio_path":path
+        })).unwrap()).unwrap();
+        let recording = recording_audio(&library, &song.id).unwrap();
+        check_wav(&recording).unwrap();
+        let decoded = audio_pcm::decode_stereo_bytes(recording, "wav").unwrap();
+        assert_eq!((decoded.rate, decoded.left.len()), (44100, 3 * 1152));
     }
 
     #[test]
