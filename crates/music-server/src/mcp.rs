@@ -43,6 +43,11 @@ const SKILL: &str = concat!(
     "\n## The score card of the create form\n\n",
     "- `score_open_abc` puts an ABC score into the form; `score_compose_another` adds `count` variants beside it; `score_undo` brings the replaced score back; `score_composition_release` lets go of a song's kept composition so the score can change.\n",
     "- `create_form_get` shows the state under `score`: `can_undo`, `composition_kept`, `busy`, `variants`.\n",
+    "\n## Use a library recording with ACE Music V1 Flash\n\n",
+    "- Choose a profile with `music_recipe_list` and read `music_recipe_get`. If it offers `flash_extra`, check `id`, `ready` and `missing_bytes` separately from the base profile. Only on explicit request, call `music_recipe_install` with the same `engine` and `model` plus `extra` set to that id. Poll the profile until the package is ready.\n",
+    "- For `audio.cpp`, the optional `hoppou_v3` package enables `parameters.hoppou_v3_scale` on supported profiles (0 off, 1 normal).\n",
+    "- For `acemusic-cpp`, wait for the profile and `tokenizer` package to be ready and the local engine to be idle. Call `music_recipe_tokenize` with a library song id, not a path or URL. Example: `{\"model\":\"acemusic-flash-q8_0\",\"song_id\":\"song-1\",\"caption\":\"piano ballad\"}`. You can also supply `lyrics`. This returns codes without generating or saving a song.\n",
+    "- To render later with `song_create`, copy the profile's `music_source`, put the entire CSV string from `music_tokens` in `parameters.music_tokens` and set `parameters.auto_duration` to false. A `plan` is optional.\n",
 );
 const SKILL_URI: &str = "studio://skill";
 const GUIDE_URI: &str = "studio://guide/";
@@ -1191,25 +1196,49 @@ fn hub_family_query(args: &Value) -> Result<String, String> {
 }
 
 fn music_recipe_schema() -> Value {
-    object(json!({
+    let mut schema = object(json!({
         "engine": { "type": "string", "enum": ["hotstep", "audio.cpp", "acemusic-cpp", "recipe-v1"] },
         "model": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }
-    }), &["engine", "model"])
+    }), &["engine", "model"]);
+    schema["additionalProperties"] = json!(false);
+    schema
+}
+
+fn music_recipe_id(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn reject_recipe_extra(args: &Value) -> Result<(), String> {
+    if args.get("extra").is_some() {
+        return Err("Only music_recipe_install accepts extra.".into());
+    }
+    Ok(())
 }
 
 fn music_recipe_call(args: &Value, method: Method) -> Result<Call, String> {
     let engine = text(args, "engine")?;
     let model = text(args, "model")?;
     if !matches!(engine.as_str(), "hotstep" | "audio.cpp" | "acemusic-cpp" | "recipe-v1")
-        || model.is_empty() || model.len() > 128
-        || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        || !music_recipe_id(&model)
     {
         return Err("Choose engine and model from music_recipe_list.".into());
     }
+    if method != Method::POST {
+        reject_recipe_extra(args)?;
+    }
+    let query = match args.get("extra") {
+        None => "",
+        Some(extra) => match (args["engine"].as_str(), extra.as_str()) {
+            (Some("audio.cpp"), Some("hoppou_v3")) => "?extra=hoppou_v3",
+            (Some("acemusic-cpp"), Some("tokenizer")) => "?extra=tokenizer",
+            _ => return Err("Choose the flash_extra.id offered by music_recipe_get for this engine.".into()),
+        },
+    };
     if method == Method::GET {
         get(format!("/v1/music/recipes/{engine}/profiles/{model}"))
     } else {
-        send(method, format!("/v1/music/recipes/{engine}/install"), json!({"model":model}))
+        send(method, format!("/v1/music/recipes/{engine}/install{query}"), json!({"model":model}))
     }
 }
 
@@ -1295,7 +1324,14 @@ fn song_create_schema(mut properties: Value) -> Value {
     properties["hotstep_sa3"] = json!({"type":"object","description":"HOT-Step Stable Audio 3 Medium. Use an instrumental description as style.","properties":{"sampler":{"enum":["pingpong","euler"]},"adapter":{"type":"string","description":"Installed adapter name from hotstep_cover_profiles."},"adapter_scale":{"type":"number","minimum":0,"maximum":2}}});
     properties["stable_audio"] = json!({"type":"object","description":"Native Stable Audio 3 controls. Send the music prompt as style and leave lyrics empty.","properties":{"negative_prompt":{"type":"string"},"sampler_mode":{"enum":["pingpong","euler"]},"apg_scale":{"type":"number"},"duration_padding_sec":{"type":"number","minimum":0}}});
     properties["midasheng"] = json!({"type":"object","description":"MiDashengLM-Gen scene and sound layers.","properties":{"caption":{"type":"string"},"music":{"type":"string"},"speech_text":{"type":"string"},"speech_style":{"type":"string"},"effects":{"type":"string"},"environment":{"type":"string"}}});
-    properties["parameters"] = json!({"type":"object","description":"For ACE Music V1 Flash and other catalogue models, use music_recipe_list then music_recipe_get. Only send active recipe fields with their declared types and ranges. For classic HOT-Step YuE2 with lyrics_guidance=true and no saved semantic tokens, optional cfg_lyrics (0–20) separates lyrics from style CFG."});
+    properties["parameters"] = json!({
+        "type":"object",
+        "description":"For ACE Music V1 Flash and other catalogue models, use music_recipe_list then music_recipe_get. Only send active recipe fields with their declared types and ranges, with these Flash exceptions: parameters.hoppou_v3_scale for supported audio.cpp ACE Music profiles when the hoppou_v3 package is ready (0 off, 1 normal); parameters.music_tokens for acemusic-cpp with auto_duration=false (plan optional). For classic HOT-Step YuE2 with lyrics_guidance=true and no saved semantic tokens, optional cfg_lyrics (0–20) separates lyrics from style CFG.",
+        "properties": {
+            "hoppou_v3_scale": {"type":"number","description":"Only for audio.cpp ACE Music with flash_extra.id=hoppou_v3 and flash_extra.ready=true. 0 disables it; 1 is normal strength."},
+            "music_tokens": {"type":"string","description":"For acemusic-cpp, copy the CSV from music_recipe_tokenize and set parameters.auto_duration=false. A plan is optional."}
+        }
+    });
     properties["magenta"] = json!({
         "type": "object", "description": "Magenta RealTime 2 instrumental style reference from the library.",
         "properties": { "reference_song_id": { "type": "string", "minLength": 1 } },
@@ -2796,13 +2832,21 @@ fn tools() -> &'static [Tool] {
                 name: "music_recipe_list",
                 description: "List catalogue music profiles including ACE Music V1 Flash. Returns current engine, model, music_source, variant, family default and installation state.",
                 schema: nothing,
-                call: |_| get("/v1/music/recipes".into()),
+                call: |args| {
+                    reject_recipe_extra(args)?;
+                    get("/v1/music/recipes".into())
+                },
             },
             Tool {
                 name: "music_recipe_profiles",
                 description: "List full profiles, presets and the current installation state for one catalogue engine.",
-                schema: || object(json!({"engine":music_recipe_schema()["properties"]["engine"]}), &["engine"]),
+                schema: || {
+                    let mut schema = object(json!({"engine":music_recipe_schema()["properties"]["engine"]}), &["engine"]);
+                    schema["additionalProperties"] = json!(false);
+                    schema
+                },
                 call: |args| {
+                    reject_recipe_extra(args)?;
                     let engine = text(args, "engine")?;
                     if !matches!(engine.as_str(), "hotstep" | "audio.cpp" | "acemusic-cpp" | "recipe-v1") {
                         return Err("Choose an engine from music_recipe_list.".into());
@@ -2812,14 +2856,26 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "music_recipe_get",
-                description: "Read one profile before song_create: prompt_guide, examples, presets, options, score input, adapter compatibility, duration range and download progress. Copy its exact music_source.",
+                description: "Read one profile before song_create: prompt_guide, examples, presets, options, score input, adapter compatibility, duration range and download progress. Copy its exact music_source. Where offered, flash_extra.id names a separate optional package, flash_extra.ready says whether it is installed and flash_extra.missing_bytes is the remaining download size.",
                 schema: music_recipe_schema,
                 call: |args| music_recipe_call(args, Method::GET),
             },
             Tool {
                 name: "music_recipe_install",
-                description: "Install the selected catalogue profile's signed runtime and required files. Poll music_recipe_get until ready.",
-                schema: music_recipe_schema,
+                description: "Install the selected catalogue profile's signed runtime and required files. Only on explicit request, install a Flash package separately by setting extra to the flash_extra.id from music_recipe_get: hoppou_v3 for audio.cpp or tokenizer for acemusic-cpp. Check flash_extra.missing_bytes first and poll flash_extra.ready for the package, ready for the base profile.",
+                schema: || {
+                    let mut schema = music_recipe_schema();
+                    schema["properties"]["extra"] = json!({
+                        "type": "string", "enum": ["hoppou_v3", "tokenizer"],
+                        "description": "Optional Flash package instead of the base install: audio.cpp only supports hoppou_v3, acemusic-cpp only tokenizer."
+                    });
+                    schema["anyOf"] = json!([
+                        {"not": {"required": ["extra"]}},
+                        {"properties": {"engine": {"const":"audio.cpp"}, "extra": {"const":"hoppou_v3"}}},
+                        {"properties": {"engine": {"const":"acemusic-cpp"}, "extra": {"const":"tokenizer"}}}
+                    ]);
+                    schema
+                },
                 call: |args| music_recipe_call(args, Method::POST),
             },
             Tool {
@@ -2827,6 +2883,40 @@ fn tools() -> &'static [Tool] {
                 description: "Cancel the selected profile's installation, not other downloads.",
                 schema: music_recipe_schema,
                 call: |args| music_recipe_call(args, Method::DELETE),
+            },
+            Tool {
+                name: "music_recipe_tokenize",
+                description: "Extract ACE Music codes from a library recording (up to 600 seconds) using local models. Requires an installed acemusic-cpp profile, runtime and tokenizer package and an idle engine. Does not start generation or save a song. Returns {music_tokens: CSV}. For song_create, copy the selected profile's music_source and pass the CSV as parameters.music_tokens with parameters.auto_duration=false; plan is optional.",
+                schema: || {
+                    let id = &music_recipe_schema()["properties"]["model"];
+                    json!({
+                        "type": "object", "additionalProperties": false, "required": ["model", "song_id"],
+                        "properties": {
+                            "model": id, "song_id": id,
+                            "caption": {"type":"string", "maxLength":4096, "pattern":r"^[^\u0000]*$", "description":"Up to 4096 UTF-8 bytes, no NUL."},
+                            "lyrics": {"type":"string", "maxLength":16384, "pattern":r"^[^\u0000]*$", "description":"Up to 16384 UTF-8 bytes, no NUL."}
+                        }
+                    })
+                },
+                call: |args| {
+                    let fields = args.as_object().ok_or("Expected an object for music_recipe_tokenize.")?;
+                    if fields.keys().any(|key| !matches!(key.as_str(), "model" | "song_id" | "caption" | "lyrics")) {
+                        return Err("Only model, song_id, caption and lyrics are accepted.".into());
+                    }
+                    for key in ["model", "song_id"] {
+                        if !args[key].as_str().is_some_and(music_recipe_id) {
+                            return Err(format!("'{key}' must match [A-Za-z0-9_-]{{1,128}}."));
+                        }
+                    }
+                    for (key, limit) in [("caption", 4096), ("lyrics", 16384)] {
+                        if let Some(value) = args.get(key)
+                            && !value.as_str().is_some_and(|s| s.len() <= limit && !s.contains('\0'))
+                        {
+                            return Err(format!("'{key}' must be a string of at most {limit} UTF-8 bytes without NUL."));
+                        }
+                    }
+                    post("/v1/music/recipes/acemusic-cpp/tokenize".into(), args.clone())
+                },
             },
             Tool {
                 name: "audio_cpp_music_models",
@@ -4395,8 +4485,9 @@ fn tool_json(id: Value, value: Value) -> Response {
 
 fn route_result(id: Value, name: &str, args: &Value, text: String) -> Response {
     match serde_json::from_str::<Value>(&text) {
-        // Selection needs the whole preview, and replaying an import creates duplicates.
-        Ok(value) if matches!(name, "song_import_zip_preview" | "song_import_zip") => {
+        // Selection needs the whole preview, replaying an import creates duplicates,
+        // and a single reusable recording's CSV can exceed LIMIT.
+        Ok(value) if matches!(name, "song_import_zip_preview" | "song_import_zip" | "music_recipe_tokenize") => {
             tool_result(id, text, Some(value), false)
         }
         Ok(value) => tool_json(id, shape(name, args, value)),
@@ -5243,6 +5334,7 @@ mod tests {
             "recording_describe_style",
             "ace_plan",
             "ace_understand",
+            "music_recipe_tokenize",
             "song_prompt_check",
             // A temporary download is staged without changing the library.
             "song_export_zip",
@@ -5421,7 +5513,20 @@ mod tests {
     /// Arguments for every property of a tool, and one set more for each other choice of an enum.
     fn samples(tool: &Tool, file: &std::path::Path, image: &std::path::Path) -> Vec<Value> {
         let schema = (tool.schema)();
-        let properties = schema["properties"].as_object().cloned().unwrap_or_default();
+        let mut properties = schema["properties"].as_object().cloned().unwrap_or_default();
+        let mut all = Vec::new();
+        if tool.name == "music_recipe_install" {
+            // Sample each package with its own engine, then every engine without a package.
+            let extra = properties.remove("extra").unwrap();
+            for id in extra["enum"].as_array().unwrap() {
+                let engine = match id.as_str() {
+                    Some("hoppou_v3") => "audio.cpp",
+                    Some("tokenizer") => "acemusic-cpp",
+                    _ => panic!("No sample engine for Flash package {id}"),
+                };
+                all.push(json!({"engine":engine, "model":"x1", "extra":id}));
+            }
+        }
         let sample = |name: &str, property: &Value| -> Value {
             if let Some(first) = property["enum"].as_array().and_then(|choices| choices.first()) {
                 return first.clone();
@@ -5446,7 +5551,7 @@ mod tests {
             }
         };
         let base: serde_json::Map<String, Value> = properties.iter().map(|(name, property)| (name.clone(), sample(name, property))).collect();
-        let mut all = vec![Value::Object(base.clone())];
+        all.push(Value::Object(base.clone()));
         if matches!(tool.name, "training_pack_install" | "training_pack_cancel") {
             // Their optional arguments select the separate training-base routes.
             all.push(json!({}));
@@ -5496,8 +5601,8 @@ mod tests {
         let mut refused = Vec::new();
         let routes = router_routes();
         assert!(routes.len() > 100, "the router read: {routes:?}");
-        for path in ["/v1/score/check", "/v1/score/fix"] {
-            assert!(routes.iter().any(|(method, route)| method == "POST" && route == path), "missing score route POST {path}");
+        for path in ["/v1/score/check", "/v1/score/fix", "/v1/music/recipes/acemusic-cpp/tokenize"] {
+            assert!(routes.iter().any(|(method, route)| method == "POST" && route == path), "missing route POST {path}");
         }
         let mut covered = vec![false; routes.len()];
         for tool in tools() {
@@ -5596,6 +5701,120 @@ mod tests {
         let count = tools().iter().find(|tool| tool.name == "score_compose_another").unwrap();
         assert_eq!((count.schema)()["properties"]["count"]["maximum"], 9);
         assert!(SKILL.contains("score_undo") && SKILL.contains("score_composition_release"));
+    }
+
+    #[test]
+    fn flash_packages_are_separate_post_only_installs() {
+        let tool = |name: &str| tools().iter().find(|tool| tool.name == name).expect(name);
+        let install = tool("music_recipe_install");
+        let get = tool("music_recipe_get");
+        let cancel = tool("music_recipe_install_cancel");
+        let schema = (install.schema)();
+        assert_eq!(schema["required"], json!(["engine","model"]));
+        assert_eq!(schema["properties"]["extra"]["enum"], json!(["hoppou_v3","tokenizer"]));
+        for field in ["flash_extra.id", "flash_extra.ready", "flash_extra.missing_bytes"] {
+            assert!(get.description.contains(field), "{field}");
+        }
+        assert!(install.description.contains("explicit request"));
+        assert!((tool("music_recipe_list").call)(&json!({"extra":"tokenizer"})).is_err());
+        assert!((tool("music_recipe_profiles").call)(&json!({"engine":"acemusic-cpp","extra":"tokenizer"})).is_err());
+        for (engine, package) in [
+            ("audio.cpp", Some("hoppou_v3")), ("acemusic-cpp", Some("tokenizer")),
+            ("hotstep", None), ("recipe-v1", None),
+        ] {
+            let mut args = json!({"engine":engine, "model":"flash-1"});
+            let path = format!("/v1/music/recipes/{engine}");
+            let read = (get.call)(&args).unwrap();
+            assert_eq!(read.method, Method::GET);
+            assert_eq!(read.path, format!("{path}/profiles/flash-1"));
+            assert!(matches!(read.payload, Payload::None));
+            for (entry, method) in [(install, Method::POST), (cancel, Method::DELETE)] {
+                let call = (entry.call)(&args).unwrap();
+                assert_eq!(call.method, method);
+                assert_eq!(call.path, format!("{path}/install"));
+                let Payload::Json(body) = call.payload else { panic!("expected model") };
+                assert_eq!(body, json!({"model":"flash-1"}));
+            }
+            for extra in [json!("hoppou_v3"), json!("tokenizer"), json!("tokenizer&x=1"), json!(""), json!(null), json!(42)] {
+                args["extra"] = extra;
+                for entry in [get, cancel] {
+                    assert!((entry.schema)()["properties"].get("extra").is_none());
+                    assert!((entry.call)(&args).is_err(), "{} {args}", entry.name);
+                }
+                let call = (install.call)(&args);
+                if let Some(id) = package.filter(|id| args["extra"] == *id) {
+                    let call = call.unwrap();
+                    assert_eq!(call.method, Method::POST);
+                    assert_eq!(call.path, format!("{path}/install?extra={id}"));
+                    let Payload::Json(body) = call.payload else { panic!("expected model") };
+                    assert_eq!(body, json!({"model":"flash-1"}));
+                } else {
+                    assert!(call.is_err(), "{args}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flash_tokenization_accepts_only_library_ids_and_bounded_text() {
+        let tool = tools().iter().find(|tool| tool.name == "music_recipe_tokenize").unwrap();
+        let schema = (tool.schema)();
+        assert_eq!(schema["required"], json!(["model","song_id"]));
+        assert_eq!(schema["additionalProperties"], false);
+        for hint in ["readOnlyHint", "destructiveHint", "openWorldHint"] {
+            assert_eq!(annotations(tool.name)[hint], false);
+        }
+        for term in ["local", "tokenizer", "idle", "music_source", "parameters.music_tokens", "auto_duration=false", "plan"] {
+            assert!(tool.description.contains(term), "{term}");
+        }
+        let create = tools().iter().find(|tool| tool.name == "song_create").unwrap();
+        let parameters = &(create.schema)()["properties"]["parameters"]["properties"];
+        assert_eq!(parameters["hoppou_v3_scale"]["type"], "number");
+        assert_eq!(parameters["music_tokens"]["type"], "string");
+        let base = json!({"model":"acemusic-flash-q8_0","song_id":"S".repeat(128)});
+        let mut full = base.clone();
+        for (key, limit) in [("caption", 4096usize), ("lyrics", 16384)] {
+            assert_eq!(schema["properties"][key]["maxLength"], limit);
+            full[key] = json!("я".repeat(limit / 2));
+            for invalid in [json!(null), json!(1), json!("a\0b"), json!("я".repeat(limit / 2 + 1))] {
+                let mut args = base.clone();
+                args[key] = invalid;
+                assert!((tool.call)(&args).is_err(), "{key}");
+            }
+        }
+        for args in [&base, &full] {
+            let call = (tool.call)(args).unwrap();
+            let Payload::Json(body) = call.payload else { panic!("expected recording") };
+            assert_eq!(call.method, Method::POST);
+            assert_eq!(call.path, "/v1/music/recipes/acemusic-cpp/tokenize");
+            assert_eq!(&body, args);
+            assert_eq!(journal_facts(tool.name, args), None);
+        }
+        for key in ["model", "song_id"] {
+            assert_eq!(schema["properties"][key]["pattern"], "^[A-Za-z0-9_-]{1,128}$");
+            let mut args = base.clone();
+            args.as_object_mut().unwrap().remove(key);
+            assert!((tool.call)(&args).is_err());
+            for invalid in [json!(42), json!(""), json!(" id"), json!("../song"), json!("https://host"), json!("я"), json!("a".repeat(129))] {
+                args[key] = invalid;
+                assert!((tool.call)(&args).is_err(), "{args}");
+            }
+        }
+        for key in ["path", "url", "engine", "audio", "music_tokens", "other"] {
+            let mut args = base.clone();
+            args[key] = json!("x");
+            assert!((tool.call)(&args).is_err(), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn flash_codes_reach_the_agent_without_truncation() {
+        let expected = json!({"music_tokens":vec!["32767"; 15000].join(",")});
+        let response = route_result(json!(1), "music_recipe_tokenize", &json!({}), expected.to_string());
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["result"]["structuredContent"], expected);
+        assert_eq!(reply["result"]["content"][0]["text"], expected.to_string());
     }
 
     #[test]
