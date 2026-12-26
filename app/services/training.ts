@@ -271,7 +271,8 @@ export const cancelTrainingPack = () => call<void>('/v1/training/pack/cancel', {
 export const createDataset = (name: string, trigger: string) => call<Dataset>('/v1/training/datasets', json('POST', { name, trigger }));
 export const updateDataset = (id: string, patch: { name?: string; trigger?: string }) => call<Dataset>(`/v1/training/datasets/${id}`, json('PATCH', patch));
 export const deleteDataset = (id: string) => call<void>(`/v1/training/datasets/${id}`, { method: 'DELETE' });
-export const addLibrarySongs = (id: string, songIds: string[]) => call<Dataset>(`/v1/training/datasets/${id}/songs`, json('POST', { song_ids: songIds }));
+export const addLibrarySongs = (id: string, songIds: string[], asRecordings = false) =>
+  call<Dataset>(`/v1/training/datasets/${id}/songs`, json('POST', { song_ids: songIds, as_recordings: asRecordings }));
 
 /** Audio files, with any same-named .txt or .lrc taken as their lyrics. */
 export function addFiles(id: string, files: File[], folder = ''): Promise<Dataset> {

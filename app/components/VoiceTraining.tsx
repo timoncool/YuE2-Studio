@@ -6,7 +6,8 @@ import { rvcVoiceStrings } from '../i18n/rvcVoices';
 import type { Language } from '../i18n/translations';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import {
-  addLibrarySongs, addPicked, cancelRun, createDataset, deleteInterruptedRvcRun, deleteItem, getRvcBurnTraining, installRvcBurnVoice, nameFromPicked,
+  addLibrarySongs, addPicked, cancelRun, createDataset, deleteDataset, deleteInterruptedRvcRun, deleteItem,
+  getRvcBurnTraining, installRvcBurnVoice, nameFromPicked, updateDataset, updateItem,
   type Dataset, type PickedFile, type TrainingRun, type TrainingState,
 } from '../services/training';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -110,6 +111,8 @@ export function VoiceTraining({ training, onRefresh, onSingWith, onSample }: {
   const [changed, setChanged] = useState<Dataset | null>(null);
   const [adding, setAdding] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [newSetName, setNewSetName] = useState('');
+  const [confirmSetDelete, setConfirmSetDelete] = useState(false);
   const [cuda, setCuda] = useState<boolean | null>(null);
   const [cudaFailure, setCudaFailure] = useState<string | null>(null);
   const [cudaRead, setCudaRead] = useState(0);
@@ -136,13 +139,13 @@ export function VoiceTraining({ training, onRefresh, onSingWith, onSample }: {
   const elsewhere = running && running.dataset_id !== dataset?.id ? running : null;
   const trainingNow = Boolean(training?.active);
 
-  const select = (id: string | null) => { setSelected(id); setChanged(null); setError(null); };
-  const take = (next: Dataset) => { setChanged(next); setSelected(next.id); onRefresh(); };
+  const select = (id: string | null) => { setSelected(id); setChanged(null); setError(null); setNewSetName(''); };
+  const take = (next: Dataset) => { setChanged(next); setSelected(next.id); setNewSetName(''); onRefresh(); };
   const fail = (problem: unknown) => setError(told(language, problem));
 
   const workingSet = async (name: string) => {
     if (dataset) return dataset;
-    const made = await createDataset(name || words.trainNewSet, '');
+    const made = await createDataset(name || newSetName || words.trainNewSet, '');
     setSelected(made.id);
     setChanged(made);
     return made;
@@ -159,7 +162,26 @@ export function VoiceTraining({ training, onRefresh, onSingWith, onSample }: {
     setError(null);
     try {
       const target = await workingSet('');
-      take(await addLibrarySongs(target.id, ids));
+      take(await addLibrarySongs(target.id, ids, true));
+    } catch (problem) { fail(problem); }
+  };
+  const renameSet = (name: string) => {
+    if (!dataset) return;
+    void updateDataset(dataset.id, { name }).then(take).catch(fail);
+  };
+  const markVoice = (itemId: string) => {
+    if (!dataset) return;
+    void updateItem(dataset.id, itemId, { instrumental: false }).then(take).catch(fail);
+  };
+  const deleteSet = async () => {
+    if (!dataset) return;
+    setConfirmSetDelete(false);
+    try {
+      await deleteDataset(dataset.id);
+      setSelected(null);
+      setChanged(null);
+      setNewSetName('');
+      onRefresh();
     } catch (problem) { fail(problem); }
   };
   const remove = (itemId: string) => {
@@ -181,10 +203,15 @@ export function VoiceTraining({ training, onRefresh, onSingWith, onSample }: {
         <RvcBurnTraining key={dataset?.id ?? 'new'} dataset={dataset ?? placeholder}
           busy={trainingNow || Boolean(adding)}
           records={<VoiceRecordings datasets={datasets} dataset={dataset} adding={adding} disabled={Boolean(headline?.status === 'running')}
-            onSelect={select} onFiles={files => void addFiles(files)} onLibrary={ids => void addSongs(ids)} onRemove={remove} />}
+            newName={newSetName} onSelect={select} onFiles={files => void addFiles(files)} onLibrary={ids => void addSongs(ids)}
+            onRemove={remove} onNewName={setNewSetName} onRename={renameSet} onDelete={() => setConfirmSetDelete(true)}
+            onVoice={markVoice} />}
           onStarted={onRefresh} onError={setError} />
       )}
       {elsewhere && <RvcCodedNote failure={{ code: 'training_already_running', detail: null }} name={elsewhere.name} />}
+      <ConfirmDialog isOpen={confirmSetDelete} title={t('trainingDeleteDataset')}
+        message={t('trainingDeleteDatasetMessage')} confirmLabel={t('trainingDelete')}
+        onCancel={() => setConfirmSetDelete(false)} onConfirm={deleteSet} />
       {headline && <section className={CARD}><VoiceRun key={headline.id} run={headline} active={training.active === headline.id} showProgress onChanged={onRefresh} onError={setError} onSingWith={onSingWith} /></section>}
       {error && <ErrorNote text={error} onClose={() => setError(null)} />}
       {past.length > 0 && (
