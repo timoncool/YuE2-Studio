@@ -5791,10 +5791,13 @@ async fn delete_training_dataset(State(state): State<AppState>, Path(id): Path<S
 #[derive(Debug, Deserialize)]
 struct DatasetSongs {
     song_ids: Vec<String>,
+    #[serde(default)]
+    as_recordings: bool,
 }
 
 /// Adds library songs with their style and lyrics; decoding and resampling is
-/// real work, so it runs off the request threads.
+/// real work, so it runs off the request threads. `as_recordings` marks the set
+/// for voice training: the songs are vocal recordings whatever their lyrics say.
 async fn add_training_songs(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<DatasetSongs>) -> Result<Json<training::Dataset>, (StatusCode, Json<ApiError>)> {
     let mut sources = Vec::new();
     for song_id in &input.song_ids {
@@ -5811,7 +5814,7 @@ async fn add_training_songs(State(state): State<AppState>, Path(id): Path<String
     tokio::task::spawn_blocking(move || {
         let mut dataset = training.dataset(&id)?;
         for (audio, title, style, lyrics, song_id) in sources {
-            dataset = training.add_item(&id, &audio, &title, "", &style, &lyrics, lyrics.trim().is_empty(), &format!("song:{song_id}"))?;
+            dataset = training.add_item(&id, &audio, &title, "", &style, &lyrics, !input.as_recordings && lyrics.trim().is_empty(), &format!("song:{song_id}"))?;
         }
         Ok::<_, anyhow::Error>(dataset)
     })

@@ -17,7 +17,7 @@ const flush = () => act(async () => { await new Promise(resolve => setTimeout(re
 const button = (name: string) => [...host.querySelectorAll('button')].find(entry => entry.textContent === name)!;
 const click = (element: Element) => act(() => { element.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
-const item = (id: string, seconds: number) => ({ id, title: `Take ${id}`, artist: '', instrumental: false, seconds, source: `song:${id}` });
+const item = (id: string, seconds: number, instrumental = false) => ({ id, title: `Take ${id}`, artist: '', instrumental, seconds, source: `song:${id}` });
 const set = (id: string, name: string, created: string, items: ReturnType<typeof item>[]) => ({ id, name, trigger: '', created_at: created, items });
 const run = (over: Record<string, unknown>) => ({
   id: 'run', engine: 'rvc-burn', dataset_id: 'one', dataset_name: 'Anna', name: 'Anna', created_at: '1', status: 'done',
@@ -99,7 +99,7 @@ it('makes a set of the first recording from the microphone and never prepares it
   await flush();
   const posts = request.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url);
   expect(posts).toEqual(['/v1/training/datasets', '/v1/training/datasets/new/songs']);
-  expect(JSON.parse(String(request.mock.calls.find(([url]) => url === '/v1/training/datasets/new/songs')![1]?.body))).toEqual({ song_ids: ['mic-song'] });
+  expect(JSON.parse(String(request.mock.calls.find(([url]) => url === '/v1/training/datasets/new/songs')![1]?.body))).toEqual({ song_ids: ['mic-song'], as_recordings: true });
   expect(onRefresh).toHaveBeenCalled();
   expect(host.textContent).toContain('Collected 0:25');
 });
@@ -218,4 +218,43 @@ it('tells a failed training by its code with the server text under details', asy
   const failed = run({ status: 'failed', error: 'out of memory' });
   await render(state({ datasets: [set('one', 'Anna', '2', [item('a', 40)])], runs: [failed] }));
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Training stopped');
+});
+
+it('renames the recording set and deletes it after a confirmation', async () => {
+  const renamed = set('one', 'My voice', '2', [item('a', 40)]);
+  const request = studio(true, {
+    'PATCH /v1/training/datasets/one': () => Response.json(renamed),
+    'DELETE /v1/training/datasets/one': () => new Response(null, { status: 204 }),
+  });
+  await render(state({ datasets: [set('one', 'Anna', '2', [item('a', 40)])] }));
+  const input = [...host.querySelectorAll<HTMLInputElement>('input[aria-label="Set of recordings"]')].at(-1)!;
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!;
+  act(() => { setValue.call(input, 'My voice'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  expect(input.value).toBe('My voice');
+  act(() => { input.focus(); input.blur(); });
+  await flush();
+  expect(request.mock.calls.some(([url, init]) => url === '/v1/training/datasets/one' && init?.method === 'PATCH')).toBe(true);
+  expect(JSON.parse(String(request.mock.calls.find(([, init]) => init?.method === 'PATCH')![1]?.body))).toEqual({ name: 'My voice' });
+  expect(input.value).toBe('My voice');
+  expect(host.querySelectorAll('li')).toHaveLength(1);
+  expect([...host.querySelectorAll('button[title]')].map(button => button.getAttribute('title'))).toContain('trainingDeleteDataset');
+
+  click(host.querySelector('button[title="trainingDeleteDataset"]')!);
+  await flush();
+  click(button('trainingDelete'));
+  await flush();
+  expect(request.mock.calls.some(([url, init]) => url === '/v1/training/datasets/one' && init?.method === 'DELETE')).toBe(true);
+  expect(host.querySelector('button[title="trainingDeleteDataset"]')).toBeNull();
+});
+
+it('marks a library recording as voice before it can train', async () => {
+  const requested = set('one', 'Anna', '2', [item('a', 40, true)]);
+  const withVoice = set('one', 'Anna', '2', [item('a', 40, false)]);
+  const request = studio(true, { 'PATCH /v1/training/datasets/one/items/a': () => Response.json(withVoice) });
+  await render(state({ datasets: [requested] }));
+  click(button('Use as voice'));
+  await flush();
+  expect(request.mock.calls.some(([url, init]) => url === '/v1/training/datasets/one/items/a' && init?.method === 'PATCH')).toBe(true);
+  expect(JSON.parse(String(request.mock.calls.find(([, init]) => init?.method === 'PATCH')![1]?.body))).toEqual({ instrumental: false });
+  expect(host.querySelector<HTMLButtonElement>('button[aria-label="Use as voice"]')).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Library, Mic, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { soundSourceStrings } from '../i18n/soundSource';
@@ -8,7 +8,7 @@ import { voicesPageStrings } from '../i18n/voicesPage';
 import { clock, type Dataset, type PickedFile } from '../services/training';
 import { DropZone, LibraryPicker } from './TrainingSources';
 import { SecondaryButton } from './kit/Buttons';
-import { FieldHint, FieldLabel } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
 import { Select } from './kit/Select';
 import { SoundSource } from './kit/SoundSource';
 
@@ -19,21 +19,29 @@ const ADVICE_AFTER_SECONDS = 600;
 export const setLength = (dataset: Dataset) => dataset.items.reduce((sum, item) => sum + item.seconds, 0);
 
 /** The recordings a voice is trained on: the set to work on, what is in it, and the three ways to add more. */
-export function VoiceRecordings({ datasets, dataset, adding, disabled, onSelect, onFiles, onLibrary, onRemove }: {
+export function VoiceRecordings({ datasets, dataset, adding, disabled, newName, onSelect, onFiles, onLibrary, onRemove, onNewName, onRename, onDelete, onVoice }: {
   datasets: Dataset[];
   dataset: Dataset | null;
   adding: { done: number; total: number } | null;
   disabled: boolean;
+  /** The name typed for the set that has not been made yet. */
+  newName: string;
   onSelect: (id: string | null) => void;
   onFiles: (files: PickedFile[]) => void;
   onLibrary: (songIds: string[]) => void;
   onRemove: (itemId: string) => void;
+  onNewName: (name: string) => void;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+  onVoice: (itemId: string) => void;
 }) {
   const { t, language } = useI18n();
   const words = voiceReplaceStrings[language];
   const page = voicesPageStrings[language];
   const [picking, setPicking] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [setName, setSetName] = useState(dataset?.name ?? newName);
+  useEffect(() => { setSetName(dataset?.name ?? newName); }, [dataset?.id, dataset?.name, newName]);
   const label = (set: Dataset) => [set.name, recordingCount(language, set.items.length), clock(setLength(set))].join(' · ');
   const items = dataset?.items ?? [];
   const total = dataset ? setLength(dataset) : 0;
@@ -54,6 +62,14 @@ export function VoiceRecordings({ datasets, dataset, adding, disabled, onSelect,
           onChange={id => onSelect(id === NEW_SET ? null : id)}
           options={[...datasets.map(set => ({ value: set.id, label: label(set) })), { value: NEW_SET, label: words.trainNewSet }]} />
       </div>
+      <div className="mt-1 grid grid-cols-[1fr_auto] gap-2">
+        <input type="text" className={FIELD_CONTROL} value={setName} maxLength={120}
+          placeholder={words.trainNewSet} aria-label={words.trainSet} disabled={busy}
+          onChange={event => { const value = event.target.value; setSetName(value); if (!dataset) onNewName(value); }}
+          onBlur={event => { if (dataset) { const next = event.target.value.trim(); if (next && next !== dataset.name) onRename(next); } }} />
+        {dataset && <SecondaryButton aria-label={t('trainingDeleteDataset')}
+          title={t('trainingDeleteDataset')} disabled={busy} onClick={onDelete}><Trash2 size={13} aria-hidden /></SecondaryButton>}
+      </div>
 
       {items.length > 0 && (
         <div className="grid gap-2">
@@ -65,6 +81,8 @@ export function VoiceRecordings({ datasets, dataset, adding, disabled, onSelect,
               <li key={item.id} className="flex items-center gap-3 px-3 py-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate text-zinc-900 dark:text-zinc-100">{item.title}</span>
                 <span className="shrink-0 text-xs tabular-nums text-zinc-500">{clock(item.seconds)}</span>
+                {item.instrumental && <SecondaryButton aria-label={words.trainVoice} title={words.trainVoice} disabled={busy}
+                  onClick={() => onVoice(item.id)}>{words.trainVoice}</SecondaryButton>}
                 <SecondaryButton aria-label={words.trainRemove} title={words.trainRemove} disabled={busy} onClick={() => onRemove(item.id)}>
                   <Trash2 size={13} aria-hidden />
                 </SecondaryButton>
