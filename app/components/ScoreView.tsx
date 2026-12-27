@@ -5,7 +5,7 @@ import { useI18n } from '../context/I18nContext';
 import { MidiSynth, type PlayNote } from './midi/midiSynth';
 import { cueIndex, scoreCues, scoreNotes, type Cue } from '../services/scorePlayback';
 import { saveFile } from '../services/saveFile';
-import { failed as refusedScore, instrumentalScore, vocalOctave } from '../services/scoreApi';
+import { failed as refusedScore, instrumentalScore, scoreMidi, vocalOctave } from '../services/scoreApi';
 import { engravedScore, fontScoreAccidentals } from '../services/scoreEngraving';
 import { SongbookDialog } from './SongbookDialog';
 import { songbookStrings } from '../i18n/songbook';
@@ -52,6 +52,8 @@ export const ScoreView: React.FC<{
   const [renderedAbc, setRenderedAbc] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [pdfFailure, setPdfFailure] = useState<string | null>(null);
+  const [midiFailure, setMidiFailure] = useState<string | null>(null);
+  const midiSaving = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [editFailure, setEditFailure] = useState<{ instrumental: boolean; detail: string } | null>(null);
@@ -266,13 +268,21 @@ export const ScoreView: React.FC<{
   };
 
   const saveMidi = async () => {
-    const score = tune.current;
-    if (!score) return;
-    // abcjs 6 answers one tune with its bytes, several with a list of them
-    const made = abcjs.synth.getMidiFile(score, { midiOutputType: 'binary' }) as Uint8Array | Uint8Array[];
-    const bytes = made instanceof Uint8Array ? made : made[0];
-    if (!bytes?.length) return;
-    await saveFile(`${fileStem(title)}.mid`, { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }) });
+    if (!tune.current || midiSaving.current) return;
+    // The studio service writes the MIDI, so the file carries the score's section
+    // markers (and the track names the MIDI reader looks for); abcjs drops them.
+    midiSaving.current = true;
+    setMidiFailure(null);
+    try {
+      const answer = await scoreMidi(abc);
+      if (refusedScore(answer)) throw new Error(answer.error);
+      if (!answer.bytes.length) return;
+      await saveFile(`${fileStem(title)}.mid`, { blob: new Blob([answer.bytes as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }) });
+    } catch (reason) {
+      setMidiFailure(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      midiSaving.current = false;
+    }
   };
 
   const saveAbc = () => saveFile(`${fileStem(title)}.abc`, {
@@ -352,6 +362,8 @@ export const ScoreView: React.FC<{
       {afterActions}
       {pdfFailure !== null && <ErrorNote compact text={songbookStrings[language].pdfFailed}
         detail={pdfFailure} onClose={() => setPdfFailure(null)} />}
+      {midiFailure !== null && <ErrorNote compact text={songbookStrings[language].midiFailed}
+        detail={midiFailure} onClose={() => setMidiFailure(null)} />}
       {onChange && <p className="mb-1 text-[11px] leading-4 text-zinc-500">
         {t('scoreVoiceDownHint')}{' '}<Hint text={t('scoreVoiceDownHintMore')} />
       </p>}
