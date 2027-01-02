@@ -8934,7 +8934,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     // copy has no bundle for. Saying whose service this is turns a hang into
     // a sentence.
     let executable = std::env::current_exe().ok().map(|path| path.display().to_string());
-    let location = engine_location(state.engine_options.read().await.clone(), None);
+    let location = studio_engine_location(&state, state.engine_options.read().await.clone(), None);
     let engine_available = location.configured_executable.is_some() || location.bundle_root.is_dir();
     Json(serde_json::json!({
         "status": "ok",
@@ -9073,6 +9073,9 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
         "environment"
     } else if executable.is_some() {
         "settings"
+    } else if let Some(path) = native_music_runtime::installed(update_data_root(&state), PRIMARY_MUSIC_ENGINE_ID) {
+        executable = Some(path.display().to_string());
+        "managed"
     } else {
         "bundled"
     };
@@ -9658,7 +9661,7 @@ async fn ensure_engine_start_runtime(state: &AppState, options: &EngineOptions, 
         return Ok(());
     }
     if !state.engine_runtime.vc_runtime_missing().is_empty() {
-        engine_location(options.clone(), None).executable()
+        studio_engine_location(state, options.clone(), None).executable()
             .map_err(|error| format!("the local engine runtime was not found: {error}"))?;
     }
     if !may_install {
@@ -9810,7 +9813,7 @@ async fn start_engine_again_with_runtime(
             };
             music_engine::yue_server::note_in_log(&format!("flash-attention off on {}: {reason}{chunk}", device_name(device)));
         }
-        let mut location = engine_location(attempt.clone(), Some(&backbone));
+        let mut location = studio_engine_location(state, attempt.clone(), Some(&backbone));
         // Settings can change after the device plan captured its executable.
         if location.configured_executable.is_some() {
             models.tokenizer = None;
@@ -10477,6 +10480,15 @@ fn configured_engine_executable(options: &EngineOptions) -> Option<PathBuf> {
     env::var_os("YUE_ENGINE_BIN")
         .map(PathBuf::from)
         .or_else(|| options.engine_bin.as_ref().map(|path| path.trim()).filter(|path| !path.is_empty()).map(PathBuf::from))
+}
+
+fn studio_engine_location(state: &AppState, options: EngineOptions, backbone: Option<&std::path::Path>) -> music_engine::yue_server::YueServerLocation {
+    let hip = options.backend == music_engine::yue_server::ComputeBackend::Hip;
+    let mut location = engine_location(options, backbone);
+    if !hip && location.configured_executable.is_none() {
+        location.configured_executable = native_music_runtime::installed(update_data_root(state), PRIMARY_MUSIC_ENGINE_ID);
+    }
+    location
 }
 
 fn engine_location(options: EngineOptions, backbone: Option<&std::path::Path>) -> music_engine::yue_server::YueServerLocation {
@@ -16279,7 +16291,7 @@ fn update_plan_now(
             });
         }
     }
-    for engine in [ace::ENGINE_ID, native_minimax::ENGINE_ID] {
+    for engine in [PRIMARY_MUSIC_ENGINE_ID, ace::ENGINE_ID, native_minimax::ENGINE_ID] {
         updated.extend(native_music_runtime::update_candidate(&state.native_music_downloads, engine));
     }
     let data_root = update_data_root(state);
