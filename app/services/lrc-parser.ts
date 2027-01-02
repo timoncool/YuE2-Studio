@@ -14,6 +14,22 @@ export interface LrcLine {
 }
 
 /**
+ * An LRC time tag: 1-3 minute digits, two second digits and an optional
+ * fraction of 1-3 digits after "." or "," - the same shapes the server's
+ * parse_lrc reads ([00:12.41], [00:12.410], [00:12.4], [00:12], [1:05.50]).
+ */
+const TIME_TAG = String.raw`\d{1,3}:\d{2}(?:[.,]\d{1,3})?`;
+/** The first run of adjacent time tags on a line; a line may carry several ([00:12.41][01:12.41]Chorus). */
+const LEADING_TAGS = new RegExp(String.raw`((?:\[(?:${TIME_TAG})\])+)(.*)`);
+const TAG = new RegExp(String.raw`\[(${TIME_TAG})\]`, 'g');
+
+/** Seconds for a time tag's inside, e.g. "00:12.410" -> 12.41. */
+function tagSeconds(tag: string): number {
+  const [, minutes, seconds, fraction] = /^(\d{1,3}):(\d{2})(?:[.,](\d{1,3}))?$/.exec(tag)!;
+  return parseInt(minutes, 10) * 60 + parseInt(seconds, 10) + (fraction ? Number('0.' + fraction) : 0);
+}
+
+/**
  * Parse LRC formatted text into timed lines.
  * Format: [mm:ss.xx] text
  */
@@ -21,44 +37,44 @@ export function parseLrc(lrcContent: string): LrcLine[] {
   if (!lrcContent) return [];
 
   const lines: LrcLine[] = [];
-  const regex = /\[(\d{2}):(\d{2})\.(\d{2})\](.*)/;
   // Enhanced LRC (the A2 form) puts a time before every word:
   // [00:12.41]<00:12.41>Neon <00:12.90>trembles. Without those a karaoke
   // highlight can only sweep the line linearly, which drifts off the singing.
-  const wordRegex = /<(\d{2}):(\d{2})\.(\d{2})>([^<]*)/g;
+  const wordRegex = new RegExp(String.raw`<(?:${TIME_TAG})>([^<]*)`, 'g');
+  const wordTag = new RegExp(String.raw`^<(?:${TIME_TAG})>`);
 
+  // Like the old unanchored match, a tag after leading text still counts, and a
+  // trailing \r from CRLF files stays out of the way because nothing anchors the end.
   for (const raw of lrcContent.split('\n')) {
-    const match = raw.match(regex);
+    const match = raw.match(LEADING_TAGS);
     if (!match) continue;
 
-    const minutes = parseInt(match[1], 10);
-    const seconds = parseInt(match[2], 10);
-    const centiseconds = parseInt(match[3], 10);
-    const body = match[4];
+    const times = [...match[1].matchAll(TAG)].map((tag) => tagSeconds(tag[1]));
+    const body = match[2];
 
     const words: LrcWord[] = [];
     for (const word of body.matchAll(wordRegex)) {
-      const wordText = word[4].trim();
+      const wordText = word[1].trim();
       if (!wordText) continue;
       words.push({
-        time: parseInt(word[1], 10) * 60 + parseInt(word[2], 10) + parseInt(word[3], 10) / 100,
+        time: tagSeconds(word[0].match(wordTag)![0].slice(1, -1)),
         text: wordText,
-        ...(words.length && !/\s$/.test(body.slice(0, word.index)) && !/^\s/.test(word[4]) ? { joined: true } : {}),
+        ...(words.length && !/\s$/.test(body.slice(0, word.index)) && !/^\s/.test(word[1]) ? { joined: true } : {}),
       });
     }
 
     const text = words.length > 0 ? words.map((word, i) => (i && !word.joined ? ' ' : '') + word.text).join('') : body.trim();
     if (!text) continue;
 
-    const time = minutes * 60 + seconds + centiseconds / 100;
     const isSection = /^\[.*\]$/.test(text);
 
-    lines.push({ time, text, isSection, words: words.length > 0 ? words : undefined });
+    for (const time of times) {
+      lines.push({ time, text, isSection, words: words.length > 0 ? words : undefined });
+    }
   }
 
   return lines.sort((a, b) => a.time - b.time);
 }
-
 
 /** How long the last line stays on screen: an SRT cue needs an end, and nothing follows it. */
 const LAST_SRT_LINE_SECONDS = 3;
