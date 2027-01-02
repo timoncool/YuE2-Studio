@@ -130,6 +130,12 @@ fn installation_from(
         (None, None) => crate::native_music_runtime::installed(data_root, ENGINE_ID)
             .or_else(|| [managed, packaged].iter().find_map(|root| find_executable(root)))
             .or_else(|| {
+                // A standalone studio may still have an old CLI (e.g. 090b652).
+                // Reuse its weights, not its executable: otherwise the installer
+                // skips the signed server and the old one exits at argument parsing.
+                if crate::native_music_runtime::has_host_package(ENGINE_ID) {
+                    return None;
+                }
                 registered
                     .clone()
                     .filter_map(Path::parent)
@@ -668,7 +674,14 @@ mod discovery_tests {
             )
         };
         let installed = discover(None, None);
-        assert_eq!(installed.executable.unwrap(), bundled.join(engine_name));
+        if crate::native_music_runtime::has_host_package(ENGINE_ID) {
+            assert!(!installed.engine_installed());
+        } else {
+            assert_eq!(installed.executable.unwrap(), bundled.join(engine_name));
+        }
+        // An explicit engine override remains authoritative.
+        let binary = bundled.join(engine_name);
+        assert_eq!(discover(Some(binary.clone()), None).executable, Some(binary));
         let installed = discover(None, None);
         assert_eq!(installed.profile_root(&profile).0, source);
         assert!(installed.profile_root(&profile).1.ready);

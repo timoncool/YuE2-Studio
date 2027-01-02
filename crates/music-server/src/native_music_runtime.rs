@@ -109,6 +109,7 @@ fn runtimes() -> &'static [Runtime] {
             asset: Asset {
                 id: pin.engine,
                 label: match pin.engine {
+                    crate::PRIMARY_MUSIC_ENGINE_ID => "YuE2 runtime",
                     "acestep-cpp" => "ACE-Step runtime",
                     _ => "MiniMax runtime",
                 },
@@ -132,13 +133,21 @@ fn runtimes() -> &'static [Runtime] {
 
 fn host_runtimes(engine: &str) -> impl Iterator<Item = &'static Runtime> + '_ {
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let bundled = (engine == crate::PRIMARY_MUSIC_ENGINE_ID).then(bundled_yue_revision);
     runtimes()
         .iter()
         .filter(move |runtime| runtime.pin.engine == engine && runtime.pin.platform == platform)
+        // The catalogue lists newest first. Never prefer an older downloaded
+        // generation to a newer one already shipped with the application.
+        .take_while(move |runtime| Some(runtime.pin.revision) != bundled)
 }
 
 fn selected(engine: &str) -> Option<&'static Runtime> {
     host_runtimes(engine).next()
+}
+
+pub(super) fn has_host_package(engine: &str) -> bool {
+    selected(engine).is_some()
 }
 
 pub(super) fn sha256(url: &str) -> Option<&'static str> {
@@ -196,19 +205,31 @@ fn installed_from(
     runtimes.find_map(|runtime| installed_by(downloader, runtime).map(|executable| (runtime, executable)))
 }
 
-fn available_update(downloader: &Downloader, engine: &str) -> Option<(&'static Runtime, &'static Runtime)> {
+fn bundled_yue_revision() -> &'static str {
+    #[derive(Deserialize)]
+    struct Source<'a> { commit: &'a str }
+    serde_json::from_str::<Source<'static>>(include_str!("../../../engines/yue2-cpp-source.json"))
+        .expect("invalid bundled YuE2 source pin").commit
+}
+
+fn available_update(downloader: &Downloader, engine: &str) -> Option<(&'static str, &'static Runtime)> {
     update_from(downloader, host_runtimes(engine))
 }
 
 fn update_from(
     downloader: &Downloader,
     mut runtimes: impl Iterator<Item = &'static Runtime>,
-) -> Option<(&'static Runtime, &'static Runtime)> {
+) -> Option<(&'static str, &'static Runtime)> {
     let current = runtimes.next()?;
     if installed_by(downloader, current).is_some() {
         return None;
     }
-    let (previous, _) = installed_from(downloader, runtimes)?;
+    // YuE2 ships with the application, so its first update has no download receipt.
+    let previous = installed_from(downloader, runtimes).map(|(runtime, _)| runtime.pin.revision)
+        .or_else(|| (current.pin.engine == crate::PRIMARY_MUSIC_ENGINE_ID).then(bundled_yue_revision))?;
+    if previous == current.pin.revision {
+        return None;
+    }
     Some((previous, current))
 }
 
@@ -222,7 +243,7 @@ pub(super) fn update_candidate(downloader: &Downloader, engine: &str) -> Option<
 
 fn candidate_for(
     downloader: &Downloader,
-    update: Option<(&'static Runtime, &'static Runtime)>,
+    update: Option<(&'static str, &'static Runtime)>,
 ) -> Option<update_screen::Candidate> {
     let (previous, current) = update?;
     Some(update_screen::Candidate {
@@ -234,7 +255,7 @@ fn candidate_for(
         to: current.pin.revision.to_owned(),
         bytes: current.asset.bytes,
         downloaded: downloader.partial_bytes(&current.asset),
-        from: Some(previous.pin.revision.to_owned()),
+        from: Some(previous.to_owned()),
     })
 }
 
@@ -842,6 +863,38 @@ mod tests {
         all(target_os = "macos", target_arch = "aarch64"),
     ))]
     #[test]
+    fn bundled_yue_updates_without_an_old_receipt_and_rechecks_the_executable() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = downloader(root.path());
+        let template = fixture_member_hashes(selected(crate::ace::ENGINE_ID).unwrap());
+        let make = |revision: &'static str| -> &'static Runtime {
+            let mut pin = template.pin.clone();
+            pin.engine = crate::PRIMARY_MUSIC_ENGINE_ID;
+            pin.revision = revision;
+            let asset = Asset { id: pin.engine, label: "YuE2 runtime", ..template.asset };
+            Box::leak(Box::new(Runtime { pin, asset }))
+        };
+        let bundled = make(bundled_yue_revision());
+        assert!(update_from(&downloads, [bundled].into_iter()).is_none());
+        let current = make("abcdef0123456789abcdef0123456789abcdef01");
+        let plan = || candidate_for(&downloads, update_from(&downloads, [current].into_iter()));
+        let row = plan().unwrap();
+        assert_eq!(row.id, crate::PRIMARY_MUSIC_ENGINE_ID);
+        assert_eq!(row.from.as_deref(), Some(bundled_yue_revision()));
+        assert_eq!(row.to, current.pin.revision);
+        let file = write_runtime_fixture(&downloads, current);
+        assert!(plan().is_none());
+        fs::write(&file, b"corrupted").unwrap();
+        assert!(installed_by(&downloads, current).is_none());
+        assert!(plan().is_some());
+    }
+
+    #[cfg(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[test]
     fn previous_native_runtime_is_offered_until_the_current_pin_is_installed() {
         for engine in [
             crate::ace::ENGINE_ID,
@@ -855,7 +908,7 @@ mod tests {
             let runtimes = || [current, previous].into_iter();
             let installed = || installed_from(&downloads, runtimes()).map(|(_, file)| file);
             let update = || update_from(&downloads, runtimes())
-                .map(|(from, to)| (from.pin.revision, to.pin.revision));
+                .map(|(from, to)| (from, to.pin.revision));
 
             let plan = || update_screen::plan(
                 candidate_for(&downloads, update_from(&downloads, runtimes())).into_iter().collect(),
